@@ -1,0 +1,397 @@
+// Copyright 2026 Michael Liang
+// SPDX-License-Identifier: Apache-2.0
+import type { Stage } from '@sigil-factory/shared';
+import type { JobSettings } from '../db/job-settings.js';
+import type { JobRow } from '../db/schema.js';
+import { messageOf } from '../errors.js';
+import type { Logger } from '../logger.js';
+import type { OpenPullRequest, OpenReviewThread, StageOutcome, StageProgress, TaskCreator, WorkItemContext, WorkItemSnapshot } from '../orchestrator/ports.js';
+import type { Workspace, WorkspaceTarget } from '../workspace/workspaces.js';
+import { noOpenThreadsComment } from './address.js';
+import { earlierFindings, type EarlierFinding } from './earlier-findings.js';
+import { checkOutForAddress } from './failed-pipeline.js';
+import type { StageDefinition, StageKind } from './definitions.js';
+import { NO_CHANGES_ANSWER, proposalNote, storyRefinement } from './feature-refinement.js';
+import { literalText, revisionLead, type Rerun } from './feedback.js';
+import { writePlan, type PlanRun } from './plan-run.js';
+import type { ChangeAuthors } from './independence.js';
+import { catchUpNothingLead } from './catch-up.js';
+import { afterMerge, alreadyMergedLead, decideFixStart, mergeCommitMessage, mergeFailedError, type MergeDone } from './merge.js';
+import { buildRefs } from './pipeline.js';
+import { publishAddressed, publishFix, publishImplementation, publishTests, pushMerge } from './publishing.js';
+import { publishFailedError } from './publish.js';
+import { DEFAULT_MAX_FIX_ATTEMPTS, fixAttemptsRefusal, notFactoryBranchError } from './refusals.js';
+import { checkOutForReview, finishReview, reviewStart } from './review-run.js';
+import type { FactoryStageRunnerDependencies } from './runner.js';
+import { MAX_THREADS, type FailedRun, type TaskParts } from './task.js';
+import { plannedTasks, planWithTasks, type TaskResult } from './tasks.js';
+import { readPlanCheck } from './story-build.js';
+import { stageComment, stageFooter } from './wording.js';
+
+/** The heading of the comment of the independent check of a story's plan, in implement on a Feature. */
+export const STORY_PLAN_CHECK_HEADING = "Independent check of the story's plan";
+
+/**
+ * What each kind of stage does at each step of `FactoryStageRunner.run`, as a table the
+ * compiler holds every kind to: a kind that does not answer a step does not build. The
+ * runner does the steps every stage shares, in order, and calls the kind's handler for the
+ * rest:
+ *
+ * 1. `gather`, before the repo is checked out: what the stage starts from beyond the work
+ *    item (a fix's failed run and whether its pull request conflicts, an address job's open
+ *    threads, a review's conflict), or the outcome when it ends there.
+ * 2. `checkedOut`, once the repo is checked out and before the agent runs: what the task
+ *    adds (the watched files and the dependencies a review's change touches; an address
+ *    job's failed pipeline run; where release notes find the change; what a fix's merge of
+ *    the target branch came to), or the outcome when it ends there: a fix whose merge was
+ *    clean and had nothing else to fix pushes the merge with no agent run.
+ * 3. `finish`, once the agent has answered: what is posted or published, and the outcome. A
+ *    review waits for the pull request's pipeline run here, before it posts, and tells the worker
+ *    so (`StageRun.progress`): it is the one wait a stage makes with nothing heavy after it.
+ *
+ * What to say and when to stop are decided in the pure modules beside this one; the
+ * handlers do the fetching and the acting around those decisions.
+ */
+
+/** What a stage's outcome says it was made with: the prompt, the commit, and the agent's session, model and usage. */
+export type Provenance = Pick<Extract<StageOutcome, { status: 'succeeded' }>, 'promptVersion' | 'repoCommit' | 'sessionId' | 'model' | 'usage'>;
+
+/** What one run of a stage knows by the time the kind's handler is first called. */
+export interface StageRun {
+  job: JobRow;
+  workItem: WorkItemSnapshot;
+  stage: Stage;
+  definition: StageDefinition;
+  settings: JobSettings;
+  signal: AbortSignal;
+  log: Logger;
+  /** What the deployment calls the factory, read once for the job. */
+  name: string;
+  target: WorkspaceTarget;
+  /** The work item's branch, which its pull request is from. */
+  itemBranch: string;
+  /**
+   * For the catch-up job of a Feature run in implement: a fix with no pull request, which merges
+   * the default branch into the Feature branch (`itemBranch`), verifies the merge and pushes it.
+   */
+  catchUp: boolean;
+  context: WorkItemContext;
+  rerun: Rerun | null;
+  /** The factory's pull request that the stage acts on, open on the work item's branch; null for a kind that does not act on one, or when none is open. */
+  pullRequest: OpenPullRequest | null;
+  /** Whether a pull request of the factory's is open on the work item's branch, whether the stage acts on it or not. */
+  pullRequestOpen: boolean;
+  /** The branch checked out, and pushed to; none when the base branch (the Feature branch of the work item's Feature run, or else the repo's default branch) is checked out. */
+  branch: string | undefined;
+  /** What every outcome carries; the commit is added once the repo is checked out. */
+  provenance: Provenance;
+  /** Who wrote the change on the pull request, by the factory's records, for a review or a test job; nobody for any other stage. */
+  authors: ChangeAuthors;
+  /** For a plan or implement where plans are kept in work items of their own: where, the current plan, and what implement builds from; null otherwise. */
+  plan: PlanRun | null;
+  /** The worker's, told when the stage waits for something outside the factory (a review, for its pull request's pipeline run); none when the runner was given none. */
+  progress?: StageProgress;
+}
+
+/** What a stage of some kind starts from beyond the work item, found before the repo is checked out. */
+export interface Gathered {
+  /** The failed pipeline run a fix job starts from. */
+  failure: FailedRun | null;
+  /** The open review threads an address job starts from. */
+  openThreads: OpenReviewThread[];
+  /** For release notes with no pull request open: the last one the factory worked on for the item. */
+  knownPullRequestId: number | null;
+  /** For a fix: whether Azure DevOps reports the pull request in conflict, so that the fix merges the target branch in first. */
+  mergeTarget: boolean;
+  /** For a review: the conflict Azure DevOps reports with the branch the pull request targets, with its files when known; null for none. */
+  conflict: { targetBranch: string; files: string[] | null } | null;
+  /** For a review: the findings of earlier reviews of the pull request whose threads are still open, which it opens no second thread for. */
+  earlierFindings: EarlierFinding[];
+  /** For a review: when it started (`reviewStart`), from which its wait for the pipeline run, once its agent has answered, is bounded; null for any other stage. */
+  reviewStartedAt: number | null;
+}
+
+export const NOTHING_GATHERED: Gathered = { failure: null, openThreads: [], knownPullRequestId: null, mergeTarget: false, conflict: null, earlierFindings: [], reviewStartedAt: null };
+
+/** What a stage of some kind adds to its task once the repo is checked out. */
+export type CheckedOut = Pick<TaskParts, 'failedPipeline' | 'notes' | 'watched' | 'dependencies' | 'merge'>;
+
+/** What a kind's `finish` is handed: everything found on the way, and the agent's answer. */
+export interface Answered {
+  workspace: Workspace;
+  gathered: Gathered;
+  checkedOut: CheckedOut;
+  /** The agent's answer, with any credit at its end taken off. Never empty. */
+  written: string;
+  /** The line under the comment: the stage, the prompt and the commit. */
+  footer: string;
+  /** The line that closes the comment's body naming the models that wrote and checked the change (`modelsLine`), or null for a stage that names none. */
+  credit: string | null;
+  /** The provenance with the agent's session, model and usage. */
+  ran: Provenance;
+}
+
+export interface KindHandler {
+  gather(run: StageRun): Promise<Partial<Gathered> | StageOutcome>;
+  checkedOut(run: StageRun, workspace: Workspace, gathered: Gathered): Promise<CheckedOut | StageOutcome>;
+  finish(run: StageRun, answered: Answered): Promise<StageOutcome>;
+}
+
+/** Whether a step ended the stage, with this outcome, instead of handing on what it found. */
+export const isOutcome = (step: object): step is StageOutcome => 'status' in step;
+
+/** Every kind's handler, over the runner's dependencies. */
+export function kindHandlers(deps: FactoryStageRunnerDependencies): Record<StageKind, KindHandler> {
+  const nothing = async () => ({});
+  const report = (run: StageRun, answered: Answered) => postReport(deps, run, answered);
+  return {
+    read: { gather: nothing, checkedOut: nothing, finish: report },
+    write: { gather: nothing, checkedOut: (run, workspace) => refuseAnothersBranch(deps, run, workspace), finish: (run, answered) => publishImplementation(deps, run, answered) },
+    review: { gather: (run) => startReview(deps, run), checkedOut: (run) => checkOutForReview(deps, run), finish: (run, answered) => finishReview(deps, run, answered) },
+    fix: { gather: (run) => findFixWork(deps, run), checkedOut: (run, workspace, gathered) => mergeTarget(deps, run, workspace, gathered), finish: (run, answered) => publishFix(deps, run, answered) },
+    address: { gather: (run) => findOpenThreads(deps, run), checkedOut: (run, workspace) => checkOutForAddress(deps, run, workspace), finish: (run, answered) => publishAddressed(deps, run, answered) },
+    test: { gather: nothing, checkedOut: nothing, finish: (run, answered) => publishTests(deps, run, answered) },
+    notes: {
+      gather: async (run) => ({ knownPullRequestId: run.pullRequest ? null : await lastPullRequest(deps, run) }),
+      checkedOut: async (run, workspace, gathered) => ({ notes: { workItemId: run.workItem.id, baseBranch: workspace.baseBranch, defaultBranch: workspace.defaultBranch ?? null, knownPullRequestId: gathered.knownPullRequestId } }),
+      finish: report,
+    },
+  };
+}
+
+/**
+ * The result of a stage that only reports, as the comment on the work item: a revision's
+ * lead for a rerun with feedback, and a plan's child tasks when it proposes them and the
+ * job's settings say to create them. A plan kept in a work item of its own is written there,
+ * and the comment says where, and how to approve it (`writePlan`).
+ */
+async function postReport(deps: FactoryStageRunnerDependencies, run: StageRun, { written, footer, credit, ran }: Answered): Promise<StageOutcome> {
+  const part = run.context.featureRun;
+  // A Feature's plan proposes no Tasks: its stories are its pieces. Nor does a story's plan in implement on a Feature.
+  const creator = run.definition.proposesTasks && run.settings.values.planTasks && part?.role !== 'plan' && part?.role !== 'implement' ? deps.taskCreator : undefined;
+  const body = creator ? await createPlanTasks(run, written, creator) : written;
+  const lead = run.rerun ? revisionLead(run.rerun) : null;
+  if (part?.build?.step === 'plan') {
+    // A story's plan in implement on a Feature: posted on the story, and kept with the run for its check and implement.
+    return { status: 'succeeded', summary: stageComment(run.definition.heading, [written], footer, credit), story: { plan: written }, ...ran };
+  }
+  if (part?.build?.step === 'check') {
+    const check = readPlanCheck(written);
+    return { status: 'succeeded', summary: stageComment(STORY_PLAN_CHECK_HEADING, [check.summary], footer, credit), story: { check: { approved: check.approved, reasons: check.reasons } }, ...ran };
+  }
+  if (part?.role === 'story') {
+    // A story of a Feature run: what it proposes is kept for the run to write, and one that needs nothing is not commented on.
+    const refined = storyRefinement(written);
+    if (refined.kind === 'nothing') {
+      return { status: 'succeeded', summary: stageComment(run.definition.heading, [NO_CHANGES_ANSWER], footer, credit), refinement: { comment: false, proposal: null }, ...ran };
+    }
+    const said = refined.kind === 'proposal' ? `${refined.comment}\n\n${proposalNote(literalText(run.name), part.featureId, refined.text)}` : refined.comment;
+    // The revision the story's text was read at: a change to the text after it is somebody else's.
+    const proposal = refined.kind === 'proposal' ? { ...refined.text, rev: run.context.workItem.rev } : null;
+    return { status: 'succeeded', summary: stageComment(run.definition.heading, lead ? [lead, '', said] : [said], footer, credit), refinement: { comment: true, proposal }, ...ran };
+  }
+  if (run.plan && run.definition.planItem === 'writes') {
+    const kept = await writePlan(deps, run, run.plan, body, lead);
+    if ('error' in kept) {
+      return { status: 'failed', error: kept.error, ...ran };
+    }
+    return { status: 'succeeded', summary: stageComment(run.definition.heading, lead ? [lead, '', kept.note] : [kept.note], footer, credit), plan: kept.plan, ...ran };
+  }
+  return { status: 'succeeded', summary: stageComment(run.definition.heading, lead ? [lead, '', body] : [body], footer, credit), ...ran };
+}
+
+/**
+ * Creates a child Task for each task the plan proposes, and returns the plan with the
+ * proposal replaced by what was created. A failure here never fails the plan: it is
+ * said in the comment instead.
+ */
+async function createPlanTasks({ job, context, log }: StageRun, answer: string, creator: TaskCreator): Promise<string> {
+  const planned = plannedTasks(answer, context.links);
+  if (!planned) {
+    return answer;
+  }
+  const results: TaskResult[] = [];
+  for (const { title, exists } of planned.tasks) {
+    if (exists) {
+      results.push({ title, outcome: 'exists' });
+      continue;
+    }
+    try {
+      const id = await creator.createChildTask(job.project, job.workItemId, title);
+      results.push({ title, outcome: 'created', id });
+    } catch (error) {
+      log.warn({ err: error, title }, 'could not create a child task');
+      results.push({ title, outcome: 'failed', reason: messageOf(error) });
+    }
+  }
+  return planWithTasks(planned.plan, results);
+}
+
+/**
+ * The last pull request the factory worked on for the job's work item, for release notes
+ * written after it was completed. A record that cannot be read counts as none: the notes
+ * can still be written.
+ */
+async function lastPullRequest(deps: FactoryStageRunnerDependencies, { job, log }: StageRun): Promise<number | null> {
+  try {
+    return (await deps.lastPullRequest?.(job)) ?? null;
+  } catch (error) {
+    log.warn({ err: error }, 'could not look up the last pull request for the work item');
+    return null;
+  }
+}
+
+/**
+ * A branch that is already on the remote with no pull request of the factory's may be someone
+ * else's work: implement pushes onto it only when the factory's records account for it.
+ */
+async function refuseAnothersBranch(deps: FactoryStageRunnerDependencies, run: StageRun, workspace: Workspace): Promise<CheckedOut | StageOutcome> {
+  if (workspace.resumed && !run.pullRequestOpen && !(await deps.ownership.madeBranch(run.job, run.itemBranch))) {
+    run.log.warn({ branch: run.itemBranch }, 'the branch exists on the remote and the factory has no record of it; nothing is pushed');
+    return { status: 'failed', error: notFactoryBranchError(run.itemBranch, run.job.repo), ...run.provenance };
+  }
+  return {};
+}
+
+/**
+ * What a fix works on, if the factory may still try: the failed pipeline run, and whether
+ * Azure DevOps reports the pull request in conflict, so that the target branch is merged in
+ * first. Either is a reason to run (`decideFixStart`); with neither, the reason the latest run
+ * gives not to is the outcome, as it was before fix merged anything.
+ */
+async function findFixWork(deps: FactoryStageRunnerDependencies, run: StageRun): Promise<Partial<Gathered> | StageOutcome> {
+  if (run.catchUp) {
+    // A Feature branch brought up to date between stories: there is no pull request or pipeline run, only the merge.
+    return { failure: null, mergeTarget: true };
+  }
+  const { job, itemBranch: branch, provenance } = run;
+  const pullRequest = run.pullRequest!;
+  const limit = deps.maxFixAttempts ?? DEFAULT_MAX_FIX_ATTEMPTS;
+  const earlierAttempts = (await deps.earlierFixAttempts?.(job)) ?? 0;
+  const tooMany = fixAttemptsRefusal(earlierAttempts, limit, pullRequest.id);
+  if (tooMany) {
+    return { status: 'failed', error: tooMany, ...provenance };
+  }
+  const build = await deps.builds.latest(job.project, buildRefs(branch, pullRequest.id));
+  const conflicted = (await reportedConflict(deps, run)) !== null;
+  const start = decideFixStart({ earlierAttempts, limit, build, conflicted, pullRequestId: pullRequest.id, branch });
+  if (start.action === 'refuse') {
+    return { status: 'failed', error: start.error, ...provenance };
+  }
+  if (conflicted) {
+    run.log.info({ pullRequestId: pullRequest.id, failedRun: start.failedRun }, 'Azure DevOps reports the pull request in conflict; the fix merges the target branch in first');
+  }
+  return { failure: start.failedRun && build ? { build, log: await deps.builds.failureLog(job.project, build.id) } : null, mergeTarget: start.merge };
+}
+
+/**
+ * The conflict Azure DevOps reports between the pull request and the branch it targets, with
+ * the files when asked for and they can be read, or null when it reports none. Only
+ * `conflicts` is a conflict: a merge it has not worked out yet is not. A pull request whose
+ * state cannot be read counts as reporting none, and is logged: the stage goes on as it would
+ * without a conflict.
+ */
+async function reportedConflict(deps: FactoryStageRunnerDependencies, { job, log, pullRequest }: StageRun, withFiles = false): Promise<Gathered['conflict']> {
+  const location = { project: job.project, repo: job.repo, pullRequestId: pullRequest!.id };
+  try {
+    const state = await deps.pullRequests.getState(location);
+    if (state.mergeStatus !== 'conflicts') {
+      return null;
+    }
+    const files = withFiles
+      ? await deps.pullRequests.listConflicts(location).catch((error: unknown) => {
+          log.warn({ err: error }, 'could not read the files the pull request conflicts in');
+          return null;
+        })
+      : null;
+    return { targetBranch: state.targetBranch || pullRequest!.targetBranch, files };
+  } catch (error) {
+    log.warn({ err: error }, 'could not read whether the pull request conflicts with its target branch; the stage goes on as if it does not');
+    return null;
+  }
+}
+
+/**
+ * What a review starts from beyond the change: the conflict Azure DevOps reports, which is a
+ * finding of the factory's own, and the findings of earlier reviews whose threads are still open,
+ * so that it opens no second thread for one of them. Open threads that cannot be read count as
+ * none, and are logged: the review goes on, and posts every finding as a new thread.
+ */
+async function startReview(deps: FactoryStageRunnerDependencies, run: StageRun): Promise<Partial<Gathered>> {
+  const { job, log } = run;
+  // The review's wait for the pipeline, once its agent has answered, is counted from here.
+  const reviewStartedAt = reviewStart(deps);
+  const conflict = await reportedConflict(deps, run, true);
+  const earlier = await deps.pullRequests
+    .listOpenThreads({ project: job.project, repo: job.repo, pullRequestId: run.pullRequest!.id })
+    .then(earlierFindings)
+    .catch((error: unknown) => {
+      log.warn({ err: error }, "could not read the pull request's open threads; the review posts every finding as a new thread");
+      return [];
+    });
+  if (earlier.length > 0) {
+    log.info({ threads: earlier.map((finding) => finding.threadId) }, 'findings of earlier reviews are still open on the pull request; the review is told');
+  }
+  return { conflict, earlierFindings: earlier, reviewStartedAt };
+}
+
+/**
+ * For a fix of a pull request in conflict: merges the branch it targets into the work item's
+ * branch, as just fetched, and goes on as `afterMerge` says. A clean merge is committed before
+ * the agent fixes a failed run on top of it, or verified and pushed with no agent when there is
+ * none; a branch that already holds the target branch with nothing else to fix ends here; a
+ * merge that stopped on conflicts leaves them, with their markers, to the agent. A catch-up job
+ * of a Feature run merges the default branch, which is the base checked out, in the same way.
+ */
+async function mergeTarget(deps: FactoryStageRunnerDependencies, run: StageRun, workspace: Workspace, gathered: Gathered): Promise<CheckedOut | StageOutcome> {
+  if (!gathered.mergeTarget) {
+    return {};
+  }
+  const { target, log, provenance, workItem, name } = run;
+  const pullRequest = run.pullRequest;
+  const branch = run.branch!;
+  const targetBranch = run.catchUp ? workspace.baseBranch : pullRequest!.targetBranch;
+  let result;
+  try {
+    result = await deps.workspaces.mergeTarget(target, targetBranch);
+  } catch (error) {
+    log.warn({ err: error, targetBranch }, 'could not merge the target branch into the branch');
+    return { status: 'failed', error: mergeFailedError(targetBranch, branch, messageOf(error)), ...provenance };
+  }
+  const merge: MergeDone = { state: result.outcome, targetBranch, files: result.outcome === 'conflicts' ? result.files : [] };
+  log.info({ targetBranch, outcome: result.outcome, files: merge.files }, 'merged the target branch into the branch');
+  const footer = stageFooter(run.stage, provenance.promptVersion ?? '', workspace.commit, name);
+  switch (afterMerge(result.outcome, gathered.failure !== null)) {
+    case 'nothing':
+      return run.catchUp
+        ? { status: 'succeeded', summary: stageComment(run.definition.heading, [catchUpNothingLead(merge, branch)], footer), branch, ...provenance }
+        : { status: 'succeeded', summary: stageComment(run.definition.heading, [alreadyMergedLead(pullRequest!, merge, branch)], footer), branch, pullRequestId: pullRequest!.id, mergedTarget: true, ...provenance };
+    case 'push':
+      return pushMerge(deps, run, workspace, merge, footer);
+    case 'agent':
+      break;
+  }
+  if (merge.state !== 'clean') {
+    return { merge };
+  }
+  // Committed now, so that the agent's fix of the failed run is measured from the merge and not from the target branch's changes.
+  try {
+    const committed = await deps.workspaces.commitAll(target, workspace.baseBranch, mergeCommitMessage(workItem, merge, name), name);
+    return { merge: { ...merge, commit: committed.commit } };
+  } catch (error) {
+    log.warn({ err: error }, 'could not commit the merge');
+    return { status: 'failed', error: publishFailedError(messageOf(error)), ...provenance };
+  }
+}
+
+/** The open review threads an address job takes on. With none, there is nothing to do, which is not a failure. */
+async function findOpenThreads(deps: FactoryStageRunnerDependencies, run: StageRun): Promise<Partial<Gathered> | StageOutcome> {
+  const { job, branch, provenance } = run;
+  const pullRequest = run.pullRequest!;
+  const openThreads = (await deps.pullRequests.listOpenThreads({ project: job.project, repo: job.repo, pullRequestId: pullRequest.id })).slice(0, MAX_THREADS);
+  if (openThreads.length === 0) {
+    // Nothing is pushed: a run of a Feature that sent the job for findings stops at the story rather than review the same commit again.
+    return { status: 'succeeded', summary: noOpenThreadsComment(run.definition.heading, pullRequest), branch, pullRequestId: pullRequest.id, story: { unchanged: { pullRequestUrl: pullRequest.url, left: [] } }, ...provenance };
+  }
+  return { openThreads };
+}

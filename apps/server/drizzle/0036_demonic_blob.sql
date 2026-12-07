@@ -1,0 +1,1 @@
+ALTER TABLE `repos` ADD `warm_up` text;

@@ -1,0 +1,18 @@
+#!/bin/bash
+# Copyright 2026 Michael Liang
+# SPDX-License-Identifier: Apache-2.0
+#
+# Started by launchd (com.sigilfactory.server). Loads the settings file and runs the
+# service in the foreground, so launchd can stop and restart it.
+
+set -euo pipefail
+
+ENV_FILE=/usr/local/etc/sigil-factory/factory.env
+
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+exec node /usr/local/sigil-factory/apps/server/dist/index.js

@@ -1,0 +1,255 @@
+/* The colours (--bg, --ink, --accent and the rest, for the light and the dark theme) are made from the palette in colours.ts, by the plugin in vite.config.ts. */
+.sf{background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:13px;line-height:1.4;min-height:100vh}
+.sf *{box-sizing:border-box}
+.sf h1,.sf h2,.sf h3{margin:0;font-family:"IBM Plex Sans",system-ui,sans-serif}
+.sf h1{font-size:20px;font-weight:600;letter-spacing:-0.01em}
+.sf h2{font-size:13px;font-weight:600}
+.sf p{margin:0}
+.sf a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line);text-decoration-thickness:1px;text-underline-offset:3px}
+.sf a:hover{text-decoration-color:var(--accent)}
+.sf .top{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+.sf .brand{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px;letter-spacing:-0.01em;color:var(--ink);text-decoration:none;margin-right:12px}
+.sf .brand .prod{font-weight:400;color:var(--muted)}
+.sf .brand svg{color:var(--accent);flex:none}
+.sf .brand img{flex:none;width:30px;height:30px;object-fit:contain}
+.sf .nav{display:flex;flex-wrap:wrap;gap:0;flex:1 1 auto}
+.sf .nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:var(--muted);text-decoration:none;font-weight:500}
+.sf .nav a.on{color:var(--ink);font-weight:600;box-shadow:inset 0 -3px 0 var(--accent)}
+.sf .top{font-size:16px}
+/* The top bar stays in view however far the page scrolls. Its height is in --top-h (see useHeightVariable), because it wraps onto more rows in a narrow window. */
+.sf .top{position:sticky;top:0;z-index:10}
+html{scroll-padding-top:calc(var(--top-h,57px) + 8px)}
+.sf .top .brand{font-size:20px;gap:10px}
+.sf .top .brand svg{width:30px;height:30px}
+.sf .top .nav a{min-height:56px;padding:0 14px}
+.sf .top .pill{font-size:13px;line-height:24px;padding:0 9px}
+.sf .top .seg button{min-height:36px;padding:0 12px}
+.sf .wrap{max-width:none;margin:0;padding:14px 24px 28px;display:flex;flex-direction:column;gap:12px}
+.sf .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sf .card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 14px 12px}
+.sf .muted{color:var(--muted)}
+.sf .mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:12px}
+.sf .pill{display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:4px;font-size:11.5px;font-weight:600;line-height:20px;white-space:nowrap;background:var(--idle-soft);color:var(--idle)}
+.sf .pill i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.sf .pill.run{background:var(--accent-soft);color:var(--accent)}
+.sf .pill.run i{background:none;border:2px solid currentColor}
+.sf .pill.wait{background:var(--warn-soft);color:var(--warn)}
+.sf .pill.wait i{border-radius:1px}
+.sf .pill.ok{background:var(--ok-soft);color:var(--ok)}
+.sf .pill.bad{background:var(--bad-soft);color:var(--bad)}
+.sf .pill.bad i{border-radius:0;transform:rotate(45deg)}
+.sf .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;text-decoration:none}
+.sf .btn:hover{text-decoration:none;background:var(--tint)}
+.sf .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.sf .btn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.sf .btn.danger{color:var(--bad)}
+.sf .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--tint)}
+.sf .seg button{min-height:32px;padding:0 10px;border:none;background:none;color:var(--muted);font:inherit;font-weight:500;cursor:pointer}
+.sf .seg button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.sf .field{display:flex;flex-direction:column;gap:2px;font-size:11.5px;font-weight:500;color:var(--muted)}
+.sf .field input,.sf .field select{min-height:36px;padding:0 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-size:13px;font-weight:400;min-width:160px}
+.sf .sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;min-height:36px}
+.sf .sw input{appearance:none;-webkit-appearance:none;width:36px;height:20px;border-radius:10px;background:var(--idle-soft);border:1px solid var(--line);position:relative;margin:0;cursor:pointer;flex:none}
+.sf .sw input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.sf .sw input:checked{background:var(--accent);border-color:var(--accent)}
+.sf .sw input:checked::after{left:18px;background:var(--on-accent)}
+.sf .scroll{overflow-x:auto}
+.sf table.t{width:100%;border-collapse:collapse;min-width:900px}
+.sf table.t th{text-align:left;font-size:11.5px;font-weight:600;color:var(--muted);padding:6px 10px;background:var(--tint);border-bottom:1px solid var(--line);white-space:nowrap}
+.sf table.t td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.sf table.t tr:last-child td{border-bottom:none}
+.sf .num{text-align:right;font-variant-numeric:tabular-nums}
+.sf table.t th.num{text-align:right}
+.sf .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.sf .k{font-size:11.5px;font-weight:600;color:var(--muted)}
+.sf .v{font-size:24px;font-weight:600;line-height:1.2;letter-spacing:-0.01em;font-variant-numeric:tabular-nums}
+.sf .track{height:6px;border-radius:3px;background:var(--idle-soft);overflow:hidden}
+.sf .fill{height:100%;border-radius:3px;background:var(--accent)}
+.sf .code{background:var(--code);border-radius:4px;border-left:3px solid var(--line);padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.sf dl.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}
+.sf dl.kv dt{color:var(--muted)}
+.sf dl.kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+
+/* Additions to the design's stylesheet for the running app. */
+.sf .detail-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+@media (max-width:900px){.sf .detail-grid{grid-template-columns:minmax(0,1fr)}}
+/* Seven destinations: a little tighter than the design's five, so the bar stays on one line. */
+.sf .top .nav a{padding:0 11px}
+/* A link that looks like a button, for downloads. */
+.sf a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+/* Who is signed in, beside the Sign out button. */
+.sf .top .who{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.2;font-size:13px}
+.sf .top .who .muted{font-size:11.5px}
+/* A job's page: the card that says why it failed, a line of the transcript with its text and the detail shown on request. */
+.sf .card.problem{border-color:var(--bad)}
+.sf .transcript-entry{border-top:1px solid var(--line);padding-top:10px;min-width:0}
+.sf .transcript-text{white-space:pre-wrap;margin-top:6px;overflow-wrap:anywhere}
+/* Markdown an agent wrote: its own breaks are elements, so the text wraps normally; spacing between blocks, none above the first. */
+.sf .markdown{white-space:normal}
+.sf .markdown>*+*,.sf .markdown li>*+*,.sf .markdown blockquote>*+*{margin-top:8px}
+.sf .markdown p,.sf .markdown ul,.sf .markdown ol,.sf .markdown pre,.sf .markdown blockquote,.sf .markdown hr{margin-bottom:0}
+.sf .markdown p,.sf .markdown pre{margin-top:0}
+.sf .markdown h3,.sf .markdown h4,.sf .markdown h5,.sf .markdown h6{margin:14px 0 0;font-size:13px;font-weight:600}
+.sf .markdown>h3:first-child,.sf .markdown>h4:first-child,.sf .markdown>h5:first-child,.sf .markdown>h6:first-child{margin-top:0}
+.sf .markdown ul,.sf .markdown ol{padding-left:22px}
+.sf .markdown li+li{margin-top:2px}
+.sf .markdown code{background:var(--code);border-radius:3px;padding:1px 4px}
+.sf .markdown pre code{background:none;padding:0}
+.sf .markdown blockquote{margin-left:0;margin-right:0;border-left:3px solid var(--line);padding-left:10px;color:var(--muted)}
+.sf .markdown hr{border:none;border-top:1px solid var(--line)}
+.sf .markdown-table{overflow-x:auto}
+.sf .markdown table{border-collapse:collapse}
+.sf .markdown th,.sf .markdown td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
+.sf .markdown th{background:var(--tint);font-weight:600}
+.sf .transcript-body{margin-top:6px;max-height:420px;overflow:auto}
+/* The summary of the agent's thinking, in the muted ink of either theme, set off from what the agent said and did. */
+.sf .transcript-thinking{color:var(--muted);font-style:italic;border-left:2px solid var(--line);padding-left:10px}
+/* The sign-in and first-run pages: the theme switch at the top, and one card in the middle of the page. */
+.sf.standalone{display:flex;flex-direction:column}
+.sf .standalone-bar{justify-content:flex-end;padding:16px 32px}
+.sf main.centred{flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:24px 16px 96px}
+.sf .card.alone{width:100%;padding:24px;display:flex;flex-direction:column;gap:14px}
+/* The Analytics screen's chart of spend per day: a column for each day, its bar as high as the day's share of the highest. */
+.sf .chart{display:flex;align-items:flex-end;gap:4px;height:180px}
+.sf .chart .day{flex:1 1 0;display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-width:0}
+.sf .chart .bar{background:var(--accent);border-radius:4px 4px 0 0}
+/* The reference suite's spend, apart from real work's: stacked on the day's bar, and named in the legend under the chart. */
+.sf .chart .bar.suite{background:var(--muted);opacity:.55}
+.sf .chart .bar.suite + .bar{border-radius:0}
+.sf .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0;padding:0;list-style:none}
+.sf .legend li{display:inline-flex;align-items:center;gap:6px}
+.sf .legend .swatch{width:10px;height:10px;border-radius:2px;background:var(--accent);flex:none}
+.sf .legend .swatch.suite{background:var(--muted);opacity:.55}
+/* A label that is a link, such as the Reference suite one: the label shows it, not an underline. */
+.sf a.pill-link{text-decoration:none}
+/* The board of the Work items screen: a column for every stage. On a narrow screen it scrolls sideways in its own box, not the page. */
+.sf .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:12px;align-items:start;overflow-x:auto;min-width:0;padding-bottom:4px}
+.sf .board .col{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px;background:var(--tint);border:1px solid var(--line);border-radius:6px}
+.sf .board .col h2{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px}
+.sf .board .count{padding:0 7px;border-radius:4px;background:var(--idle-soft);color:var(--idle);font-size:11.5px;line-height:20px;font-variant-numeric:tabular-nums}
+.sf .board .none{padding:2px 4px}
+.sf .board ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.sf .board .card{display:flex;flex-direction:column;gap:5px;padding:8px 10px 10px;overflow-wrap:anywhere}
+.sf .board .card a{font-weight:600}
+.sf .board .card:focus-within{border-color:var(--accent)}
+/* The General settings screen, in three columns: a picker of levels, the sections of the chosen level, and the chosen section. The two lists stay in view as the section scrolls. */
+.sf .levels{display:grid;grid-template-columns:220px 210px minmax(0,1fr);gap:16px;align-items:start}
+.sf .levels .pane{display:flex;flex-direction:column;gap:12px;min-width:0}
+.sf .levels .picker,.sf .levels .sections{position:sticky;top:calc(var(--top-h,57px) + 12px);padding:8px;max-height:calc(100vh - var(--top-h,57px) - 24px);overflow-y:auto}
+.sf .levels .picker ul,.sf .levels .sections ul{list-style:none;margin:0;padding:0}
+.sf .levels .picker ul ul{margin-left:14px;border-left:1px solid var(--line)}
+.sf .levels .picker .entry{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-right:6px}
+.sf .levels .picker .entry .muted{font-size:11.5px;white-space:nowrap}
+.sf .levels .picker a,.sf .levels .sections a{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;padding:0 8px;border-radius:4px;text-decoration:none;font-weight:500;overflow-wrap:anywhere}
+.sf .levels .picker a:hover,.sf .levels .sections a:hover{background:var(--tint)}
+.sf .levels .picker a[aria-current="page"],.sf .levels .sections a[aria-current="page"]{font-weight:600;color:var(--accent);background:var(--accent-soft)}
+.sf .levels .sections .n{font-size:11.5px;font-weight:500;color:var(--muted);white-space:nowrap}
+.sf .levels .sections a[aria-current="page"] .n{color:var(--accent)}
+.sf .levels .sections hr{border:none;border-top:1px solid var(--line);margin:6px 0}
+/* Below about 1100px the sections are a wrapping row of tabs above the section, beside the picker; below 760px everything is one column. */
+@media (max-width:1100px){.sf .levels{grid-template-columns:minmax(180px,220px) minmax(0,1fr)}.sf .levels .picker{grid-row:span 2}.sf .levels .sections{position:static;max-height:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}.sf .levels .sections ul{display:flex;flex-wrap:wrap;gap:4px}.sf .levels .sections hr{border-top:none;border-left:1px solid var(--line);margin:0;align-self:stretch}}
+@media (max-width:760px){.sf .levels{grid-template-columns:minmax(0,1fr)}.sf .levels .picker{position:static;max-height:none;grid-row:auto}}
+/* The search of a level's settings, above the columns, and what it found. */
+.sf .search{display:flex;gap:8px;align-items:center}
+.sf .search input::-webkit-search-cancel-button{appearance:none;-webkit-appearance:none}
+.sf .search input{flex:1 1 auto;min-width:0;min-height:36px;padding:0 10px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit}
+.sf .result{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(90px,160px);gap:12px;padding:8px 0;border-top:1px solid var(--line);align-items:center}
+.sf .result:first-child{border-top:none}
+.sf mark{background:var(--warn-soft);color:inherit;padding:0 1px;border-radius:2px}
+/* One line per setting: its help, name, value, where the value comes from, and Change. Its help, its warnings and its editor open under it, across the line. */
+.sf .srows{display:flex;flex-direction:column}
+.sf .srow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(70px,150px) 92px;gap:4px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.sf .srow:first-child{border-top:none}
+.sf .srow .name{display:flex;align-items:center;gap:6px;font-weight:500}
+.sf .srow .act{justify-self:end}
+.sf .q{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--muted);font:600 11px "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;padding:0}
+.sf .q.on{border-color:var(--accent);color:var(--accent)}
+.sf .q.none{visibility:hidden}
+.sf .src{font-size:11.5px;color:var(--muted)}
+.sf .src.here{color:var(--accent);font-weight:600}
+.sf .help{grid-column:1 / -1;margin:2px 0 4px 26px;padding:8px 10px;border-left:3px solid var(--line);background:var(--tint);border-radius:0 4px 4px 0;color:var(--muted)}
+.sf .row-note{grid-column:1 / -1;margin-left:26px}
+.sf .editing{grid-column:1 / -1;margin:4px 0 6px;padding:10px 12px;border:1px solid var(--accent);border-radius:6px;display:flex;flex-direction:column;gap:8px}
+.sf .note{border-left:3px solid var(--line);padding-left:10px}
+@media (max-width:760px){.sf .srow{grid-template-columns:minmax(0,1fr) auto}.sf .srow .act{grid-column:2;grid-row:1}.sf .srow .val,.sf .srow .src{grid-column:1}.sf .result{grid-template-columns:minmax(0,1fr)}}
+/* The Overview of a project or a repo: what is in force and what is to be warned of, side by side. */
+.sf .ov{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:start}
+.sf .contents{display:contents}
+/* Text for a screen reader only, such as a box's name where the line above already shows it. */
+.sf .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* A control that is switched off, by role (useGate) or while a request is under way: lower emphasis, a not-allowed cursor and no hover change. The colours are the --off-* tokens, set for light and dark in the palette (colours.ts). A selected one still shows that it is selected. */
+.sf .btn:disabled,.sf .btn:disabled:hover,.sf .btn.primary:disabled,.sf .btn.danger:disabled{background:var(--off-bg);border-color:var(--off-line);color:var(--off-ink);cursor:not-allowed}
+.sf .btn.on:disabled,.sf .btn.on:disabled:hover{background:var(--off-bg);border-color:var(--off-ink);color:var(--off-ink);cursor:not-allowed}
+.sf .seg:has(button:disabled){background:var(--off-bg);border-color:var(--off-line)}
+.sf .seg button:disabled,.sf .seg button.on:disabled{color:var(--off-ink);cursor:not-allowed}
+.sf .seg button.on:disabled{background:var(--surface);box-shadow:0 0 0 1px var(--off-line)}
+.sf .field input:disabled,.sf .field select:disabled,.sf input:disabled,.sf select:disabled,.sf textarea:disabled{background:var(--off-bg);border-color:var(--off-line);color:var(--off-ink);cursor:not-allowed}
+.sf .sw:has(input:disabled){color:var(--off-ink);cursor:not-allowed}
+.sf .sw input:disabled{background:var(--off-bg);border-color:var(--off-line);cursor:not-allowed}
+.sf .sw input:disabled::after{background:var(--off-ink)}
+.sf .sw input:checked:disabled{background:var(--off-ink);border-color:var(--off-ink)}
+.sf .sw input:checked:disabled::after{background:var(--off-bg)}
+/* Where the keyboard is: an outline in the accent colour, on every control, for keyboard focus only. Inside a segmented control it is drawn within the button, which the control's rounded box would clip. */
+.sf a:focus-visible,.sf button:focus-visible,.sf input:focus-visible,.sf select:focus-visible,.sf textarea:focus-visible,.sf summary:focus-visible,.sf [tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sf .seg button:focus-visible{outline-offset:-2px}
+/* Layout and text helpers, so a screen names what it means instead of writing styles inline. The containers come first and the modifiers after them, so that a gap or an alignment given here wins over the .row, .stack or .columns it is added to. */
+.sf .stack{display:flex;flex-direction:column;gap:12px}
+/* Cards or groups side by side, as many as fit, one under the other on a narrow screen. */
+.sf .columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+.sf .columns.wide{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+/* A list without bullets or indent. */
+.sf .plain{list-style:none;margin:0;padding:0}
+/* A sample in the Branding card's preview: a framed box. A button in it is only shown (.static). */
+.sf .sample{border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.sf .between{justify-content:space-between}
+.sf .start{align-items:flex-start}
+.sf .end{align-items:flex-end}
+.sf .grow{flex:1 1 auto}
+.sf .shrink{min-width:0}
+.sf .gap-4{gap:4px}
+.sf .gap-6{gap:6px}
+.sf .gap-8{gap:8px}
+.sf .gap-10{gap:10px}
+.sf .gap-12{gap:12px}
+.sf .gap-14{gap:14px}
+.sf .gap-16{gap:16px}
+/* Padding above and below, for a part of a card that sits between others. */
+.sf .inset{padding:8px 0}
+/* As wide as what holds it. */
+.sf .w-full{width:100%}
+/* A box that fills the width it is given, however narrow, including the boxes of a .field, which are otherwise at least 160px wide. */
+.sf .full,.sf .field .full{min-width:0;width:100%}
+/* A box of several lines: full width, taller by dragging its corner, in the text colour. */
+.sf .box{width:100%;resize:vertical;color:inherit}
+/* The box of a repo's commands, never so narrow that a command is cut off at every word. */
+.sf .commands{min-width:220px}
+/* A part of a card set off from what is above it, or from what is below it. */
+.sf .separator{border-top:1px solid var(--line);padding-top:12px}
+.sf .separator-below{border-bottom:1px solid var(--line);padding-bottom:12px}
+/* The tabs of the setup screens, over a line. */
+.sf .tabs{border-bottom:1px solid var(--line)}
+/* Text that says something went wrong, or needs care. */
+.sf .alert{color:var(--bad)}
+.sf .warning{color:var(--warn)}
+/* A refusal from the server, beside the card or the controls it belongs to (ErrorNote). */
+.sf .card.refusal{color:var(--bad);border-color:var(--bad)}
+/* The drain's line under the top bar, on every signed-in screen while a drain is in force. */
+.sf .card.banner{margin:12px 24px 0;border-color:var(--warn)}
+.sf .btn.static{cursor:default}
+.sf hr.rule{width:100%;border:0;border-top:1px solid var(--line);margin:0}
+/* Set apart from what is above it by a gap. */
+.sf .spaced{margin-top:12px}
+/* A summary that reads as the heading of what it opens. */
+.sf summary.heading{font-weight:600;cursor:pointer}
+.sf .anywhere{overflow-wrap:anywhere}
+/* A secret shown once, to be copied: one click selects all of it. */
+.sf .secret{user-select:all}
+.sf .pre{white-space:pre-wrap}
+.sf .small{font-size:12.5px}
+/* A heading inside a part of a card, such as each channel under "Where they are sent". */
+.sf h4{margin:0;font-size:13px;font-weight:600}
+/* An explanation behind a round "i" beside what it explains (Info in ui.tsx): a small popover under it, as wide as its text up to the window's width less a margin. */
+.sf .info{position:relative;display:inline-flex;vertical-align:middle}
+.sf .info .q{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-size:12px}
+.sf .tip{position:absolute;z-index:20;top:calc(100% + 6px);left:-8px;width:max-content;max-width:min(360px,calc(100vw - 32px));padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:12.5px;font-weight:400;line-height:1.45;white-space:normal;overflow-wrap:anywhere;text-align:left;cursor:auto}
+.sf .titled{display:flex;align-items:center;gap:6px}

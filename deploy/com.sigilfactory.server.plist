@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The Sigil Factory service for macOS. deploy/install-macos.sh copies this to
+  /Library/LaunchDaemons with the folder that holds node filled in.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sigilfactory.server</string>
+
+  <!-- The run script reads the settings file, which launchd cannot do itself. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/usr/local/sigil-factory/deploy/run-service-macos</string>
+  </array>
+
+  <key>UserName</key>
+  <string>_sigilfactory</string>
+  <key>WorkingDirectory</key>
+  <string>/usr/local/var/sigil-factory</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/usr/local/var/sigil-factory</string>
+    <key>NODE_ENV</key>
+    <string>production</string>
+    <!-- Agents and verification commands need node, npm and git. -->
+    <key>PATH</key>
+    <string>__NODE_DIR__:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <!-- Start at boot, and again whenever it stops. -->
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <!-- On a stop the service cancels running jobs, gives them 20 seconds to say so on their
+       work items, and exits within 25. Keep this longer than that, or jobs are killed
+       mid-run and counted as interrupted at the next start. -->
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
+
+  <key>StandardOutPath</key>
+  <string>/usr/local/var/log/sigil-factory.log</string>
+  <key>StandardErrorPath</key>
+  <string>/usr/local/var/log/sigil-factory.log</string>
+</dict>
+</plist>

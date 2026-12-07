@@ -1,0 +1,244 @@
+# Build, lint and test for the factory repo.
+#
+# Runs on every push to main. Pull requests into main are validated by a build
+# validation branch policy that points at this pipeline (Azure Repos ignores the
+# YAML `pr` trigger), so the same steps gate every merge.
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  npm_config_cache: $(Pipeline.Workspace)/.npm
+  # Where Playwright keeps its browsers: a folder of its own, so that it can be cached.
+  PLAYWRIGHT_BROWSERS_PATH: $(Pipeline.Workspace)/.playwright
+
+steps:
+  # The oldest Node.js the factory supports (`engines` in package.json), which is what the
+  # Linux installer installs.
+  - task: UseNode@1
+    displayName: Use Node.js 24
+    inputs:
+      version: 24.x
+
+  - task: Cache@2
+    displayName: Cache npm downloads
+    inputs:
+      key: 'npm | "$(Agent.OS)" | package-lock.json'
+      restoreKeys: |
+        npm | "$(Agent.OS)"
+      path: $(npm_config_cache)
+
+  - script: npm ci
+    displayName: Install dependencies
+
+  - script: npm run lint
+    displayName: Lint
+
+  # ShellCheck on the install scripts and the service scripts. The Ubuntu image has it; it is
+  # installed only if it is missing, and the check fails in the pipeline if it cannot run.
+  - script: |
+      set -euo pipefail
+      command -v shellcheck >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }
+      npm run lint:shell
+    displayName: Lint the shell scripts
+
+  # Compiles the server and the shared package, checking their types as it does, and bundles
+  # the dashboard (Vite does not check types; the next step does).
+  - script: npm run build
+    displayName: Build
+
+  # Every type is checked once: the dashboard with its tests, the server's and the shared
+  # package's test files against what the build declared (the build finds itself up to date
+  # and checks nothing again), and the browser tests, whose harness imports apps/server/dist.
+  - script: npm run typecheck
+    displayName: Type-check, test files included
+
+  # The three Vitest tiers at once, each in its own process, with coverage: the unit tier
+  # held to its thresholds in coverage-thresholds.ts, then all tiers together held to theirs.
+  # Each tier's output is printed whole under its own heading when it ends, and a tier that
+  # fails is named on the build's summary page. The merged report is made only when every
+  # tier passed. See scripts/coverage.mjs.
+  # The sandbox the factory runs a repo's setup and verification commands in, which the
+  # integration tests run real commands through (workspace/sandboxed-shell.integration.test.ts):
+  # bubblewrap, socat and ripgrep, which the sandbox runtime needs on Linux. That test fails,
+  # rather than skips, when they are missing. Ubuntu keeps capabilities from the user
+  # namespaces the sandbox makes in two ways, and either makes every sandboxed command fail:
+  # kernel.apparmor_restrict_unprivileged_userns set to 1, and the AppArmor profile
+  # bwrap-userns-restrict, which confines what bubblewrap starts, the sandbox runtime's
+  # seccomp helper included. The setting is turned off and the profile unloaded for this build.
+  # Seen on build 237 (26 November 2026): with only the setting off, every command failed with
+  # "apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted ...)".
+  - script: |
+      set -euo pipefail
+      grep -E '^(PRETTY_NAME)=' /etc/os-release
+      sudo apt-get update -qq
+      sudo apt-get install -y -qq bubblewrap socat ripgrep
+      if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]; then
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      fi
+      if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+        echo "Unloading the AppArmor profile bwrap-userns-restrict for this build."
+        sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || echo "It was not loaded."
+      fi
+      echo "AppArmor profiles that name bwrap or userns: $(sudo aa-status 2>/dev/null | grep -E 'bwrap|userns' | tr -s ' \n' ' ' || true)"
+      echo "bubblewrap $(bwrap --version), $(socat -V | grep -m1 'socat version'), $(rg --version | head -n1)"
+    displayName: Install the sandbox for the repo's commands
+
+  - script: node scripts/coverage.mjs --junit $(Build.ArtifactStagingDirectory)/test-results
+    displayName: Unit, integration and end-to-end tests, with coverage
+
+  # The second half of the end-to-end tier: Chromium drives the built dashboard against the
+  # harness in e2e/harness. These tests add no coverage, so they write no blob report.
+  # Chromium is kept between builds, keyed on the Playwright version that needs it.
+  # The logging command is put together at run time: the agent prints a script before running
+  # it, and would act on the command if the script held it whole.
+  - script: |
+      node -e "console.log('#'.repeat(2) + 'vso[task.setvariable variable=PLAYWRIGHT_VERSION]' + JSON.parse(require('fs').readFileSync('node_modules/@playwright/test/package.json', 'utf8')).version)"
+    displayName: Read the Playwright version
+
+  - task: Cache@2
+    displayName: Cache Chromium for the browser tests
+    inputs:
+      key: 'playwright | "$(Agent.OS)" | "$(PLAYWRIGHT_VERSION)"'
+      path: $(PLAYWRIGHT_BROWSERS_PATH)
+
+  # With Chromium restored from the cache this only installs the system libraries it needs.
+  - script: npx playwright install --with-deps chromium
+    displayName: Install Chromium for the browser tests
+
+  # A pull request is gated on the smoke tests only: the browser tests tagged @smoke, which
+  # cover the paths that must never break. Every other build, including the one that runs on
+  # main after a merge, runs all of them.
+  - script: npx playwright test --grep @smoke --reporter=list,junit
+    displayName: Browser smoke tests
+    condition: and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'))
+    env:
+      PLAYWRIGHT_JUNIT_OUTPUT_FILE: $(Build.ArtifactStagingDirectory)/test-results/browser.xml
+
+  - script: npx playwright test --reporter=list,junit
+    displayName: Browser tests
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+    env:
+      PLAYWRIGHT_JUNIT_OUTPUT_FILE: $(Build.ArtifactStagingDirectory)/test-results/browser.xml
+
+  # The install package: the built factory with its production packages and nothing that only
+  # builds or tests it (scripts/package.mjs), as one tarball for Linux on x64, which
+  # `deploy/install.sh --package` takes. Made from the build above, once every test has passed.
+  - script: |
+      set -euo pipefail
+      node scripts/package.mjs --out "$(Agent.TempDirectory)/package/sigil-factory"
+      mkdir -p "$(Build.ArtifactStagingDirectory)/package"
+      tar -czf "$(Build.ArtifactStagingDirectory)/package/sigil-factory-linux-x64.tar.gz" -C "$(Agent.TempDirectory)/package" sigil-factory
+    displayName: Make the install package
+
+  - task: PublishPipelineArtifact@1
+    displayName: Keep the install package
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/package
+      artifact: sigil-factory-linux-x64
+
+  # Deploys that package to a server set up for it, on main only, once every test has passed.
+  # The server is the pipeline's variables DeployHost, DeployUser and DeployHostKey (its line of
+  # known_hosts), and DeployKey, a secret variable holding the private key in base64; nothing
+  # personal is in this file. On the server the key's forced command is
+  # deploy/receive-package.sh, which checks the package and installs it, draining first, so the
+  # key can do nothing else. A failed deploy is a warning, not a failed build: main itself built
+  # and passed. Without DeployHost the step is skipped. See docs/playbooks/linux.md.
+  # The key is a secret variable, not a secure file: Azure Pipelines checks a secure file a step
+  # names when a build is queued, whatever the step's condition (build 321), and variables set in
+  # the pipeline's settings cannot be read when the YAML is compiled to leave the step out
+  # (build 344, 27 November 2026). A secret variable is checked by nothing until the step runs.
+  # The logging command is put together at run time, as the Playwright step's is.
+  - script: |
+      set -euo pipefail
+      warn() { printf '%s%s\n' '##' "vso[task.logissue type=warning]$1"; }
+      case "${DEPLOY_KEY_BASE64:-}" in
+        '' | '$('*) warn "DeployHost is set but the secret variable DeployKey is not: the package was not deployed."; exit 1 ;;
+      esac
+      key="$(Agent.TempDirectory)/deploy_key"
+      known="$(Agent.TempDirectory)/deploy_known_hosts"
+      trap 'rm -f "$key"' EXIT
+      umask 077
+      printf '%s' "$DEPLOY_KEY_BASE64" | base64 -d > "$key" || { warn "DeployKey is not a key in base64: the package was not deployed."; exit 1; }
+      printf '%s\n' "$DEPLOY_HOST_KEY" > "$known"
+      # The package goes on standard input; the command is the key's own, on the server.
+      ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ServerAliveInterval=30 \
+        "$DEPLOY_USER@$DEPLOY_HOST" < "$(Build.ArtifactStagingDirectory)/package/sigil-factory-linux-x64.tar.gz"
+    displayName: Deploy to the server
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'), ne(variables['DeployHost'], ''))
+    continueOnError: true
+    env:
+      DEPLOY_KEY_BASE64: $(DeployKey)
+      DEPLOY_HOST: $(DeployHost)
+      DEPLOY_USER: $(DeployUser)
+      DEPLOY_HOST_KEY: $(DeployHostKey)
+
+  # One test run per tier on the build's Tests tab, named for the tier, and one for the browser tests.
+  - task: PublishTestResults@2
+    displayName: Publish unit tests results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: $(Build.ArtifactStagingDirectory)/test-results/unit.xml
+      testRunTitle: Unit tests
+      failTaskOnMissingResultsFile: false
+
+  - task: PublishTestResults@2
+    displayName: Publish integration tests results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: $(Build.ArtifactStagingDirectory)/test-results/integration.xml
+      testRunTitle: Integration tests
+      failTaskOnMissingResultsFile: false
+
+  - task: PublishTestResults@2
+    displayName: Publish end-to-end tests results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: $(Build.ArtifactStagingDirectory)/test-results/e2e.xml
+      testRunTitle: End-to-end tests
+      failTaskOnMissingResultsFile: false
+
+  - task: PublishTestResults@2
+    displayName: Publish browser tests results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: $(Build.ArtifactStagingDirectory)/test-results/browser.xml
+      testRunTitle: Browser tests
+      failTaskOnMissingResultsFile: false
+
+  # When a build fails: the screenshot and trace of each failed browser test, and the log of
+  # the server they ran against.
+  - task: PublishPipelineArtifact@1
+    displayName: Keep the browser tests' screenshots and server log
+    condition: failed()
+    # The folder is missing when the build failed before the browser tests ran.
+    continueOnError: true
+    inputs:
+      targetPath: e2e/results
+      artifact: browser-test-results
+
+  # The raw result files, one per tier and one for the browser tests, kept with the build.
+  - task: PublishPipelineArtifact@1
+    displayName: Keep the test result files
+    condition: succeededOrFailed()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/test-results
+      artifact: test-results
+
+  # One coverage report, of all tiers together: the build's Code Coverage tab. Each tier's
+  # figures by folder are in the test step's log.
+  - task: PublishCodeCoverageResults@2
+    displayName: Publish coverage of all tiers together
+    inputs:
+      summaryFileLocation: coverage/all/cobertura-coverage.xml

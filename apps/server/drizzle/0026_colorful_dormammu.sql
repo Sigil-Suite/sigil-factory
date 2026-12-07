@@ -1,0 +1,1 @@
+ALTER TABLE `factory_pull_requests` ADD `conflict` text;

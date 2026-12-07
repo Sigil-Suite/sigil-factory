@@ -1,0 +1,5 @@
+# Files that run on Linux keep Unix line endings on every checkout.
+*.sh text eol=lf
+deploy/* text eol=lf
+# The reference suite's fixture is pushed to a repo exactly as the factory ships it.
+apps/server/reference/fixture/** text eol=lf

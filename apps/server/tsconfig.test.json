@@ -1,0 +1,19 @@
+{
+  // Type-checks the test files and the shared test code (*.contract.ts), and writes nothing.
+  // The build (tsconfig.json) type-checks the rest of src and leaves these out so that they
+  // do not land in dist; Vitest runs them without checking types. What a test imports from
+  // src is read from the build's declarations, so the build is not checked a second time:
+  // `npm run typecheck` runs the build's `tsc -b apps/server` first.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "sourceMap": false,
+    // The end-to-end test shares the fakes in e2e/harness, which are outside src.
+    "rootDir": "../.."
+  },
+  "include": ["src/**/*.test.ts", "src/**/*.contract.ts"],
+  "exclude": [],
+  "references": [{ "path": "./tsconfig.json" }]
+}

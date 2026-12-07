@@ -1,0 +1,127 @@
+# Publishing to GitHub
+
+Where the repository lives, how its public copy on GitHub is made and kept up to date, and
+what happens to an issue or a pull request opened there. For contributors, the short form is
+in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Where things live
+
+- **Azure DevOps is the home.** The repository, its full history, the backlog (Azure Boards)
+  and the pipeline (`azure-pipelines.yml`) are there, and every change reaches `main` through
+  a pull request there that the pipeline has passed.
+- **GitHub has a one-way mirror of `main`,** at
+  [github.com/Sigil-Suite/sigil-factory](https://github.com/Sigil-Suite/sigil-factory).
+  Nothing is merged on GitHub, and nothing flows back from it on its own.
+- **The public history starts from one commit** of the tree as it was when it was first
+  published. The history before it stays in Azure DevOps only: it was written before the
+  repository was meant to be public, and only the tree has been cleaned of private names.
+  Each later public commit brings the tree up to a later commit of `main`.
+
+## What must not be published
+
+The published tree holds no private host, organization or project name, no personal address
+and no credential. Test fixtures and examples use made-up names: the project Contoso Labs,
+the repos Contoso Web and Contoso App, the organization `example`, and people such as Ana and
+Ben. The name Sigil Factory and the copyright lines naming its author stay.
+
+`scripts/private-scan.mjs` checks a tree for both kinds of thing:
+
+- **A deny list** of private names, kept outside the repository, because it names them itself.
+  It is never committed. Keep it at `~/.sigil-factory/deny-list.txt`, beside the master key of
+  a development machine, and give its path with `--deny <file>` or the environment variable
+  `SIGIL_FACTORY_DENY_LIST`. One term a line, matched as plain text whatever its case; a line
+  starting with `re:` is a regular expression; a line starting with `#` is a comment. List
+  the private project and repo names in every spelling (with a space, `_`, `-`, `%20`), the
+  organization, hosts and addresses, personal email addresses (or a pattern for the common
+  mail providers) and IDs read from the live organization (tenant, app, project).
+- **Credentials by their real shape**, built into the script: Anthropic keys and tokens,
+  Slack tokens and webhook addresses, Teams workflow signatures and webhook addresses, Azure
+  DevOps personal access tokens, Microsoft Entra client secrets, GitHub tokens, AWS keys,
+  private keys and signed tokens. A value that also says it is made up (it contains `test`,
+  `example`, `fake` or `0123456789`, as the repo's test values do) is not reported.
+
+```sh
+export SIGIL_FACTORY_DENY_LIST="$HOME/.sigil-factory/deny-list.txt"
+npm run scan:private                 # the files git tracks in this checkout
+npm run scan:private -- <folder>     # another checkout, or any folder
+```
+
+It prints the file and line of each find, and for a deny list term the list's line number
+rather than the term; it never prints what a credential pattern matched. It exits 1 when it
+finds something and 2 when it cannot run, without a deny list for instance. Run it before
+publishing, and after a change that adds names to fixtures or docs.
+
+## Making a public commit
+
+`scripts/public-snapshot.mjs` makes the commit and scans it. It never pushes and never adds
+a remote; pushing is done by hand, and only on the owner's go-ahead.
+
+```sh
+export SIGIL_FACTORY_DENY_LIST="$HOME/.sigil-factory/deny-list.txt"
+git fetch origin && git switch main && git pull --ff-only
+
+# The first public commit: one commit, with no parent.
+npm run publish:snapshot -- --author "Name <id+user@users.noreply.github.com>"
+
+# A later one, on top of what GitHub holds.
+git clone https://github.com/Sigil-Suite/sigil-factory.git ../sigil-factory-public     # once; git -C ../sigil-factory-public pull later
+npm run publish:snapshot -- --onto ../sigil-factory-public --author "Name <id+user@users.noreply.github.com>"
+```
+
+What it does:
+
+1. Writes the tree of `main` (or `--ref <commit>`) into a new folder under the system's
+   temporary folder (or `--out <folder>`), through an index of its own, so the checkout is
+   not touched. Only what git tracks is in it, with the line endings and executable bits git
+   stores, and the script checks that the tree it made is the commit's tree, object for
+   object.
+2. With `--onto`, clones the given public checkout first and makes the commit on top of its
+   `HEAD`. The message lists the subjects of the commits since the one the last public commit
+   was made from, which its `Source-Commit:` line names, and adds a `Co-authored-by:` line for
+   each other author among them. Tools
+   get no line: the factory's service identity, which has no mail address, and AI assistants
+   (an `@anthropic.com` address or a name starting "Claude"). An
+   author whose address the deny list matches gets no line; the script names them, and they
+   are credited by hand if they are not the publisher under another name. The clone's
+   `origin`, the folder it was made from, is removed, so the result has no remote at all.
+3. Scans the tree, the commit message and the author against the deny list and the
+   credential patterns. On a find it stops and leaves the folder uncommitted: take the find
+   out of `main` through a pull request and make the commit again.
+4. Commits, with the author given (or this checkout's git user), and prints the folder, the
+   commit and the command to push it.
+
+Give `--author` an address that may be public, such as a GitHub noreply address: the
+script refuses an author the deny list matches, which a personal address in it does.
+
+Then read the commit (`git -C <folder> show --stat`), and with the owner's go-ahead push it:
+
+```sh
+git -C <folder> push https://github.com/Sigil-Suite/sigil-factory.git main
+```
+
+The first push goes to an empty repository. A later one is a fast-forward of GitHub's `main`;
+if GitHub's `main` has moved since the clone was pulled, pull it and make the commit again.
+
+### Keeping the mirror up to date
+
+Each publish is the same by hand: after changes have merged into `main` in Azure DevOps, make
+the next commit with `--onto` and push it. One public commit may carry many merges. The
+pipeline does not publish: it holds no GitHub credential, and a push to the public repository
+is a person's decision.
+
+## Issues
+
+Issues are opened on GitHub. They are triaged there by hand: a question is answered on the
+issue, and anything to be done becomes a work item in Azure Boards, whose number is written
+on the issue. The issue is closed with a link to the public commit that settles it, or with
+the reason it will not be done.
+
+A security problem is not an issue: [SECURITY.md](../SECURITY.md) says how to report it.
+
+## Pull requests
+
+Pull requests are not accepted on GitHub: the code is maintained in Azure DevOps, and the
+mirror only publishes it. [CONTRIBUTING.md](../CONTRIBUTING.md) and the repository's pull
+request template say so; one opened anyway is closed with a link to CONTRIBUTING.md. Anyone
+who wants to change the factory forks it under its licence, and a change worth having
+upstream is suggested in an issue and made in Azure DevOps.

@@ -1,0 +1,1 @@
+ALTER TABLE `feature_run_stories` ADD `merging_at` integer;

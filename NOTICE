@@ -1,0 +1,9 @@
+Sigil Factory
+Copyright 2026 Michael Liang
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+This product depends on third-party software under its own licences; see
+THIRD-PARTY-NOTICES.md. The Claude Agent SDK, which the factory uses to run its
+agents, is not open source: it is provided by Anthropic under its own terms, and
+those terms, not this licence, govern its use.

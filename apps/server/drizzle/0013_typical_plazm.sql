@@ -1,0 +1,1 @@
+ALTER TABLE `jobs` ADD `automatic` integer DEFAULT false NOT NULL;

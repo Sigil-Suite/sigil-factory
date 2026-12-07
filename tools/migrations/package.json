@@ -1,0 +1,14 @@
+{
+  "name": "@sigil-factory/migrations",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "The tool that writes a migration after the database schema changes. Used by developers only: an installed factory applies the migrations already written and never needs this package.",
+  "scripts": {
+    "generate": "drizzle-kit generate"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11"
+  }
+}

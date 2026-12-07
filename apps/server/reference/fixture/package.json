@@ -1,0 +1,11 @@
+{
+  "name": "sigil-reference-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The small library Sigil Factory's reference suite runs its stages on.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

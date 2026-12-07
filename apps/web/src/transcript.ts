@@ -1,0 +1,211 @@
+// @coverage pure
+// Copyright 2026 Michael Liang
+// SPDX-License-Identifier: Apache-2.0
+import type { JobEventView } from '@sigil-factory/shared';
+
+/** One line of the transcript as the job detail screen shows it. */
+export interface TranscriptEntry {
+  key: string;
+  createdAt: number;
+  kind: 'System' | 'Assistant' | 'Thinking' | 'Tool call' | 'Tool result' | 'Error';
+  tone: '' | 'ok' | 'run' | 'bad';
+  title: string;
+  /** Prose shown in full. */
+  text?: string;
+  /** Detail shown on request: tool input or output, or the summary of the agent's thinking. */
+  body?: string;
+  /** A plain fact about the line, shown beside its title: the exit code of a command that did not return 0. */
+  note?: string;
+}
+
+interface Block {
+  type?: string;
+  text?: string;
+  /** Of a thinking block: the summary of the agent's reasoning, empty where none was shown. */
+  thinking?: string;
+  /** Of a tool call: its ID, which its result names in `tool_use_id`. */
+  id?: string;
+  name?: string;
+  input?: unknown;
+  tool_use_id?: string;
+  content?: unknown;
+  is_error?: boolean;
+}
+
+/** The tool that runs a shell command. */
+const SHELL_TOOL = 'Bash';
+/** How the agent's shell tool begins the result of a command that ran and did not return 0. */
+const EXIT_CODE = /^Exit code (\d+)(?:\r?\n|$)/;
+
+/**
+ * The exit code of a shell command that ran to its end and did not return 0, or null for
+ * every other tool result. The agent's SDK marks such a result as an error and begins it
+ * with "Exit code 1", but the command did run: `grep` that found nothing, a formatter's
+ * check that found a file to format. So the code is a fact about the call, not a failure
+ * of it.
+ *
+ * Null, and so still a failed call when the result is marked as an error: a tool other
+ * than the shell, or a result whose call is not known; a result that does not begin with
+ * "Exit code" and a number (a command that was blocked, denied or timed out); and exit
+ * code 0, which is never an error by itself.
+ */
+export function exitCodeOf(tool: string | undefined, isError: unknown, content: unknown): number | null {
+  if (tool !== SHELL_TOOL || isError !== true) {
+    return null;
+  }
+  const code = EXIT_CODE.exec(resultText(content))?.[1];
+  return code === undefined || Number(code) === 0 ? null : Number(code);
+}
+
+const asBlocks = (content: unknown): Block[] => (Array.isArray(content) ? (content as Block[]) : typeof content === 'string' ? [{ type: 'text', text: content }] : []);
+
+/** A one-line label for a tool call: the tool and the argument that identifies it. */
+function toolTitle(name: string, input: unknown): string {
+  const args = (input ?? {}) as Record<string, unknown>;
+  const key = ['file_path', 'path', 'pattern', 'command', 'query', 'url'].find((candidate) => typeof args[candidate] === 'string');
+  const value = key ? String(args[key]).split('\n')[0]! : '';
+  return value ? `${name} ${value.length > 90 ? `${value.slice(0, 90)}…` : value}` : name;
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === 'string') {
+    return content;
+  }
+  return asBlocks(content)
+    .map((block) => (typeof block.text === 'string' ? block.text : JSON.stringify(block)))
+    .join('\n');
+}
+
+const lineCount = (text: string) => {
+  const lines = text.split('\n').length;
+  return lines === 1 ? '1 line' : `${lines} lines`;
+};
+
+const wordCount = (text: string) => {
+  const words = text.split(/\s+/).filter(Boolean).length;
+  return words === 1 ? '1 word' : `${words} words`;
+};
+
+/** A block of an assistant message that is the agent's thinking, which is not a turn of its own. */
+const isThinking = (block: Block) => block.type === 'thinking' || block.type === 'redacted_thinking';
+
+/** True when the job's events say its agent ran its commands without a sandbox. */
+export const ranUnsandboxed = (events: JobEventView[]) => events.some((event) => event.type === 'sandbox' && (event.payload as { sandboxed?: unknown } | null)?.sandboxed === false);
+
+/** The line of a `sandbox` event: where the agent's shell commands ran, and what they could reach. */
+function sandboxEntry(base: { key: string; createdAt: number }, payload: Record<string, unknown>): TranscriptEntry {
+  if (payload.sandboxed === false) {
+    return { ...base, kind: 'System', tone: 'bad', title: 'Ran without a sandbox', text: `The agent's shell commands ran unconfined, as the service's account, with its network access: ${String(payload.reason ?? 'no reason was given')}.` };
+  }
+  const hosts = Array.isArray(payload.allowedHosts) ? payload.allowedHosts.map(String) : [];
+  return {
+    ...base,
+    kind: 'System',
+    tone: '',
+    title: 'Commands run in the sandbox',
+    text: hosts.length === 0 ? "The agent's shell commands run in its sandbox, with no network." : `The agent's shell commands run in its sandbox, and can reach only ${hosts.join(', ')}.`,
+  };
+}
+
+/**
+ * Turns the stored events of a job into transcript lines: one per message from the
+ * agent, per summary of its thinking, per tool call and per tool result, in the order they
+ * came. A summary of thinking comes before the message or tool call it led to, and is
+ * folded, like a tool's input and output; a message that holds only thinking is not counted
+ * as a turn. Thinking blocks with no text (an older job's, or a model's that shows none) and
+ * redacted ones are left out. A shell command that returned something other than 0 is a
+ * finished call with its exit code as a note (`exitCodeOf`); any other result marked as an
+ * error is a failed call.
+ */
+/** The job's warm cache: the key it was given and how long its copies took, or why it started cold; and what it was not given. */
+function warmCacheEntry(base: Pick<TranscriptEntry, 'createdAt' | 'key'>, payload: Record<string, unknown>): TranscriptEntry {
+  const key = typeof payload.key === 'string' ? payload.key : null;
+  const missing = Array.isArray(payload.missing) ? payload.missing.filter((each): each is string => typeof each === 'string') : [];
+  const lines = [
+    key === null ? `Started cold: ${String(payload.cold ?? 'no cache')}.` : `Given the repo's warm cache ${key.slice(0, 12)}${typeof payload.copyMs === 'number' ? `; its copies took ${(payload.copyMs / 1000).toFixed(1)} s` : ''}.`,
+    ...(missing.length > 0 ? [`Not in the cache, so not given: ${missing.join(', ')}.`] : []),
+    ...(payload.readOnly === false ? ['No sandbox runs here: nothing kept the paths read in the cache read-only.'] : []),
+  ];
+  return { ...base, kind: 'System', tone: payload.readOnly === false ? 'bad' : '', title: key === null ? 'Started cold' : 'Warm cache', text: lines.join('\n') };
+}
+
+/**
+ * The Feature branch a job worked from, and whether the job created it. An event written before
+ * the branch came from a Feature run names no Feature: it says the branch alone.
+ */
+function featureBranchEntry(base: Pick<TranscriptEntry, 'createdAt' | 'key'>, payload: Record<string, unknown>): TranscriptEntry {
+  const branch = String(payload.branch ?? 'unknown');
+  const defaultBranch = String(payload.defaultBranch ?? 'unknown');
+  const whose = typeof payload.featureId === 'number' ? `, the Feature branch of Feature #${payload.featureId}` : '';
+  const lines = [`Worked from ${branch}${whose}, not the default branch ${defaultBranch}.`, ...(payload.created === true ? [`The branch was not in the remote: this job created it from ${defaultBranch}.`] : [])];
+  return { ...base, kind: 'System', tone: '', title: 'Feature branch', text: lines.join('\n') };
+}
+
+export function toTranscript(events: JobEventView[]): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  /** The tool of each call seen so far, by the call's ID, so that a result can be read as its tool's. */
+  const tools = new Map<string, string>();
+  let turn = 0;
+  for (const event of events) {
+    const payload = (event.payload ?? {}) as Record<string, unknown>;
+    const base = { createdAt: event.createdAt };
+    const key = (index: number) => `${event.seq}-${index}`;
+
+    if (event.type === 'init') {
+      entries.push({ ...base, key: key(0), kind: 'System', tone: '', title: 'Job started', text: `Model ${String(payload.model ?? 'unknown')}. Tools: ${(Array.isArray(payload.tools) ? payload.tools : []).join(', ') || 'none'}.` });
+    } else if (event.type === 'assistant') {
+      const blocks = asBlocks(payload.content);
+      if (blocks.length === 0 || !blocks.every(isThinking)) {
+        turn += 1;
+      }
+      blocks.forEach((block, index) => {
+        if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+          const thinking = block.thinking.trim();
+          entries.push({ ...base, key: key(index), kind: 'Thinking', tone: '', title: wordCount(thinking), body: thinking });
+        } else if (block.type === 'text' && block.text?.trim()) {
+          entries.push({ ...base, key: key(index), kind: 'Assistant', tone: 'ok', title: `Turn ${turn}`, text: block.text.trim() });
+        } else if (block.type === 'tool_use') {
+          if (typeof block.id === 'string' && typeof block.name === 'string') {
+            tools.set(block.id, block.name);
+          }
+          entries.push({ ...base, key: key(index), kind: 'Tool call', tone: 'run', title: toolTitle(block.name ?? 'Tool', block.input), body: JSON.stringify(block.input ?? {}, null, 2) });
+        }
+      });
+    } else if (event.type === 'user') {
+      asBlocks(payload.content).forEach((block, index) => {
+        if (block.type === 'tool_result') {
+          const output = resultText(block.content);
+          const exitCode = exitCodeOf(typeof block.tool_use_id === 'string' ? tools.get(block.tool_use_id) : undefined, block.is_error, block.content);
+          const failed = block.is_error && exitCode === null;
+          entries.push({
+            ...base,
+            key: key(index),
+            kind: 'Tool result',
+            tone: failed ? 'bad' : '',
+            title: failed ? 'Failed' : lineCount(output),
+            body: output || '(no output)',
+            ...(exitCode === null ? {} : { note: `exit code ${exitCode}` }),
+          });
+        }
+      });
+    } else if (event.type === 'result') {
+      const failed = payload.subtype !== 'success' || payload.isError === true;
+      entries.push({ ...base, key: key(0), kind: 'System', tone: failed ? 'bad' : 'ok', title: failed ? 'Run ended with an error' : 'Run finished', text: Array.isArray(payload.errors) && payload.errors.length > 0 ? payload.errors.join('\n') : undefined });
+    } else if (event.type === 'error') {
+      entries.push({ ...base, key: key(0), kind: 'Error', tone: 'bad', title: 'Error', text: String(payload.message ?? '') });
+    } else if (event.type === 'sandbox') {
+      // Written before the agent starts, for a stage that runs shell commands: in the sandbox, or without one.
+      entries.push(sandboxEntry({ ...base, key: key(0) }, payload));
+    } else if (event.type === 'warm-cache') {
+      // Written once the workspace is prepared, for a job whose repo has a warm-up (story 652).
+      entries.push(warmCacheEntry({ ...base, key: key(0) }, payload));
+    } else if (event.type === 'target-branch') {
+      // Written once the workspace is prepared, for a job that worked from its Feature's branch in place of the default branch.
+      entries.push(featureBranchEntry({ ...base, key: key(0) }, payload));
+    } else if (event.type === 'interrupted') {
+      // Written when the factory found the job running after a crash or a kill, and started it again.
+      entries.push({ ...base, key: key(0), kind: 'System', tone: '', title: 'Interrupted, started again', text: String(payload.message ?? '') });
+    }
+  }
+  return entries;
+}

@@ -1,0 +1,1 @@
+ALTER TABLE `feature_runs` ADD `auto_rounds` integer DEFAULT 0 NOT NULL;

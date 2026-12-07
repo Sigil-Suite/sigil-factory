@@ -1,0 +1,21 @@
+# Caddy in front of Sigil Factory: HTTPS with an automatically renewed certificate.
+# deploy/install.sh --domain <host> writes this to /etc/caddy/Caddyfile with the host
+# name filled in. The name must resolve to this machine and ports 80 and 443 must be
+# reachable for the certificate to be issued.
+
+factory.example.com {
+	# Everything is compressed except the job transcript, a long-lived event stream: Caddy
+	# before 2.7 (Ubuntu's package is 2.6.2) holds a stream it compresses until it closes.
+	# The service also marks the stream so that a Caddyfile without these lines leaves it alone.
+	@compressed not path_regexp ^/api/jobs/[^/]+/stream$
+	encode @compressed zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Caddy passes an event stream through unbuffered, and the service sends a keep-alive
+	# line on it every 15 seconds.
+	reverse_proxy 127.0.0.1:8787
+}

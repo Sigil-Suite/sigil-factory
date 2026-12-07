@@ -1,0 +1,69 @@
+{
+  "name": "sigil-factory",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "A software factory for Azure DevOps: tag-triggered Claude agents across the development lifecycle.",
+  "homepage": "https://github.com/Sigil-Suite/sigil-factory#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sigil-Suite/sigil-factory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Sigil-Suite/sigil-factory/issues"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tools/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -b apps/server && npm run build -w @sigil-factory/web",
+    "typecheck": "tsc -b apps/server && tsc -p packages/shared/tsconfig.test.json && tsc -p apps/server/tsconfig.test.json && npm run typecheck -w @sigil-factory/web && tsc -p e2e",
+    "lint": "eslint . && node scripts/headers.mjs --check && node scripts/third-party-notices.mjs --check && tsx scripts/settings-reference.mjs --check && tsx scripts/skill-reference.mjs --check",
+    "headers": "node scripts/headers.mjs",
+    "lint:shell": "node scripts/lint-shell.mjs",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "vitest run --project e2e && playwright test",
+    "test:browser": "playwright test",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:live": "tsx apps/server/src/live/main.ts",
+    "test:all": "vitest run && playwright test",
+    "test:coverage": "node scripts/coverage.mjs",
+    "test:coverage:unit": "node scripts/coverage.mjs unit",
+    "coverage:docs": "node scripts/coverage-by-folder.mjs --docs",
+    "settings:docs": "tsx scripts/settings-reference.mjs",
+    "skill:docs": "tsx scripts/skill-reference.mjs",
+    "package": "node scripts/package.mjs",
+    "dev:server": "npm run dev -w @sigil-factory/server",
+    "dev:web": "npm run dev -w @sigil-factory/web",
+    "factory": "npm run --silent factory -w @sigil-factory/server --",
+    "db:generate": "npm run generate -w @sigil-factory/migrations",
+    "notices": "node scripts/third-party-notices.mjs",
+    "scan:private": "node scripts/private-scan.mjs",
+    "publish:snapshot": "node scripts/public-snapshot.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6",
+    "@vitest/coverage-v8": "^5.1.1",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true
+  }
+}

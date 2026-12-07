@@ -1,0 +1,58 @@
+[Unit]
+Description=Sigil Factory
+Documentation=file:///opt/sigil-factory/docs/playbooks/linux.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sigil-factory
+Group=sigil-factory
+WorkingDirectory=/var/lib/sigil-factory
+EnvironmentFile=/etc/sigil-factory/factory.env
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/sigil-factory
+ExecStart=/usr/bin/node /opt/sigil-factory/apps/server/dist/index.js
+Restart=on-failure
+RestartSec=5
+# On a stop the service cancels running jobs, gives them 20 seconds to say so on their work
+# items, and exits within 25. Keep this longer than that, or jobs are killed mid-run and
+# counted as interrupted at the next start.
+TimeoutStopSec=30
+# Agents and verification commands are child processes; stop them with the service.
+KillMode=control-group
+# When the kernel kills one of them because the machine ran out of memory (a large build), only
+# that process dies, and its job fails saying so. systemd's default, stop, would stop the whole
+# service, cancelling every other running job with it.
+OOMPolicy=continue
+
+# The service and the agents it starts may write only to the data folder and the work
+# folder (repo clones and job workspaces). install.sh creates both; a path named here that
+# does not exist stops the unit from starting.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sigil-factory /var/lib/sigil-factory-work
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+# Not ProtectKernelTunables=, ProtectKernelLogs= or ProtectHostname=: the sandbox around the
+# agents' and the repo's commands (bubblewrap) mounts a fresh /proc for each command, and with
+# any of them the kernel refuses it ("bwrap: Can't mount proc on /newroot/proc: Operation not
+# permitted"), so no sandboxed command can run. See the Linux playbook.
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+
+# To keep the master key in a systemd encrypted credential instead of a file, see the
+# Linux playbook, remove SIGIL_FACTORY_MASTER_KEY_FILE from factory.env, and uncomment:
+# LoadCredentialEncrypted=sigil-factory-master-key:/etc/sigil-factory/master.key.cred
+
+[Install]
+WantedBy=multi-user.target

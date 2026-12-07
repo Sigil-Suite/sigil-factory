@@ -1,0 +1,1 @@
+ALTER TABLE `feature_runs` ADD `approved_plan` text;

@@ -1,0 +1,1 @@
+ALTER TABLE `jobs` ADD `work_item_type` text;

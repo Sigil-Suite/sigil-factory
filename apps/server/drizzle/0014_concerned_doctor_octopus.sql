@@ -1,0 +1,1 @@
+ALTER TABLE `jobs` ADD `transcript_removed_at` integer;

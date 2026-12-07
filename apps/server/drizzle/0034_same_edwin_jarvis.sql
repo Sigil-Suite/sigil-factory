@@ -1,0 +1,1 @@
+ALTER TABLE `repos` ADD `missing_since` integer;

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Copyright 2026 Michael Liang
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Sigil Factory admin command. Runs as the service user with the service's own
+# settings, so it reads the same data folder and master key as the running service.
+#
+#   sudo sigil-factory status
+#   sudo sigil-factory set-credential azure-devops-pat
+#   sudo sigil-factory help
+
+set -euo pipefail
+
+ENV_FILE=/etc/sigil-factory/factory.env
+CLI=/opt/sigil-factory/apps/server/dist/cli.js
+SERVICE_USER=sigil-factory
+
+if [ ! -f "$CLI" ]; then
+  echo "Sigil Factory is not installed at /opt/sigil-factory. Run deploy/install.sh first." >&2
+  exit 1
+fi
+
+if [ "$(id -un)" != "$SERVICE_USER" ]; then
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this as root: sudo sigil-factory $*" >&2
+    exit 1
+  fi
+  # runuser keeps the terminal attached, so prompts for credentials and passwords work.
+  exec runuser -u "$SERVICE_USER" -- "$0" "$@"
+fi
+
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+cd /var/lib/sigil-factory
+exec node "$CLI" "$@"

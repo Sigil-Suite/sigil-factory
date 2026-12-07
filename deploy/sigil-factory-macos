@@ -1,0 +1,40 @@
+#!/bin/bash
+# Copyright 2026 Michael Liang
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Sigil Factory admin command for macOS. Runs as the service user with the service's
+# own settings, so it reads the same data folder and master key as the running service.
+#
+#   sudo sigil-factory status
+#   sudo sigil-factory set-credential azure-devops-pat
+#   sudo sigil-factory help
+
+set -euo pipefail
+
+ENV_FILE=/usr/local/etc/sigil-factory/factory.env
+CLI=/usr/local/sigil-factory/apps/server/dist/cli.js
+SERVICE_USER=_sigilfactory
+
+if [ ! -f "$CLI" ]; then
+  echo "Sigil Factory is not installed at /usr/local/sigil-factory. Run deploy/install-macos.sh first." >&2
+  exit 1
+fi
+
+if [ "$(id -un)" != "$SERVICE_USER" ]; then
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this as root: sudo sigil-factory $*" >&2
+    exit 1
+  fi
+  # sudo keeps the terminal attached, so prompts for credentials and passwords work.
+  exec sudo -u "$SERVICE_USER" -H "$0" "$@"
+fi
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+cd /usr/local/var/sigil-factory
+exec node "$CLI" "$@"
