@@ -16,6 +16,8 @@ export const IMAGE_FOLDER = 'docs/images';
 
 /** Where the published repository is, for links to what the wiki does not hold. */
 export const REPOSITORY_URL = 'https://github.com/Sigil-Suite/sigil-factory';
+/** Where GitHub serves the wiki's own files, its pictures among them. */
+export const WIKI_URL = `${REPOSITORY_URL}/wiki`;
 
 export interface WikiPage {
   /** The guide, by its path from the repository's root. */
@@ -146,7 +148,8 @@ export const darkTwin = (image: string) => image.replace(/\.png$/, '-dark.png');
 /**
  * Turns each picture of a wiki page that has a dark twin into the two, so that GitHub shows
  * the one of the reader's theme. A guide links only the light one, which is what it shows in
- * the repository.
+ * the repository. The dark one's address is absolute: GitHub makes an `<img>`'s `src` an address
+ * in the wiki, but leaves a `<source>`'s `srcset` as written, where a relative one is not found.
  */
 export function withDarkTwins(text: string, hasTwin: (image: string) => boolean): string {
   const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -155,7 +158,7 @@ export function withDarkTwins(text: string, hasTwin: (image: string) => boolean)
       code
         ? line
         : line.replace(/!\[([^\]]*)\]\((images\/[^()\s]+\.png)\)/g, (whole, alt: string, image: string) =>
-            hasTwin(image) ? `<picture><source media="(prefers-color-scheme: dark)" srcset="${darkTwin(image)}"><img alt="${escape(alt)}" src="${image}"></picture>` : whole,
+            hasTwin(image) ? `<picture><source media="(prefers-color-scheme: dark)" srcset="${WIKI_URL}/${darkTwin(image)}"><img alt="${escape(alt)}" src="${image}"></picture>` : whole,
           ),
     )
     .join('\n');
@@ -323,7 +326,7 @@ export function buildWiki({ guides, files, commit }: WikiInput): Wiki {
     '',
   ].join('\n');
 
-  pages['_Footer.md'] = `This wiki is made from the \`docs\` folder of [Sigil Factory](${REPOSITORY_URL}) at ${commit.slice(0, 7)}, and is replaced at each release. To report a mistake in it, [open an issue](${REPOSITORY_URL}/issues).\n`;
+  pages['_Footer.md'] = `This wiki is made from the \`docs\` folder of [Sigil Factory](${REPOSITORY_URL}) at ${commit.slice(0, 7)}, and is made again each time the repository is published. To report a mistake in it, [open an issue](${REPOSITORY_URL}/issues).\n`;
 
   // A screenshot no guide shows is one a guide stopped showing, or one taken for nothing. A dark
   // twin is shown with its light one, in the repository's guides as much as in the wiki.

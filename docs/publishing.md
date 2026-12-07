@@ -151,7 +151,8 @@ it, and `scripts/wiki.mjs` writes it:
 - **The screenshots, in the reader's theme.** Each picture of the dashboard in `docs/images`
   has a twin for the dark theme (`jobs.png` and `jobs-dark.png`). A guide links only the
   light one; in the wiki it becomes a `<picture>` that GitHub shows in the reader's light or
-  dark theme.
+  dark theme. The dark one is given by its full address in the wiki, because GitHub does not
+  rewrite a `<source>`'s address the way it does an `<img>`'s.
 - **The Sigil branding, in pictures.** GitHub gives a wiki no styles of its own: its fonts,
   colours and theme are GitHub's. So the brand is carried by pictures in `docs/wiki`: a banner
   over the home page and the factory's icon over the sidebar, on the factory's purple, which

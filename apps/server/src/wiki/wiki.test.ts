@@ -154,7 +154,7 @@ describe('pictures in the dark theme', () => {
     const text = ['   ![The "Jobs" screen](images/jobs.png)', '![Users](images/users.png)', '```', '![Jobs](images/jobs.png)', '```'].join('\n');
     expect(withDarkTwins(text, (image) => image === 'images/jobs.png')).toBe(
       [
-        '   <picture><source media="(prefers-color-scheme: dark)" srcset="images/jobs-dark.png"><img alt="The &quot;Jobs&quot; screen" src="images/jobs.png"></picture>',
+        '   <picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/Sigil-Suite/sigil-factory/wiki/images/jobs-dark.png"><img alt="The &quot;Jobs&quot; screen" src="images/jobs.png"></picture>',
         '![Users](images/users.png)',
         '```',
         '![Jobs](images/jobs.png)',
@@ -167,7 +167,7 @@ describe('pictures in the dark theme', () => {
     const wiki = buildWiki(repository({}, ['docs/images/jobs-dark.png']));
     expect(wiki.problems).toEqual([]);
     expect(wiki.images).toEqual(['docs/images/jobs-dark.png', 'docs/images/jobs.png']);
-    expect(wiki.pages['The-dashboard.md']).toBe('<picture><source media="(prefers-color-scheme: dark)" srcset="images/jobs-dark.png"><img alt="Jobs" src="images/jobs.png"></picture>\n');
+    expect(wiki.pages['The-dashboard.md']).toBe('<picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/Sigil-Suite/sigil-factory/wiki/images/jobs-dark.png"><img alt="Jobs" src="images/jobs.png"></picture>\n');
   });
 
   it('counts a dark twin as shown where only a guide left in the repository shows its light picture', () => {
@@ -184,7 +184,7 @@ describe('pictures in the dark theme', () => {
 describe('the home page', () => {
   it('opens with the Jobs screen in the reader\'s theme, when there is a picture of it', () => {
     const wiki = buildWiki(repository({}, ['docs/images/jobs-dark.png']));
-    expect(wiki.pages['Home.md']).toContain(`\n\n<picture><source media="(prefers-color-scheme: dark)" srcset="images/jobs-dark.png"><img alt="The dashboard's Jobs screen`);
+    expect(wiki.pages['Home.md']).toContain(`\n\n<picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/Sigil-Suite/sigil-factory/wiki/images/jobs-dark.png"><img alt="The dashboard's Jobs screen`);
   });
 
   it('has no picture when there is none of the Jobs screen', () => {
