@@ -12,8 +12,8 @@ is a one-way mirror of `main`: nothing is merged on GitHub.
 - **Issues:** open them on GitHub. They are triaged by hand; what is to be done becomes a
   work item in the maintainer's backlog, and the issue says which and is closed when a public
   commit settles it.
-- **Pull requests:** not accepted. The code is maintained in Azure DevOps, and a pull request
-  opened on GitHub is closed unread. To change the factory for yourself, fork it: the
+- **Pull requests:** not accepted. The code is maintained in Azure DevOps, and on GitHub only
+  the repository's collaborators can open a pull request. To change the factory for yourself, fork it: the
   [Apache License 2.0](LICENSE) allows that. To suggest a change, open an issue.
 - **Security problems:** not in an issue. See [SECURITY.md](SECURITY.md).
 

@@ -109,6 +109,41 @@ the next commit with `--onto` and push it. One public commit may carry many merg
 pipeline does not publish: it holds no GitHub credential, and a push to the public repository
 is a person's decision.
 
+### Releases
+
+A version is published when the commit that carries it is. Before the merge in Azure DevOps,
+the version is raised in every workspace's `package.json` and in `package-lock.json` (`npm
+version <x.y.z> --workspaces --include-workspace-root --no-git-tag-version`), and in the
+plugin's manifest, `skills/.claude-plugin/plugin.json` (see [The Claude Code
+plugin](claude-plugin.md); `npm run lint` fails until the two agree), and `CHANGELOG.md` gets
+the version's entry. After the public commit is pushed, the release is made on GitHub: a tag
+`v<x.y.z>` on that commit, and a release of the same name whose notes are the changelog's
+entry, with its links made absolute.
+
+```sh
+gh release create v<x.y.z> -R Sigil-Suite/sigil-factory --target main --title "Sigil Factory <x.y.z>" --notes-file <the entry>
+```
+
+Then the plugin is published to its marketplace repository, with the release's version:
+`npm run publish:plugin`, as [Publishing it](claude-plugin.md#publishing-it) says.
+
+## The repository's settings
+
+Set on GitHub by hand, and written here so that they can be checked:
+
+- **Features:** Issues on; Wikis, Projects, Discussions and Sponsorships off. Pull requests
+  can be opened by collaborators only.
+- **Actions:** disabled. The pipeline in Azure DevOps builds and tests the code; nothing runs
+  on GitHub.
+- **Rules:** a branch ruleset, "Protect main", on the default branch: it cannot be deleted or
+  force-pushed. GitHub's free plan offers rulesets only on a public repository, so it was made
+  just after the repository went public.
+- **Security:** private vulnerability reporting, which [SECURITY.md](../SECURITY.md) points to,
+  secret scanning with push protection, and Dependabot alerts. Dependabot's own pull requests
+  are off: a dependency is changed in Azure DevOps.
+- **About:** the description, `https://www.sigil-suite.com` as the website, and the topics. The
+  social preview is the factory's icon.
+
 ## Issues
 
 Issues are opened on GitHub. They are triaged there by hand: a question is answered on the
@@ -121,7 +156,8 @@ A security problem is not an issue: [SECURITY.md](../SECURITY.md) says how to re
 ## Pull requests
 
 Pull requests are not accepted on GitHub: the code is maintained in Azure DevOps, and the
-mirror only publishes it. [CONTRIBUTING.md](../CONTRIBUTING.md) and the repository's pull
-request template say so; one opened anyway is closed with a link to CONTRIBUTING.md. Anyone
+mirror only publishes it. The repository lets only its collaborators open one, and
+[CONTRIBUTING.md](../CONTRIBUTING.md) and the repository's pull request template say so; one
+opened anyway is closed with a link to CONTRIBUTING.md. Anyone
 who wants to change the factory forks it under its licence, and a change worth having
 upstream is suggested in an issue and made in Azure DevOps.

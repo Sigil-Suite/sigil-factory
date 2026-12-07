@@ -29,9 +29,19 @@ package leaves it out; take it from a checkout of the factory's repo.
 
 ## Installing it
 
-Copy the whole folder `skills/sigil-factory-work-items`, keeping its name.
+**Claude Code.** Install the `sigil-factory` plugin, which carries the skill and is updated
+with each release of the factory:
 
-**Claude Code.** A skill is a folder under a `skills` folder that Claude Code reads:
+```sh
+claude plugin marketplace add Sigil-Suite/sigil-plugins
+claude plugin install sigil-factory@sigil-suite
+```
+
+See [The Claude Code plugin](claude-plugin.md) for updating it and where it comes from. Installed
+this way, the skill is named `/sigil-factory:sigil-factory-work-items`.
+
+Or copy the whole folder `skills/sigil-factory-work-items`, keeping its name. A skill is a
+folder under a `skills` folder that Claude Code reads:
 
 - for one project, `.claude/skills/sigil-factory-work-items` in that project's folder, which
   can be committed so that everyone working in the repo has it;
@@ -54,9 +64,10 @@ cd skills && zip -r sigil-factory-work-items.zip sigil-factory-work-items
 ```
 
 **The steps for claude.ai were not tried here**: they are written from how skills are
-described to work, and the names of the settings may differ. The steps for Claude Code were
-not tried against Claude Code either, beyond checking that the folder has the shape a skill
-must have (`npm run lint` checks that; see below).
+described to work, and the names of the settings may differ. Copying the folder into Claude
+Code was not tried either, beyond checking that the folder has the shape a skill must have
+(`npm run lint` checks that; see below). Installing the plugin was tried: see
+[live-checks.md](live-checks.md).
 
 ## Using it
 

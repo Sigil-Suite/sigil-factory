@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1
+
+- **A Claude Code plugin.** The work item skill installs from a marketplace, a small
+  repository of its own: `claude plugin marketplace add Sigil-Suite/sigil-plugins`, then
+  `claude plugin install sigil-factory@sigil-suite`. The plugin carries the factory's version,
+  and each release publishes it. See [docs/claude-plugin.md](docs/claude-plugin.md).
+- **The skill's description loads.** Its front matter was not valid YAML, so Claude Code
+  loaded the skill with no description to choose it by. `npm run lint` now fails on front
+  matter that YAML would misread.
+- **Pull requests on GitHub** are open to the repository's collaborators only, as
+  [CONTRIBUTING.md](CONTRIBUTING.md) says. Issues are welcome.
+
 ## 1.0.0
 
 The first public version. Sigil Factory runs as a Linux service (Debian or Ubuntu, WSL2

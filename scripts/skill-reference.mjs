@@ -3,14 +3,16 @@
 // Writes the reference files of the work item skill (skills/sigil-factory-work-items/reference)
 // from sections of the docs, and checks the skill's hand-written files against what the skill
 // teaches. What is written from what is SKILL_REFERENCE in apps/server/src/skill/skill-reference.ts;
-// the checks are in skill-check.ts beside it. Run with tsx, which reads the TypeScript source.
+// the checks are in skill-check.ts beside it. It also checks the Claude Code plugin's manifest,
+// skills/.claude-plugin/plugin.json (plugin-check.ts). Run with tsx, which reads the TypeScript source.
 //
 //   npm run skill:docs                          writes the files
 //   tsx scripts/skill-reference.mjs --check     fails when they are not what would be written,
-//                                               or when a hand-written file breaks a rule
+//                                               or when a hand-written file or the plugin's manifest breaks a rule
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkPluginManifest, PLUGIN_MANIFEST } from '../apps/server/src/skill/plugin-check.ts';
 import { checkSkill } from '../apps/server/src/skill/skill-check.ts';
 import { REFERENCE_FOLDER, SKILL_FOLDER, SKILL_REFERENCE, staleReference, writeSkillReference } from '../apps/server/src/skill/skill-reference.ts';
 
@@ -75,4 +77,14 @@ for (const entry of fs.readdirSync(skill, { recursive: true, withFileTypes: true
 const problems = checkSkill(files);
 if (problems.length > 0) {
   fail([`${SKILL_FOLDER} breaks the rules its files are held to:`, ...problems.map((problem) => `  ${problem}`)]);
+}
+
+// The plugin that carries the skill to Claude Code.
+const pluginManifest = path.join(root, PLUGIN_MANIFEST);
+const pluginProblems = checkPluginManifest(
+  JSON.parse(read(path.join(root, 'package.json'))).version,
+  fs.existsSync(pluginManifest) ? read(pluginManifest) : undefined,
+);
+if (pluginProblems.length > 0) {
+  fail(["The Claude Code plugin's manifest breaks the rules it is held to:", ...pluginProblems.map((problem) => `  ${problem}`)]);
 }

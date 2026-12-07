@@ -1,6 +1,6 @@
 {
   "name": "sigil-factory",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -47,7 +47,8 @@
     "db:generate": "npm run generate -w @sigil-factory/migrations",
     "notices": "node scripts/third-party-notices.mjs",
     "scan:private": "node scripts/private-scan.mjs",
-    "publish:snapshot": "node scripts/public-snapshot.mjs"
+    "publish:snapshot": "node scripts/public-snapshot.mjs",
+    "publish:plugin": "tsx scripts/publish-plugin.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -1,6 +1,6 @@
 ---
 name: sigil-factory-work-items
-description: Writes and checks Azure DevOps work items (Features, user stories and bugs) in the shape Sigil Factory builds from, and explains the factory's side of a work item. Use when someone is writing, breaking down, filing or reviewing a work item that the factory will work on, asks what a factory: tag does or means, how a plan or a pull request is approved, how a Feature run works, or why the factory stopped, refused or is waiting on a work item.
+description: Writes and checks Azure DevOps work items (Features, user stories and bugs) in the shape Sigil Factory builds from, and explains the factory's side of a work item. Use when someone is writing, breaking down, filing or reviewing a work item that the factory will work on, asks what one of the factory's tags (factory:plan and the rest) does or means, how a plan or a pull request is approved, how a Feature run works, or why the factory stopped, refused or is waiting on a work item.
 ---
 
 # Work items for Sigil Factory

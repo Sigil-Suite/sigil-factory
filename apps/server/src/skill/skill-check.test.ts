@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { checkSkill, frontMatter, linkedFiles, tagsNamed, templateFields, TEMPLATES } from './skill-check.js';
+import { checkSkill, frontMatter, linkedFiles, plainYamlBreak, tagsNamed, templateFields, TEMPLATES } from './skill-check.js';
 
 const skill = [
   '---',
@@ -32,6 +32,18 @@ const good = {
   'reference/tags.md': '# Tags\n\n`factory:plan` starts the plan stage, and `factory:auto` chains.\n',
 };
 const withFile = (file: string, text: string) => ({ ...good, [file]: text });
+
+describe('a plain YAML value', () => {
+  it('is valid unless YAML would read part of it as something else', () => {
+    expect(plainYamlBreak('Writes work items. Use with factory:plan and factory:auto.')).toBeNull();
+    expect(plainYamlBreak('Says what a factory: tag does')).toBe('has a colon followed by a space');
+    expect(plainYamlBreak('Ends with a colon:')).toBe('has a colon followed by a space');
+    expect(plainYamlBreak('Issue #12 and the rest')).toBe('has a `#` after a space, which YAML reads as a comment');
+    expect(plainYamlBreak('C# is fine')).toBeNull();
+    expect(plainYamlBreak('- a list')).toBe('starts with `-`');
+    expect(plainYamlBreak('"quoted"')).toBe('starts with `"`');
+  });
+});
 
 describe('the front matter of a skill file', () => {
   it('is its name and description, and the instructions follow it', () => {
@@ -97,6 +109,15 @@ describe('checking the skill', () => {
     expect(checkSkill(withFile('SKILL.md', skill.replace(/description: .*/, 'description:')))).toEqual(['SKILL.md must have a `description:` on one line, saying what the skill does and when to use it: Claude chooses the skill by it.']);
     expect(checkSkill(withFile('SKILL.md', skill.replace(/description: .*/, `description: ${'a'.repeat(1025)}`)))).toEqual(['SKILL.md: the description must be at most 1024 characters with no angle brackets; it has 1025 characters.']);
     expect(checkSkill(withFile('SKILL.md', skill.replace(/description: .*/, 'description: Use for <work items>.')))).toEqual(['SKILL.md: the description must be at most 1024 characters with no angle brackets; it has 21 characters.']);
+  });
+
+  it('wants front matter that is valid YAML, as Claude Code reads it', () => {
+    expect(checkSkill(withFile('SKILL.md', skill.replace(/description: .*/, 'description: Explains what a factory: tag does.')))).toEqual([
+      'SKILL.md: `description:` is not valid YAML, because its value has a colon followed by a space. Claude Code then loads the skill with no name or description. Reword it.',
+    ]);
+    expect(checkSkill(withFile('SKILL.md', skill.replace(/description: .*/, 'description: `factory:plan` and `factory:auto`, explained.')))).toEqual([
+      'SKILL.md: `description:` is not valid YAML, because its value starts with `` ` ``. Claude Code then loads the skill with no name or description. Reword it.',
+    ]);
   });
 
   it('wants short instructions', () => {

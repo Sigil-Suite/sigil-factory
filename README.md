@@ -6,7 +6,10 @@ address review comments, add tests, release notes), writes the results back as c
 and provides a dashboard for jobs, costs, transcripts and settings.
 
 This page is for developers working on the factory. To install and run it, start with
-[docs/installing.md](docs/installing.md).
+[docs/installing.md](docs/installing.md). To have Claude Code help you write work items for
+it, install the [plugin](docs/claude-plugin.md):
+`/plugin marketplace add Sigil-Suite/sigil-plugins`, then
+`/plugin install sigil-factory@sigil-suite`.
 
 Before you spend time on it:
 
@@ -127,7 +130,7 @@ in `deploy/` are for Version 2 and not supported yet. For working on the code:
 | `apps/web` | The dashboard (React and Vite) |
 | `deploy` | Install scripts and service definitions for Linux, macOS and Windows |
 | `e2e` | The browser tests (Playwright) and the harness that starts the factory for them |
-| `skills` | A Claude skill for writing work items for the factory and explaining its tags; an installed factory does not have it |
+| `skills` | A Claude skill for writing work items for the factory and explaining its tags, and the Claude Code plugin that carries it; an installed factory does not have it |
 | `docs` | Everything else; see below |
 
 Tests sit next to the code they test: `*.test.ts` for unit tests, `*.integration.test.ts`
@@ -167,6 +170,7 @@ GitHub; to change the factory for yourself, fork it under its licence. See
 | [docs/playbooks/plans.md](docs/playbooks/plans.md) | Plans as work items: adding the Plan type to a process, approving a plan, the Task fallback |
 | [docs/using-the-factory.md](docs/using-the-factory.md) | Tags, stages, plan approval, limits and the other rules for what runs |
 | [docs/work-item-skill.md](docs/work-item-skill.md) | The Claude skill that writes and checks work items for the factory and explains its tags: installing it, using it, keeping it in step with the docs |
+| [docs/claude-plugin.md](docs/claude-plugin.md) | The Claude Code plugin that carries the skill, and its marketplace: installing and updating it, where it is, publishing it at a release |
 | [docs/settings.md](docs/settings.md) | Every setting a project or repo can set differently: what it takes, where it is changed, what it records |
 | [docs/dashboard.md](docs/dashboard.md) | The screens, users and roles, sensitive changes, the audit log |
 | [docs/integrations.md](docs/integrations.md) | Slack and Teams notifications, Azure DevOps webhooks |

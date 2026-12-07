@@ -70,6 +70,24 @@ export function linkedFiles(text: string): string[] {
     .map((target) => target.replace(/#.*$/, '').replace(/^\.\//, ''));
 }
 
+/**
+ * Why a front matter value, written plain (unquoted) on one line, is not valid YAML, or null
+ * when it is. YAML reads `: ` as a new key and ` #` as a comment, and a value may not start
+ * with one of its indicator characters.
+ */
+export function plainYamlBreak(value: string): string | null {
+  if (value.includes(': ') || value.endsWith(':')) {
+    return 'has a colon followed by a space';
+  }
+  if (value.includes(' #')) {
+    return 'has a `#` after a space, which YAML reads as a comment';
+  }
+  if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(value)) {
+    return value[0] === '`' ? 'starts with `` ` ``' : `starts with \`${value[0]}\``;
+  }
+  return null;
+}
+
 /** Every `factory:` tag a text names. */
 export const tagsNamed = (text: string) => [...new Set([...text.matchAll(/\bfactory:[a-z]+(?:-[a-z]+)*/g)].map((match) => match[0]))];
 
@@ -97,6 +115,12 @@ export function checkSkill(files: Readonly<Record<string, string>>): string[] {
       problems.push(`${SKILL_FILE} must have a \`description:\` on one line, saying what the skill does and when to use it: Claude chooses the skill by it.`);
     } else if (description.length > DESCRIPTION_LIMIT || /[<>]/.test(description)) {
       problems.push(`${SKILL_FILE}: the description must be at most ${DESCRIPTION_LIMIT} characters with no angle brackets; it has ${description.length} characters.`);
+    }
+    for (const [field, value] of Object.entries(front.fields)) {
+      const breaks = plainYamlBreak(value);
+      if (breaks !== null) {
+        problems.push(`${SKILL_FILE}: \`${field}:\` is not valid YAML, because its value ${breaks}. Claude Code then loads the skill with no name or description. Reword it.`);
+      }
     }
     const bodyLines = front.body.split('\n').length;
     if (bodyLines > BODY_LINE_LIMIT) {
