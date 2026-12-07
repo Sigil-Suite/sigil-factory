@@ -102,6 +102,8 @@ say different things:
   the docs no longer have, or have twice, fails `npm run skill:docs` and lint, naming the
   heading and the file: put the heading back, or change the list. To add a topic, add an
   entry to the list and a link to its file in `SKILL.md`.
+- A screenshot on a line of its own in those sections is left out of the reference: the
+  skill holds no images, and the words beside each picture say what it shows.
 - A heading about Feature runs can be in the list before its section is written, named in
   `NOT_WRITTEN_YET` in the same file. A heading on that list that is missing is only warned
   about, and the reference file says that the docs do not cover it yet. Once the section is

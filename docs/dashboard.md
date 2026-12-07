@@ -11,6 +11,8 @@ The top bar (the name, the screens, the factory's state, the theme and who is si
 stays in view however far a page scrolls. So do the picker of levels and the list of
 sections on the Settings screen, under it.
 
+![The Jobs screen: today's counts and spend, the filters, and the jobs with their work items, stages and statuses](images/jobs.png)
+
 | Screen | What it shows |
 |---|---|
 | Jobs | Today's counts and estimated spend, today being the day in the [factory's time zone](#time-zone); every job with its project and repo, filtered by status, stage, project, repo or search. A review the factory started by itself is marked "(automatic)". A review that [waits for its pull request's pipeline run](#a-review-that-waits-for-its-pipeline-run) reads "Waiting for the pipeline run" in place of "Running", and the Running card counts it under its worker slots, not in them: "1 more waits for its pipeline run". Each job names its work item by its type and number, such as "User Story #240 Add export" or "Bug #241" (see below). The [reference suite's jobs](#the-reference-suites-jobs) are left out unless **Show reference suite jobs** is on, and today's figures are real work's, with the suite's spend on a line of its own. A job of a [Feature run](using-the-factory.md#running-a-whole-feature) names its Feature in the **Feature run** column, linked to the run's page |
@@ -23,6 +25,12 @@ sections on the Settings screen, under it.
 | Audit | Who did what through the dashboard, newest first. The entry of a run of the reference suite (`reference-suite.run`) links to the run on the [Validation screen](#the-validation-screen) |
 | Users | Under Settings, for administrators: add people, set their role, reset a password, remove them |
 | Credentials | Store, replace, test and delete the Azure DevOps token, the Azure DevOps service principal, the Claude subscription token, the Claude API key, and the Slack bot token and app-level token; expiry dates; which Azure DevOps credential the factory signs in with and which Claude credential jobs use |
+
+![A job's page: its status, work item and repo, the transcript, and the run's stage, model, turns and cost](images/job.png)
+
+![The Work items screen as a list: each work item's latest stage and status, its jobs and their cost, and Export](images/work-items.png)
+
+![The Analytics screen: jobs, success rate and estimated spend over the chosen period, by day, stage, model and project, with the quality figures](images/analytics.png)
 
 A work item is named by its type and its number wherever the dashboard shows one: on the
 Jobs and Queue screens, a job's page, the Work items list and board, a work item's page and
@@ -157,6 +165,8 @@ heading, opens the Validation screen.
 `#/validation`, reached from the Validation card's **All runs** and kept with the Health
 screen in the top bar. Anyone signed in may read it, viewers too. An administrator can run the
 suite from it; everyone else sees **Show the plan** and **Cancel the run** held back, with why.
+
+![The Validation screen: running the reference suite, and its runs](images/validation.png)
 
 - **Run the suite**, while no run from the dashboard is going. **Repo for the suite** offers
   the repos the factory has switched on, in projects switched on; a repo kept off, such as
@@ -295,6 +305,8 @@ retry". Each column is headed with how many cards it holds, and an empty one say
 items". Nine columns are wider than most screens: the board scrolls sideways in its own
 box, and the page does not.
 
+![The Work items board: a column for each stage, with each work item a card in the column of its latest job](images/work-items-board.png)
+
 - **Order in a column.** What needs a person comes first: failed, then succeeded (its
   result is waiting to be read). Then running, queued and cancelled. Within each, the most
   recently active is on top.
@@ -431,6 +443,8 @@ is none of the jobs at once, so both count it out.
 Jobs at once share the Claude subscription's or the API key's usage limits, so a higher
 number mostly reaches those limits sooner; its [info button](#explanations) says so.
 
+![The Capacity section of Settings: jobs at once, and the most disk the warm caches may use](images/settings-capacity.png)
+
 **The recommendation.** Under the row: "Recommended for this machine: up to 14, based on
 starting assumptions", or "based on 37 recent jobs". Behind the row's info button, after its
 help, are the figures it comes from: "8 CPUs and 16 GB available to the factory", a cgroup's
@@ -557,6 +571,8 @@ for the audit log (at least 90 days). It removes them from the old end of the lo
 order, and first records how many it is removing and the days they covered. Someone with
 access to the database file could still change or remove entries; the next section says
 what would show it.
+
+![The Audit screen: tamper evidence and its check, the search, and the entries, newest first](images/audit.png)
 
 ### Tamper evidence
 
@@ -751,6 +767,8 @@ includes the ones before it:
 | Viewer | See every screen except Users. Change nothing |
 | Operator | Also start, cancel and retry jobs, start stages for work items, export the record of a change, pause the queue, refresh from Azure DevOps, refresh the list of Claude models and run credential tests |
 | Administrator | Also change settings, credentials, notifications and accounts, and start or call off a [drain before a stop](#draining-before-a-stop) |
+
+![The Users tab of Settings: each account with its role, Reset password, and the form to add a user](images/users.png)
 
 The server enforces the role on every request, so the dashboard is never what stops
 someone. A route that nobody has classified needs an administrator. Refused requests are

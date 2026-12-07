@@ -30,6 +30,10 @@ npm test
   [docs/work-item-skill.md](docs/work-item-skill.md)), run `npm run skill:docs` and commit
   `skills/sigil-factory-work-items/reference`. `npm run lint` fails when it does not match
   the docs.
+- After changing a dashboard screen that a guide shows (see `docs/images`), run `npm run build`
+  and `npm run docs:screenshots`, look at what changed, and commit `docs/images`. A guide links
+  to a screenshot by its light picture; `npm run lint` fails when a link leads nowhere or a
+  screenshot is shown by no guide.
 - After adding, removing or upgrading a dependency, run `npm run notices` and commit
   `THIRD-PARTY-NOTICES.md`. `npm run lint` fails when it does not match `package-lock.json`.
 - A new dependency that an installed factory runs with must be under a permissive licence

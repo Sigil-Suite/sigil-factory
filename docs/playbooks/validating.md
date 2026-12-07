@@ -78,6 +78,8 @@ switch it on for you, as the command does. The report is kept with the run, unde
 and no file is written: download its JSON file from the run's page to keep it with your
 evidence. Its SHA-256 is the one the run recorded. One run goes at a time.
 
+![The Validation screen: running the reference suite, and its runs](../images/validation.png)
+
 ## Reading the report
 
 The run writes `reference-suite-<run>.md` and `reference-suite-<run>.json` and prints the

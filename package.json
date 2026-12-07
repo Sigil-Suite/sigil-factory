@@ -24,7 +24,7 @@
   "scripts": {
     "build": "tsc -b apps/server && npm run build -w @sigil-factory/web",
     "typecheck": "tsc -b apps/server && tsc -p packages/shared/tsconfig.test.json && tsc -p apps/server/tsconfig.test.json && npm run typecheck -w @sigil-factory/web && tsc -p e2e",
-    "lint": "eslint . && node scripts/headers.mjs --check && node scripts/third-party-notices.mjs --check && tsx scripts/settings-reference.mjs --check && tsx scripts/skill-reference.mjs --check",
+    "lint": "eslint . && node scripts/headers.mjs --check && node scripts/third-party-notices.mjs --check && tsx scripts/settings-reference.mjs --check && tsx scripts/skill-reference.mjs --check && tsx scripts/wiki.mjs --check",
     "headers": "node scripts/headers.mjs",
     "lint:shell": "node scripts/lint-shell.mjs",
     "test": "vitest run",
@@ -32,6 +32,8 @@
     "test:integration": "vitest run --project integration",
     "test:e2e": "vitest run --project e2e && playwright test",
     "test:browser": "playwright test",
+    "docs:screenshots": "playwright test -c playwright.screenshots.config.ts",
+    "wiki": "tsx scripts/wiki.mjs",
     "test:smoke": "playwright test --grep @smoke",
     "test:live": "tsx apps/server/src/live/main.ts",
     "test:all": "vitest run && playwright test",

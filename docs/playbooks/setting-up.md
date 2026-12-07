@@ -26,9 +26,14 @@ to restart) are in the playbook for yours: [Linux and WSL2](linux.md), [macOS](m
 2. Open the dashboard (`http://localhost:8787/` unless you changed the port). With no
    account yet it shows a setup screen. Enter the code, choose a username and a password of
    at least 12 characters.
+
+   ![The setup screen, with the setup code, a username and a password filled in](../images/first-run-setup.png)
+
 3. Scan the QR code it shows with your authenticator app. It is shown once. If you cannot
    scan it, open "Cannot scan it?" and type the key in by hand.
 4. Sign in with your username, your password and the six-digit code from the app.
+
+   ![The sign-in screen: username, password and the six-digit code](../images/sign-in.png)
 
 The first account is an administrator. The setup code stops working as soon as an account
 exists, and is replaced after five wrong guesses (the new one is in the log).
@@ -51,6 +56,10 @@ screen where it is done, and nothing needs a restart.
 5. **Projects and repos.** Settings: select **Refresh from Azure DevOps**. Then choose each
    project the factory should watch in the picker on the left and switch it on, and the
    same for each repo it may work in.
+
+![The Credentials screen: which credential the factory signs in to Azure DevOps with, which Claude credential jobs use, and a card for each credential with Test, Replace and Delete](../images/credentials.png)
+
+![The Settings screen: the levels on the left (the whole factory, each project, each repo), the sections of the chosen level, and the chosen section](../images/settings.png)
 
 Then, for each repo you switched on, in the repo's sections:
 
@@ -191,7 +200,11 @@ time-based code. If the account already exists and the code was missed, an admin
 removes the account and adds it again, or you add it again with the admin command.
 
 **A tag does nothing.** The poller checks every 30 seconds. On Health, check that the
-poller's last pass is recent and without errors. Then check that the project is on, that
+poller's last pass is recent and without errors.
+
+![The Health screen: the factory, its capacity, the Azure DevOps poller, projects and repos, webhooks, the credential store and today's spend, each with its state](../images/health.png)
+
+ Then check that the project is on, that
 the person who added the tag may start jobs, and that the work item is not already running
 a job. When the factory refuses a tag it removes it and says why in a comment on the work
 item: neither the description nor a bug's Repro Steps name a repo, the repo is not
@@ -205,6 +218,8 @@ switched on, or the person is not allowed.
 shows what the agent did. Common reasons: the agent reached its turn limit or cost cap, a
 setup or verification command failed, or the Azure DevOps token cannot push to the repo.
 Select **Retry** to queue the same stage again.
+
+![A failed job's page: "Why it failed" above the transcript, with Retry beside the stage picker](../images/job-failed.png)
 
 **Jobs stay queued.** The queue is paused (Health shows it), both worker slots are busy,
 the daily spending cap has been reached (it resets at midnight in the factory's time zone,

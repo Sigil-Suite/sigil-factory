@@ -16,6 +16,9 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md).
   published. The history before it stays in Azure DevOps only: it was written before the
   repository was meant to be public, and only the tree has been cleaned of private names.
   Each later public commit brings the tree up to a later commit of `main`.
+- **The GitHub wiki is made from `docs/`,** at
+  [github.com/Sigil-Suite/sigil-factory/wiki](https://github.com/Sigil-Suite/sigil-factory/wiki),
+  and replaced at each publish. The guides stay the only copy; see [The wiki](#the-wiki).
 
 ## What must not be published
 
@@ -127,12 +130,80 @@ gh release create v<x.y.z> -R Sigil-Suite/sigil-factory --target main --title "S
 Then the plugin is published to its marketplace repository, with the release's version:
 `npm run publish:plugin`, as [Publishing it](claude-plugin.md#publishing-it) says.
 
+## The wiki
+
+The wiki shows the guides for people who install and run the factory, with a sidebar, a home
+page and the dashboard's screenshots. It is made from `docs/` and never edited on GitHub, so
+it says what the published commit says. `apps/server/src/wiki/wiki.ts` decides what goes in
+it, and `scripts/wiki.mjs` writes it:
+
+- **A page for each guide** in `WIKI_GROUPS`, titled for readers ("Linux and WSL2" for
+  `docs/playbooks/linux.md`), without the guide's own first heading, and opened by a list of
+  its sections when it has more than two. The guides for developers (`DEVELOPER_GUIDES`:
+  testing, internals and this page) stay in the repository. A guide the README's table of
+  documentation lists must be in one of the two lists, or `npm run lint` fails.
+- **Links that work in the wiki.** A link to a guide that is a page becomes a link to the
+  page, keeping its anchor; a link to anything else in the repository becomes a link to it on
+  GitHub's `main`.
+- **`Home`, `_Sidebar` and `_Footer`.** The home page and the sidebar list the pages in their
+  groups, the home page with what the README's table says of each; the footer names the
+  commit the wiki was made from.
+- **The screenshots, in the reader's theme.** Each picture of the dashboard in `docs/images`
+  has a twin for the dark theme (`jobs.png` and `jobs-dark.png`). A guide links only the
+  light one; in the wiki it becomes a `<picture>` that GitHub shows in the reader's light or
+  dark theme.
+- **The Sigil branding, in pictures.** GitHub gives a wiki no styles of its own: its fonts,
+  colours and theme are GitHub's. So the brand is carried by pictures in `docs/wiki`: a banner
+  over the home page and the factory's icon over the sidebar, on the factory's purple, which
+  reads in either theme. A docs site in the Sigil theme is for later.
+
+`npm run lint` runs `tsx scripts/wiki.mjs --check`, which fails when a guide links to a file
+that is not in the repository, a screenshot is shown by no guide, or a guide is placed in
+neither list.
+
+### Screenshots
+
+`npm run docs:screenshots` takes them, after `npm run build`, with the browser tests'
+harness (`e2e/harness/server.ts`): the built factory with a fake Azure DevOps and a scripted
+agent, so every name in them is made up. The script is `e2e/screenshots/dashboard.shots.ts`
+and its configuration `playwright.screenshots.config.ts`; it is not a test, and the pipeline
+does not run it. It goes through first-run setup, tags three work items so that one job has
+succeeded, one has failed and one is running, and saves each screen at 1280 by 800 in both
+themes. `e2e/screenshots/brand.shots.ts` draws the wiki's banner and icon into `docs/wiki`
+from the dashboard's icon (`apps/web/public/favicon.svg`). Run it again after a change to a
+screen a guide shows, look at what changed, and
+commit `docs/images`. If the browser tests' ports are taken, set `E2E_PORT` and
+`E2E_CONTROL_PORT`.
+
+### Publishing the wiki
+
+The wiki is published with the public commit it was made from. GitHub's wiki is a git
+repository of its own, created by the first page saved on GitHub (the repository's
+Settings, Features, Wikis on, with "Restrict editing to collaborators only"). Then:
+
+```sh
+git clone https://github.com/Sigil-Suite/sigil-factory.wiki.git <folder>
+npm run wiki -- --out <folder> --deny <deny list>
+git -C <folder> diff --cached --stat
+```
+
+`npm run wiki` replaces everything in the clone but `.git` with the wiki made from this
+checkout, stages it, and scans the pages with the deny list first, writing nothing when the
+scan finds anything. Make it from the commit that was published, read what changed, commit
+it with the public author, and with the owner's go-ahead push it:
+
+```sh
+git -C <folder> commit --author "<name> <<public address>>" -m "Sigil Factory wiki, from <commit> of main"
+git -C <folder> push
+```
+
 ## The repository's settings
 
 Set on GitHub by hand, and written here so that they can be checked:
 
-- **Features:** Issues on; Wikis, Projects, Discussions and Sponsorships off. Pull requests
-  can be opened by collaborators only.
+- **Features:** Issues on; Projects, Discussions and Sponsorships off. Wikis off until the
+  [wiki](#the-wiki) is first published, then on with "Restrict editing to collaborators only".
+  Pull requests can be opened by collaborators only.
 - **Actions:** disabled. The pipeline in Azure DevOps builds and tests the code; nothing runs
   on GitHub.
 - **Rules:** a branch ruleset, "Protect main", on the default branch: it cannot be deleted or

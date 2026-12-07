@@ -3,9 +3,9 @@
 import type { Page } from '@playwright/test';
 import { confirmPassword, expect, test } from './support/fixtures.js';
 
-// Path 5. Sigil Docs is the repo the harness leaves switched off, in the project Contoso Labs.
-const PROJECT = 'Contoso Labs';
-const REPO = 'Sigil Docs';
+// Path 5. demo-docs is the repo the harness leaves switched off, in the project Demo Project.
+const PROJECT = 'Demo Project';
+const REPO = 'demo-docs';
 
 /** The picker of levels on the left of the screen, and its link to the repo. */
 const levels = (page: Page) => page.getByRole('navigation', { name: 'Levels' });

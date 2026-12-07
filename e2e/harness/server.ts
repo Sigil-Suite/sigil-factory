@@ -22,9 +22,9 @@ import { FAKE_OWNER, fakeAzureDevOps, type FakeWorkItem } from './fake-azure-dev
 import { FAKE_CLAUDE_MODELS, passingCredentialTest } from './fake-claude-models.js';
 import { scriptedAgent, type AgentScript } from './scripted-agent.js';
 
-const PROJECT = 'Contoso Labs';
+const PROJECT = 'Demo Project';
 /** The first repo is switched on at start-up; the second is left off for the settings tests. */
-const REPOS = ['Contoso Web', 'Sigil Docs'];
+const REPOS = ['demo-web', 'demo-docs'];
 const ROLES = ['viewer', 'operator', 'admin'] as const;
 
 const webDist = path.join(REPO_ROOT, 'apps', 'web', 'dist');

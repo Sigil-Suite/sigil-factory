@@ -227,12 +227,15 @@ export function linkTarget(doc: string, target: string): { path: string; anchor:
  * The lines with their links made right for a file of the skill. A link to a section the
  * skill has becomes a link to the file it is in. A link to anything else in the repo is
  * written as text with the page's path, since the rest of the docs is not in the skill. Links
- * that leave the repo, images and code blocks are left as they are.
+ * that leave the repo and code blocks are left as they are. A screenshot on a line of its own
+ * is left out, with the blank line after it: the skill holds no images, and Claude reads the
+ * words beside it.
  *
  * `placed` says which file has a section, by `page#anchor`.
  */
 export function withSkillLinks(lines: readonly string[], doc: string, file: string, placed: ReadonlyMap<string, string>): string[] {
   const fenced = fencedLines(lines);
+  const picture = /^\s*!\[[^\]]*\]\([^()\s]+\)\s*$/;
   const rewrite = (text: string) =>
     text.replace(/(?<!!)\[([^\]\n]+(?:\n[^\]\n]+)?)\]\(([^()\s]+)\)/g, (whole, words: string, target: string) => {
       const to = linkTarget(doc, target);
@@ -254,13 +257,24 @@ export function withSkillLinks(lines: readonly string[], doc: string, file: stri
       prose = [];
     }
   };
+  let afterPicture = false;
   lines.forEach((line, index) => {
     if (fenced[index]) {
       flush();
       out.push(line);
-    } else {
+    } else if (picture.test(line)) {
+      // One blank line goes with it: the one after it, or the one before it when it ends the text.
+      if (lines[index + 1] === '') {
+        afterPicture = true;
+        return;
+      }
+      if (prose.at(-1) === '') {
+        prose.pop();
+      }
+    } else if (!(afterPicture && line === '')) {
       prose.push(line);
     }
+    afterPicture = false;
   });
   flush();
   return out;

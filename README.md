@@ -113,6 +113,8 @@ in `deploy/` are for Version 2 and not supported yet. For working on the code:
 | `npm run test:coverage` | Runs every tier with coverage and prints what each covers by folder; reports are written to `coverage/`. `npm run coverage:docs` then writes that table into [docs/testing.md](docs/testing.md#figures) |
 | `npm run settings:docs` | Writes the list of settings in [docs/settings.md](docs/settings.md) from the settings registry; `npm run lint` fails when it is out of date |
 | `npm run skill:docs` | Writes the reference files of the [work item skill](docs/work-item-skill.md) in `skills/` from the docs; `npm run lint` fails when they are out of date |
+| `npm run docs:screenshots` | After `npm run build`, takes the dashboard's screenshots in `docs/images`, light and dark, with a fake Azure DevOps; see [docs/publishing.md](docs/publishing.md#screenshots) |
+| `npm run wiki -- --out <folder> --deny <deny list>` | Makes the GitHub wiki from `docs/`; `npm run lint` fails when a guide links to something missing or a screenshot is shown nowhere. See [docs/publishing.md](docs/publishing.md#the-wiki) |
 | `npm run package -- --out <folder>` | After `npm run build`, makes the install package the installers copy; see [docs/installing.md](docs/installing.md#the-package) |
 | `npm run factory -- <command>` | The admin command; `help` lists every command |
 | `npm run db:generate` | Generates a migration after `apps/server/src/db/schema.ts` changes |
@@ -179,7 +181,7 @@ GitHub; to change the factory for yourself, fork it under its licence. See
 | [docs/api.md](docs/api.md) | The dashboard's HTTP API |
 | [docs/internals.md](docs/internals.md) | Code layout in detail, start-up configuration, credentials, database, logging, CI |
 | [docs/live-checks.md](docs/live-checks.md) | What the live checks against the real services have verified, and when |
-| [docs/publishing.md](docs/publishing.md) | The GitHub mirror: how its commits are made and scanned for private names, and what happens to issues and pull requests there |
+| [docs/publishing.md](docs/publishing.md) | The GitHub mirror: how its commits are made and scanned for private names, the wiki made from these pages and its screenshots, and what happens to issues and pull requests there |
 
 ## Status
 

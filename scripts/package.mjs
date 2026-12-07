@@ -57,6 +57,8 @@ export const LEFT_OUT = [
   /^apps\/server\/dist\/live($|\/)/,
   // What writes and checks the work item skill, which is in skills/ and is not copied either: an installed factory does not use it.
   /^apps\/server\/dist\/skill($|\/)/,
+  // What makes the GitHub wiki from docs/, which is published from a checkout.
+  /^apps\/server\/dist\/wiki($|\/)/,
   /^apps\/server\/dist\/(.*\/)?testing\.js$/,
   /^apps\/server\/dist\/orchestrator\/fakes\.js$/,
   // What `npm ci` in the fixture would install, should someone have tried it in the checkout.

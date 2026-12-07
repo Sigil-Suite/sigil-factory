@@ -133,6 +133,8 @@ nothing until someone turns it on.
 The settings listed in [settings.md](settings.md) can be set for the whole factory, for one
 project, or for one repo, and so can the Slack and Teams channels notifications go to.
 
+![The Settings screen for one repo: whether the factory may work in it, what it sets for itself, and what is in force there](images/settings-repo.png)
+
 The most specific level that sets a value wins. A repo's value is used before its
 project's, and a project's before the factory's. A level that sets nothing inherits from
 the level above, and follows it when it changes.
@@ -255,6 +257,8 @@ and repos, the poller that turns tagged work items into jobs, and the worker tha
 It starts only if all of these hold, and otherwise logs the reason and reports it under
 `factory` in `GET /healthz`:
 
+![The Jobs screen: each job the factory has started, with its work item, stage and status](images/jobs.png)
+
 - a master key is available, so the credential store is unlocked;
 - the organization URL is set;
 - an Azure DevOps personal access token is stored as `azure-devops-pat`.
@@ -366,6 +370,8 @@ factory queues a review by itself as soon as an implement job has opened or upda
 request. Nobody has to add `factory:review`. Switching it on asks for your password,
 because every implement job is then followed by a second job. It can be set for one
 project or one repo.
+
+![The Plans and pull requests section of Settings: plan approval, child tasks, the reviewer, drafts, automatic review and automatic address](images/settings-plans.png)
 
 - The review is an ordinary job in the queue. It waits while the queue is paused or a daily
   cap is reached, runs on the model chosen for the review stage, and is stopped by the
@@ -1440,6 +1446,8 @@ works too. Child tasks the plan proposes are still created under the work item. 
 Plan type to a project's process is a one-off step for an organization administrator:
 see the playbook [Plans as work items](playbooks/plans.md).
 
+![A plan job's page once it has succeeded: the transcript, and the plan posted to the work item](images/job.png)
+
 Where approval is needed (see the exception below), implement checks the plan before the
 agent runs, and refuses with a comment when:
 
@@ -1583,6 +1591,8 @@ The other rules do: the description must name a repo that is switched on, and th
 must not already have a job running. The job records who started it, and so does the audit
 log.
 
+![A work item's page: a card for each stage with its latest job and a Run button, and the run history](images/work-item.png)
+
 ### Moving on from Slack
 
 On a [Slack app](integrations.md#buttons) channel with its buttons set up, a work item's
@@ -1608,6 +1618,8 @@ already, so they are asked for one work item at a time, like the stages that wri
 start (no repo named, repo switched off, already busy, not found) is listed with the
 reason and does not stop the rest. It asks for the password, like starting a single stage.
 
+![Starting a stage on several work items at once, from the Work items screen: the project, the stage and the work item IDs](images/work-items-several.png)
+
 ### Child tasks from a plan
 
 Off by default. When it is on (Settings, or `npm run factory -- plan-tasks on`) and a plan
@@ -1623,6 +1635,8 @@ yet created a task in a live organization.
 Off by default. **Safety-critical** (Settings, under Plans and pull requests, or
 `npm run factory -- safety-critical on`) can be set for the whole factory, a project or a
 repo. Switching it off asks for your password. With it on:
+
+![The Safety section of Settings: protected paths, what is flagged for a person, and the agent sandbox](images/settings-safety.png)
 
 - **Plans.** The plan stage's instructions gain a section of the factory's own, not
   guidance: the plan must have a **Safety impact** section, numbered with the others, after
@@ -1662,6 +1676,8 @@ Settings screen or with `npm run factory -- set-model <stage> <model|default>`. 
 applies from the next job. A cheaper model suits the stages that only read, and a different
 model for review than for implement gives a second opinion. The model a job ran on is
 stored with it and shown on the job's page and in Analytics.
+
+![The Models section of Settings: the Claude model of each stage](images/settings-models.png)
 
 Some model IDs are aliases: they can move to a new model without anyone choosing it. The
 factory takes a model ID as an exact version when:
@@ -1771,6 +1787,8 @@ writes its own tests, and the test stage reads the implementation, so both can b
 what they check: a holdout is the half of independent verification that no agent can fit
 itself to, or weaken. It is off unless a repo is given holdout commands.
 
+![The Commands section of a repo's settings: setup and verification commands, the holdout suite, the environment and the warm-up](images/settings-repo-commands.png)
+
 **What it is.** A folder on the factory's machine, outside the repo, holds the suite, in
 whatever form the team's test runner reads. The factory keeps every agent out of it, in every
 stage: its file tools may not read or edit it, and where the agent's sandbox runs (Linux, WSL2
@@ -1850,6 +1868,8 @@ the factory's [Slack messages](#moving-on-from-slack): with anyone allowed, so m
 member of the Slack workspace who can see the channel. A guest, or someone of another
 organisation in a shared channel, may not, whatever the list says.
 
+![The Access section of Settings: who may start jobs by tagging work items](images/settings-access.png)
+
 ### Starting the factory from other tools
 
 The factory has no scheduler and no endpoint that starts a job. It does not need one: a job
@@ -1911,6 +1931,8 @@ again. The top bar shows "Queue paused" while it is held, and both actions are r
 the audit log. A [Feature run](#bugs-and-changes-during-a-run) starts no new story while the
 queue is paused, and carries on at the first poll after it is resumed.
 
+![The Health screen, where the queue is paused and resumed](images/health.png)
+
 ### Limits
 
 - **Usage limit.** When Claude's usage limit is hit during a job, the job is not failed. It
@@ -1928,6 +1950,8 @@ queue is paused, and carries on at the first poll after it is resumed.
   held by the daily limit waits, and the run with it, without stopping; see
   [A Feature run's progress and cost](#a-feature-runs-progress-and-cost).
 
+![The Spending section of Settings: the most one job may cost, and the most all jobs may cost in a day](images/settings-spending.png)
+
 Costs are estimates at API rates. With a Claude subscription they measure usage, not a bill.
 
 ### Retention
@@ -1936,6 +1960,8 @@ The factory keeps every record forever until an administrator sets a retention p
 period is a number of days, set separately for each kind of record. Once a day, and two
 minutes after the service starts, the factory removes what is older than its period. It
 does this whether or not the factory itself is running.
+
+![The Retention section of Settings: how long transcripts, job records, webhook deliveries and the audit log are kept](images/settings-retention.png)
 
 | Kind | What is removed | Shortest period |
 |---|---|---|
@@ -2040,6 +2066,8 @@ commands, what the factory posted as the result, cost and usage, the outcome, an
 whole transcript; and every audit entry about it. The format is written out field by
 field in [internals.md](internals.md#the-record-of-a-change).
 
+![The Work items screen, with Export beside each work item](images/work-items.png)
+
 - **On the dashboard**, the Job detail screen has **Export work item record** and, when the
   job has a pull request, **Export pull request record**; the Work items screen has
   **Export** on each item's row. They are for operators and administrators; a viewer sees
@@ -2082,6 +2110,8 @@ many jobs were given it, and goes with the last job that used it.
 An organization that runs its own factory can make it look like theirs. An administrator
 sets five things on the Branding card of Settings, under "Whole factory". Each is
 optional, and with none set everything is Sigil Factory exactly as it comes.
+
+![The Branding section of Settings: the deployment's name, its logos for the light and dark themes, the accent colour and a preview](images/settings-branding.png)
 
 | | What it is | Where it shows |
 |---|---|---|

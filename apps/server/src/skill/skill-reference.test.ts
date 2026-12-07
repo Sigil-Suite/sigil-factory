@@ -189,6 +189,14 @@ describe('links in a file of the skill', () => {
     expect(links('A [rerun with\n  feedback](#approval) and a [rerun\n  again](#retention).')).toBe('A [rerun with\n  feedback](approvals.md#approval) and a rerun\n  again (`docs/guide.md#retention`).');
   });
 
+  it('leave out a screenshot on a line of its own, with one blank line beside it, outside code', () => {
+    expect(links('Open Health.\n\n![The Health screen](images/health.png)\n\nThen pause.')).toBe('Open Health.\n\nThen pause.');
+    expect(links('1. Sign in.\n\n   ![Sign-in](../images/sign-in.png)\n2. Done.')).toBe('1. Sign in.\n2. Done.');
+    expect(links('Open Health.\n\n![The Health screen](images/health.png)')).toBe('Open Health.');
+    expect(links('![Alone](images/health.png)')).toBe('');
+    expect(links('```\n![kept](images/x.png)\n```')).toBe('```\n![kept](images/x.png)\n```');
+  });
+
   it('are left alone when they leave the repo, show an image or are in a code block', () => {
     expect(links('[Azure DevOps](https://dev.azure.com) ![a mockup](mockup.png)')).toBe('[Azure DevOps](https://dev.azure.com) ![a mockup](mockup.png)');
     expect(links('before [a](#retention)\n```\n[b](#retention)\n```\nafter [c](#approval)')).toBe('before a (`docs/guide.md#retention`)\n```\n[b](#retention)\n```\nafter [c](approvals.md#approval)');
