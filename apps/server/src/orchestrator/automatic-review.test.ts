@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import {
-  AUTOMATIC_REVIEW_QUEUED_NOTE,
   automaticReviewCancelledComment,
   automaticReviewFailedComment,
   automaticReviewFollows,
@@ -10,7 +9,6 @@ import {
   automaticReviewNotQueuedComment,
   automaticReviewQueuedNote,
   isAutomaticReview,
-  SAFETY_CRITICAL_REVIEW_QUEUED_NOTE,
   type FinishedJob,
 } from './automatic-review.js';
 
@@ -72,20 +70,23 @@ describe('automaticReviewJob', () => {
 });
 
 describe('what the work item is told', () => {
-  it('announces the review under the implement comment, and how to get a full one', () => {
-    expect(AUTOMATIC_REVIEW_QUEUED_NOTE).toBe(
-      '**An automatic review of the pull request is queued.** Its result will be posted here.',
+  it('announces the review under the implement comment, and what it will post, by the lowest severity reviews post from', () => {
+    expect(automaticReviewQueuedNote('high', false)).toBe(
+      '**An automatic review of the pull request is queued.** Its result will be posted here, and on the pull request its high-severity findings; the rest are listed here.',
     );
-    expect(automaticReviewQueuedNote(false)).toBe(AUTOMATIC_REVIEW_QUEUED_NOTE);
+    expect(automaticReviewQueuedNote('medium', false)).toBe(
+      '**An automatic review of the pull request is queued.** Its result will be posted here, and on the pull request its findings of medium severity or higher; the rest are listed here.',
+    );
+    expect(automaticReviewQueuedNote('low', false)).toBe('**An automatic review of the pull request is queued.** Its result will be posted here, and on the pull request every finding.');
   });
 
-  it('says a safety-critical repo’s automatic review posts every finding, with no hint to ask for one that does', () => {
-    expect(automaticReviewQueuedNote(true)).toBe(SAFETY_CRITICAL_REVIEW_QUEUED_NOTE);
-    expect(SAFETY_CRITICAL_REVIEW_QUEUED_NOTE).toBe(
-      '**An automatic review of the pull request is queued.** Its result will be posted here, with every finding, since the repo is safety-critical.',
-    );
+  it('says a safety-critical repo’s automatic review posts every finding, whatever the setting', () => {
+    for (const from of ['high', 'medium', 'low'] as const) {
+      expect(automaticReviewQueuedNote(from, true)).toBe(
+        '**An automatic review of the pull request is queued.** Its result will be posted here, and on the pull request every finding, since the repo is safety-critical.',
+      );
+    }
   });
-
   it('says the review failed, not the implementation', () => {
     expect(automaticReviewFailedComment('Sigil Factory', 'The agent ran out of turns.')).toBe(
       'Sigil Factory could not finish the automatic review of the pull request. The implementation is not affected: its pull request is still open and waiting for review.\n\nThe agent ran out of turns.\n\nAdd the `factory:review` tag to have it reviewed.',

@@ -7,6 +7,7 @@ import type { DbHandle } from '../db/client.js';
 import { JobRepository } from '../db/jobs.js';
 import { openTestDatabase } from '../db/testing.js';
 import { createLogger } from '../logger.js';
+import type { PriorityTools } from '../workspace/priority.js';
 import { buildAgentEnvironment, claudeCredentialFrom, MissingClaudeCredentialError } from './environment.js';
 import { STAGE_POLICIES } from './policy.js';
 import { AgentRunner, DEFAULT_MODEL, type AgentRunnerDependencies, type AgentRunRequest, type QueryFunction } from './runner.js';
@@ -42,6 +43,8 @@ const SERVICE: ServiceFolders = { dataDir: '/var/lib/sigil-factory', masterKeyFi
 const LINUX: AgentRunnerDependencies['sandbox'] = { platform: 'linux', service: SERVICE };
 const WINDOWS: AgentRunnerDependencies['sandbox'] = { platform: 'win32', service: SERVICE };
 const HOSTS = ['registry.npmjs.org', 'pypi.org'];
+/** A Linux machine with both tools that lower a job's priority. */
+const LOW_PRIORITY: PriorityTools = { platform: 'linux', nice: '/usr/bin/nice', ionice: '/usr/bin/ionice' };
 const JOB_FOLDERS = { cwd: '/var/lib/sigil-factory-work/workspaces/job-1', clone: '/var/lib/sigil-factory-work/repos/Contoso_Labs/Contoso_Web-0123456789.git', home: '/var/lib/sigil-factory-work/homes/job-1' };
 
 describe('AgentRunner', () => {
@@ -51,7 +54,7 @@ describe('AgentRunner', () => {
   let calls: { prompt: string; options?: Options }[];
   let clock: number;
 
-  const runnerWith = (script: SDKMessage[] | ((options: Options) => AsyncIterable<SDKMessage>), sandbox: AgentRunnerDependencies['sandbox'] = LINUX) => {
+  const runnerWith = (script: SDKMessage[] | ((options: Options) => AsyncIterable<SDKMessage>), sandbox: AgentRunnerDependencies['sandbox'] = LINUX, priority?: PriorityTools) => {
     const query: QueryFunction = (params) => {
       calls.push(params);
       if (typeof script === 'function') {
@@ -72,6 +75,7 @@ describe('AgentRunner', () => {
       env: { PATH: '/usr/bin', HOME: '/home/factory', AZURE_DEVOPS_PAT: 'ado-secret', SIGIL_FACTORY_MASTER_KEY_FILE: '/run/key' },
       now: () => clock,
       sandbox,
+      ...(priority ? { priority } : {}),
     });
   };
 
@@ -578,6 +582,40 @@ describe('AgentRunner', () => {
 
     expect(result).toMatchObject({ status: 'failed', error: 'The agent stopped unexpectedly: Claude Code process exited with code 1' });
     expect((await jobs.listEvents(jobId)).at(-1)).toMatchObject({ type: 'error' });
+  });
+
+  it("starts Claude Code itself, at a job's priority, where the machine can lower it", async () => {
+    const runner = runnerWith([init, success('done')], LINUX, LOW_PRIORITY);
+
+    await runner.run(request(), new AbortController().signal);
+
+    expect(calls[0]!.options!.spawnClaudeCodeProcess).toEqual(expect.any(Function));
+    expect(calls[0]!.options!.stderr).toEqual(expect.any(Function));
+  });
+
+  it('leaves starting Claude Code to the SDK where the machine cannot lower its priority', async () => {
+    for (const priority of [undefined, { ...LOW_PRIORITY, nice: null, ionice: null }, { platform: 'win32', nice: null, ionice: null } satisfies PriorityTools]) {
+      calls = [];
+      await runnerWith([init, success('done')], LINUX, priority).run(request(), new AbortController().signal);
+      expect(calls[0]!.options).not.toHaveProperty('spawnClaudeCodeProcess');
+    }
+  });
+
+  it("adds the end of Claude Code's error output, redacted, to an exit the SDK reports without it, when the factory started it", async () => {
+    const script = (options: Options) =>
+      (async function* (): AsyncGenerator<SDKMessage> {
+        yield init;
+        options.stderr!(`error: the key ${API_KEY} `);
+        options.stderr!('was refused\n');
+        throw new Error('Claude Code process exited with code 1');
+      })();
+
+    const result = await runnerWith(script, LINUX, LOW_PRIORITY).run(request(), new AbortController().signal);
+
+    expect(result).toMatchObject({ status: 'failed', error: 'The agent stopped unexpectedly: Claude Code process exited with code 1. stderr: error: the key [redacted] was refused' });
+    // Started by the SDK, the error carries the output already, as the SDK adds it.
+    const bySdk = await runnerWith(script, LINUX).run(request(), new AbortController().signal);
+    expect(bySdk).toMatchObject({ error: 'The agent stopped unexpectedly: Claude Code process exited with code 1' });
   });
 
   it('stops the agent when the job is cancelled', async () => {

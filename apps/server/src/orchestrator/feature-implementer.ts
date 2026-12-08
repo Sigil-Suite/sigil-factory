@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
-import type { Stage, StuckAction } from '@sigil-factory/shared';
+import type { ReviewSeverity, Stage, StuckAction } from '@sigil-factory/shared';
 import type { Hold } from '../drain/decide.js';
 import { progressOf, type FeatureRunStoryRepository, type StoryRecordPatch } from '../db/feature-run-stories.js';
 import type { FeatureRunRepository } from '../db/feature-runs.js';
@@ -81,6 +81,11 @@ export interface FeatureImplementerDependencies {
   pullRequests: Pick<PullRequestGateway, 'getState' | 'publish' | 'complete'>;
   /** The fix and address rounds in force for the run's repo (`fixAndAddressRounds`). */
   rounds(scope: { project: string; repo: string }): Promise<number> | number;
+  /**
+   * The lowest severity reviews post from for the run's repo (`reviewPostSeverity`): what a story's
+   * review that did not say its own is held to. High when left out.
+   */
+  reviewPostSeverity?: (scope: { project: string; repo: string }) => Promise<ReviewSeverity> | ReviewSeverity;
   /** What a stuck story is held to for the run's repo (`stuckRetries`, `stuckAction`), where the Feature's Plan does not say. */
   stuckSettings(scope: { project: string; repo: string }): Promise<{ stuckRetries: number; stuckAction: StuckAction }> | { stuckRetries: number; stuckAction: StuckAction };
   /** Tells the Feature's owner that the run stopped at a story or parked one, through the notifier. Its failure is logged. */
@@ -479,6 +484,7 @@ export class FeatureImplementer implements FeaturePhaseJobs {
           commit: end.status === 'succeeded' ? (end.repoCommit ?? null) : null,
         },
         await this.deps.rounds({ project: run.project, repo: run.repo }),
+        (await this.deps.reviewPostSeverity?.({ project: run.project, repo: run.repo })) ?? 'high',
       );
       const patch: StoryRecordPatch = { ...after.progress, ...(after.lowerFindings ? { lowerFindings: after.lowerFindings } : {}) };
       if (taken.step === 'plan' && end.status === 'succeeded' && end.story?.plan) {
@@ -549,7 +555,7 @@ export class FeatureImplementer implements FeaturePhaseJobs {
       triggerTag: TRIGGER_TAGS.implement,
       triggeredAt: this.now(),
       featureRunId: run.id,
-      // The run's review posts its high-severity findings for an address round, as an automatic review does; the rest are kept on the run.
+      // The run's review posts the findings reviewPostSeverity lets through, for an address round; the rest are kept on the run. Automatic, it never posts a whole review.
       ...(step === 'review' ? { automatic: true } : {}),
     });
     await this.deps.runs.setPhaseJobs(run.id, [{ workItemId: row.storyId, jobId: job.id }]);

@@ -1,10 +1,14 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
+import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { buildOutputsOf, hasWarmUp, type WarmUp } from '@sigil-factory/shared';
 import type { WarmUpRepository } from '../db/warm-ups.js';
 import { repoCachesPath } from '../workspace/folders.js';
+import { lowPriorityArgv } from '../workspace/priority.js';
+import { jobPriorityTools } from '../workspace/shell.js';
 import type { CacheUse } from './cache-keeper.js';
 import { differingKeyFiles, jobCachePlan, keyFilesColdReason, shortKey, type JobCache, type KeyFile } from './key.js';
 
@@ -17,6 +21,12 @@ export interface JobCacheRecord {
   keyFiles?: string[];
   /** How long the copies into the job's own folders took, in milliseconds. */
   copyMs?: number;
+  /**
+   * Whether the work folder's file system clones files (reflinks, on XFS or btrfs), as a probe of
+   * one file found before the copies (bug 735): cloned, a copy shares the cache's data and is
+   * made at once; otherwise every byte is read and written. Left out when nothing was copied.
+   */
+  cloned?: boolean;
   /** The build output folders copied into the workspace (story 653), when the job was given any. */
   buildOutput?: string[];
   /** The cache paths the cache did not have, which the job was not given. */
@@ -30,8 +40,39 @@ export interface JobCacheFiles {
   exists(target: string): Promise<boolean>;
   /** A text file's content, or null where there is none. */
   read(target: string): Promise<string | null>;
-  /** Copies a file or a folder and all in it, making the folders it goes into. */
+  /** Copies a file or a folder and all in it, with its times and its links as they are, making the folders it goes into; as clones where the file system can. */
   copy(from: string, to: string): Promise<void>;
+  /** Whether a file in `fromFolder` can be cloned into `toFolder`: tried with a file of its own, removed afterwards. */
+  canClone(fromFolder: string, toFolder: string): Promise<boolean>;
+}
+
+/**
+ * The arguments of the `cp` that copies a cache path into a job's folder on Linux (bug 735): the
+ * folder and all in it (`-R`), its links as links (`--no-dereference`), its modes, times and hard
+ * links kept, so that a build finds its output older than its sources and rebuilds only what is
+ * newer, and into `to` itself (`-T`). `--reflink=auto` clones each file where the file system can
+ * (XFS made with reflink=1, btrfs), sharing the cache's data until either changes, and copies
+ * it where it cannot (ext4).
+ */
+const cacheCopyArgs = (from: string, to: string) => ['-R', '--no-dereference', '--preserve=mode,timestamps,links', '--reflink=auto', '-T', '--', from, to];
+
+/**
+ * Copies with `cp` (`cacheCopyArgs`), in a process started as a job's are, at its priority and
+ * in its cgroup (`lowPriorityArgv`), so that the copy's reads, writes and page cache give way to
+ * the service's, and the service's own thread pool, which also looks up host names and reads the
+ * dashboard's files, is not taken up by it (bug 735). False where there is no `cp` to start.
+ */
+function copyWithCp(from: string, to: string): Promise<boolean> {
+  const argv = lowPriorityArgv('cp', cacheCopyArgs(from, to), jobPriorityTools());
+  return new Promise((resolve, reject) => {
+    let said = '';
+    const child = spawn(argv.command, argv.args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    child.stderr.on('data', (chunk: Buffer) => {
+      said = (said + chunk.toString('utf8')).slice(-2_000);
+    });
+    child.on('error', (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? resolve(false) : reject(error)));
+    child.on('close', (code, signal) => (code === 0 ? resolve(true) : reject(new Error(`cp ${from} ${to} ended with ${code === null ? `signal ${signal}` : `code ${code}`}: ${said.trim()}`))));
+  });
 }
 
 export const jobCacheFiles: JobCacheFiles = {
@@ -39,7 +80,25 @@ export const jobCacheFiles: JobCacheFiles = {
   read: (target) => fs.readFile(target, 'utf8').then((content) => content, () => null),
   copy: async (from, to) => {
     await fs.mkdir(path.dirname(to), { recursive: true });
-    await fs.cp(from, to, { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true });
+    if (process.platform === 'linux' && (await copyWithCp(from, to))) {
+      return;
+    }
+    await fs.cp(from, to, { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+  },
+  canClone: async (fromFolder, toFolder) => {
+    const name = `.clone-probe-${process.pid}-${Date.now().toString(36)}`;
+    const [from, to] = [path.join(fromFolder, name), path.join(toFolder, name)];
+    try {
+      await fs.mkdir(toFolder, { recursive: true });
+      await fs.writeFile(from, 'probe');
+      // Fails where the file system cannot clone, rather than copying.
+      await fs.copyFile(from, to, constants.COPYFILE_FICLONE_FORCE);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await Promise.all([fs.rm(from, { force: true }), fs.rm(to, { force: true })]).catch(() => undefined);
+    }
   },
 };
 
@@ -153,8 +212,11 @@ export class JobCaches {
     // The build output's copies come last in the plan, one for each output folder.
     const firstOutput = plan.copies.length - outputs.length;
     const builtOutput: string[] = [];
+    let cloned: boolean | undefined;
     for (const [index, copy] of plan.copies.entries()) {
       if (await this.files.exists(copy.from)) {
+        // Asked once, before the first copy: the job's folders are all in the work folder, as the caches are.
+        cloned ??= await this.files.canClone(caches, path.dirname(job.workspace));
         await this.files.copy(copy.from, copy.to);
         if (index >= firstOutput) {
           builtOutput.push(outputs[index - firstOutput]!);
@@ -164,7 +226,10 @@ export class JobCaches {
       }
     }
     const copyMs = this.now() - started;
-    return { cache: { key, folder, reads }, record: { key, copyMs, ...(builtOutput.length > 0 ? { buildOutput: builtOutput } : {}), ...(missing.length > 0 ? { missing } : {}) } };
+    return {
+      cache: { key, folder, reads },
+      record: { key, copyMs, ...(cloned === undefined ? {} : { cloned }), ...(builtOutput.length > 0 ? { buildOutput: builtOutput } : {}), ...(missing.length > 0 ? { missing } : {}) },
+    };
   }
 
   private async keyFiles(files: readonly string[], read: (file: string) => Promise<string | null>): Promise<KeyFile[]> {
@@ -183,5 +248,17 @@ export class JobCaches {
   }
 }
 
-/** One line for the service's log about a job's cache. */
-export const jobCacheLog = (record: JobCacheRecord) => (record.key === null ? `the job starts cold: ${record.cold}` : `the job was given the repo's warm cache ${shortKey(record.key)}`);
+/** One line for the service's log about a job's cache: which, and whether its copies were clones or every byte, and how long they took. */
+export function jobCacheLog(record: JobCacheRecord): string {
+  if (record.key === null) {
+    return `the job starts cold: ${record.cold}`;
+  }
+  const seconds = ((record.copyMs ?? 0) / 1000).toFixed(1);
+  const copies =
+    record.cloned === undefined
+      ? ''
+      : record.cloned
+        ? `, its copies cloned in ${seconds} s`
+        : `, its copies made byte by byte in ${seconds} s, as the work folder's file system cannot clone files`;
+  return `the job was given the repo's warm cache ${shortKey(record.key)}${copies}`;
+}

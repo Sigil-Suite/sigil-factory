@@ -9,7 +9,7 @@ import { conflictFinding } from './merge.js';
 import type { Answered, CheckedOut, StageRun } from './kind-handlers.js';
 import { markRepeats, repeatedNote, type EarlierFinding, type OwnFinding } from './earlier-findings.js';
 import { buildRefs, CANCELLED_WAITING_FOR_PIPELINE, pipelineFailureFinding, pipelineFound, pipelineVerdict, PIPELINE_WAIT_POLL_MS, pipelineSeenNote, pipelineWaitingFor, pipelineWaitMs, pipelineWaitStep, sameWaitingFor, stillRunningComment, type ReviewPipeline } from './pipeline.js';
-import { automaticReviewFindings, automaticReviewLead, automaticReviewReport, findingPlace, reviewedLead, reviewReport, UNREADABLE_AUTOMATIC_REVIEW_NOTE, WHOLE_REVIEW_NOTE, wholeReviewComment } from './review.js';
+import { findingPlace, postBar, postedFindings, reviewedLead, reviewReport, UNREADABLE_AUTOMATIC_REVIEW_NOTE, WHOLE_REVIEW_NOTE, wholeReviewComment } from './review.js';
 import { hasDependencyChanges, NO_DEPENDENCY_CHANGES, type DependencyReport } from './dependency-changes.js';
 import type { WatchedHit } from './path-checks.js';
 import { checkChange } from './publishing.js';
@@ -186,17 +186,17 @@ export async function finishReview(deps: FactoryStageRunnerDependencies, run: St
   }
   // A finding still open from an earlier review is reported as found again, whether or not a thread was opened for it: it is still to be fixed.
   const found = posted.findings === null ? null : posted.findings.map(({ repeats: _repeats, ...finding }) => finding);
+  const bar = postBar(run.settings.values);
+  const lead = [reviewedLead(pullRequest, posted.note, seen, bar.everyFinding), '', posted.summary];
   return {
     status: 'succeeded',
-    summary: run.job.automatic
-      ? stageComment(AUTOMATIC_REVIEW_HEADING, [automaticReviewLead(pullRequest, posted.note, seen, run.settings.values.safetyCritical), '', posted.summary], footer, credit)
-      : stageComment(run.definition.heading, [reviewedLead(pullRequest, posted.note, seen), '', posted.summary], footer, credit),
+    summary: run.job.automatic ? stageComment(AUTOMATIC_REVIEW_HEADING, lead, footer, credit) : stageComment(run.definition.heading, lead, footer, credit),
     branch: run.branch,
     pullRequestId: pullRequest.id,
-    ...(criteria ? { story: { review: { findings: found, criteriaMet: criteria.met, conflict: gathered.conflict !== null } } } : {}),
+    ...(criteria ? { story: { review: { findings: found, criteriaMet: criteria.met, conflict: gathered.conflict !== null, postFrom: bar.from } } } : {}),
     // The review of a whole Feature reports the agent's findings and what the pipeline made of the change, for factory:auto to act on.
     ...(run.context.featureRun?.role === 'pull-request'
-      ? { story: { review: { findings: found === null ? null : found.slice(own.length), criteriaMet: null, conflict: gathered.conflict !== null, pipeline: pipelineVerdict(pipeline) } } }
+      ? { story: { review: { findings: found === null ? null : found.slice(own.length), criteriaMet: null, conflict: gathered.conflict !== null, pipeline: pipelineVerdict(pipeline), postFrom: bar.from } } }
       : {}),
     ...ran,
   };
@@ -209,8 +209,9 @@ export async function finishReview(deps: FactoryStageRunnerDependencies, run: St
  * `markRepeats`) gets no new thread: the open one stands for it, and the work item says so.
  * With no readable findings list, the factory's own findings are still posted, each as a thread. A finding whose line Azure DevOps will not accept is posted as a general thread
  * that names the place, and a review without a readable findings list is posted whole,
- * so nothing the agent found is lost. An automatic review posts only its high-severity
- * findings, or every finding when the repo is safety-critical, and never a whole review.
+ * so nothing the agent found is lost. Every review posts only the findings at or above the lowest
+ * severity the setting `reviewPostSeverity` names, or every finding when the repo is safety-critical,
+ * and lists the rest in its summary (`reviewReport`). An automatic review never posts a whole review.
  * Every thread it starts carries `credit`, the line naming the model that checked the change
  * and the ones that wrote it.
  */
@@ -225,8 +226,8 @@ async function postReview(
 ): Promise<{ summary: string; note: string; findings: Finding[] | null }> {
   const location = { project: job.project, repo: job.repo, pullRequestId: pullRequest.id };
   const review = parseReview(answer);
-  // A safety-critical repo's automatic review posts what a review someone asked for would.
-  const everyFinding = job.automatic && settings.values.safetyCritical;
+  // Every review posts by the same bar: the setting, or every finding for a safety-critical repo.
+  const bar = postBar(settings.values);
   const findings = markRepeats(own, review.findings ?? [], earlier);
 
   if (review.findings === null) {
@@ -249,7 +250,7 @@ async function postReview(
     return { summary, note: WHOLE_REVIEW_NOTE, findings: null };
   }
 
-  const shown = job.automatic ? automaticReviewFindings(findings, everyFinding) : findings;
+  const shown = postedFindings(findings, bar);
   const repeated = shown.filter((finding) => finding.repeats !== undefined);
   let posted = 0;
   for (const finding of shown.filter((finding) => finding.repeats === undefined)) {
@@ -270,6 +271,6 @@ async function postReview(
   if (repeated.length > 0) {
     log.info({ threads: repeated.map((finding) => finding.repeats) }, 'findings still open from an earlier review were not posted again');
   }
-  const report = job.automatic && !everyFinding ? automaticReviewReport(review.summary, findings, posted, repeated.length) : reviewReport(review.summary, findings, posted, repeated.length);
+  const report = reviewReport(review.summary, findings, posted, repeated.length, bar);
   return { summary: report.summary, note: [report.note, repeatedNote(repeated)].filter(Boolean).join(' '), findings };
 }

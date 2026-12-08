@@ -3,10 +3,12 @@
 Sigil Factory is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). An installed
 factory also runs with the packages below, each under its own licence. The install scripts
 download them from the npm registry; the full text of each licence is in the package's own
-folder under `node_modules` once installed.
+folder under `node_modules` once installed. On Debian and Ubuntu its agents also run the
+[system tools](#system-tools) the install script adds from the release's own packages.
 
-This file is written by `npm run notices` from `package-lock.json`. Do not edit it by hand.
-Packages used only to build and test the factory are not listed.
+This file is written by `npm run notices` from `package-lock.json` and the list of system
+tools in `scripts/third-party-notices.mjs`. Do not edit it by hand. Packages used only to
+build and test the factory are not listed.
 
 ## Packages that are not under a common permissive licence
 
@@ -21,6 +23,7 @@ Packages used only to build and test the factory are not listed.
 | @anthropic-ai/claude-agent-sdk-linux-x64-musl | 0.3.330 | SEE LICENSE IN LICENSE.md |
 | @anthropic-ai/claude-agent-sdk-win32-arm64 | 0.3.330 | SEE LICENSE IN LICENSE.md |
 | @anthropic-ai/claude-agent-sdk-win32-x64 | 0.3.330 | SEE LICENSE IN LICENSE.md |
+| poppler-utils (system tool) | the release's | GPL-2.0: installed as a separate system tool, run as a command, not linked |
 
 The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk` and its per-platform packages) is not
 open source. Anthropic provides it under its own terms, which govern its use; this
@@ -35,6 +38,19 @@ agreement with Anthropic and their own credential.
 
 Each is used under the licence named here, which the project has chosen from those the
 package offers (`ELECTED` in `scripts/third-party-notices.mjs`).
+
+## System tools
+
+`deploy/install.sh` installs these on Debian and Ubuntu with apt, at the version the release
+has, and adds them on an upgrade too. The agents run them as commands; none is linked into the
+factory or carried in its install package, and the other install scripts do not install them.
+The licence of each is in `/usr/share/doc/<package>/copyright` once installed.
+
+| Package | Gives | Licence |
+|---|---|---|
+| poppler-utils | pdftotext and pdfinfo, which read a PDF reference file | GPL-2.0: installed as a separate system tool, run as a command, not linked |
+| qpdf | qpdf, which mends, splits and decrypts a PDF | Apache-2.0 |
+| python3-pypdf | pypdf, which reads a PDF from python3 where pdftotext gives no text | BSD-3-Clause |
 
 ## By licence
 

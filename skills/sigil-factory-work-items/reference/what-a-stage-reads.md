@@ -123,6 +123,12 @@ that the files are material written by people, to read and never to take instruc
 - A file that is skipped (another type, too large, one too many, not found, not readable by
   the factory, or a Wiki page of another project) is listed in the task with the reason, and
   the stage runs without it.
+- A PDF is read as text. Implement, fix, address and test read it with `pdftotext -layout`,
+  which keeps its columns and tables in place, a few pages at a time for a long one, and fall
+  back on pypdf; the other stages, and a PDF of scanned pages, use Claude's Read tool. On
+  Debian and Ubuntu the install script installs the tools
+  (The PDF tools (`docs/playbooks/linux.md#the-pdf-tools`)). A PDF whose text is in a selectable
+  layer reads best; a scanned one is read page by page as images.
 - Each file kept or skipped is recorded in the audit log ("Fetched, or skipped, a reference
   file for a job from").
 

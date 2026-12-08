@@ -1,6 +1,7 @@
 // @coverage pure
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
+import { atOrAbove, findingsFrom, type ReviewSeverity } from '@sigil-factory/shared';
 import { literalText } from '../stages/feedback.js';
 import type { FeatureRunChild } from './feature-runs.js';
 import { noticeOpening } from './notices.js';
@@ -15,8 +16,8 @@ import { hasTag, RUNNING_TAGS, TRIGGER_TAGS } from './tags.js';
  *
  * Implement on a Feature builds the stories one at a time, in the approved Plan's Build order.
  * Each story goes through its steps as jobs of the run, one job at a time: its plan, the
- * independent check of that plan, implement, review, then address (for high-severity findings
- * or unmet acceptance criteria) or fix (for a conflict with the Feature branch) and review
+ * independent check of that plan, implement, review, then address (for findings at or above the
+ * severity reviews post from, `reviewPostSeverity`, or unmet acceptance criteria) or fix (for a conflict with the Feature branch) and review
  * again, for as many rounds as the settings allow. A story that clears the bar is merged into
  * the Feature branch; a story that cannot go on is stuck.
  */
@@ -31,7 +32,7 @@ export type StoryStep = (typeof STORY_STEPS)[number];
 
 /** A review's finding, as a story's record keeps it. */
 export interface StoryFinding {
-  severity: 'high' | 'medium' | 'low';
+  severity: ReviewSeverity;
   comment: string;
   file?: string;
   line?: number;
@@ -50,7 +51,10 @@ export interface StoryProgress {
   verification: 'passed' | 'none' | null;
   /** Whether the last review found every acceptance criterion met; null before a review, or when it gave no verdict that could be read. */
   criteriaMet: boolean | null;
-  /** The high-severity findings of the last review. */
+  /**
+   * The findings of the last review at or above the severity it posted from (`reviewPostSeverity`):
+   * those that send the story back for an address round. Named for the default, High, as it is stored.
+   */
   highFindings: number;
 }
 
@@ -66,15 +70,15 @@ export type StuckReason =
   | { kind: 'stage-failed'; step: StoryJobStep; status: 'failed' | 'cancelled'; error: string; reason?: string }
   /** The independent check did not approve the story's plan. */
   | { kind: 'plan-rejected'; reasons: string }
-  /** High-severity findings, or acceptance criteria the review found unmet, are left after the rounds the settings allow. */
-  | { kind: 'findings-remain'; rounds: number; high: number; criteriaMet: boolean | null }
+  /** Findings at or above the severity the review posted from (`from`, High when left out), or acceptance criteria the review found unmet, are left after the rounds the settings allow. */
+  | { kind: 'findings-remain'; rounds: number; high: number; criteriaMet: boolean | null; from?: ReviewSeverity }
   /**
-   * An address round changed no file and pushed nothing while high-severity findings, or acceptance
+   * An address round changed no file and pushed nothing while findings that send the story back (`from`), or acceptance
    * criteria the review found unmet, are left: its answer left them for a person, and a review of
    * the same commit would find the same. `left` is each thread the answer left for a person, with
    * what it wrote there.
    */
-  | { kind: 'left-for-person'; high: number; criteriaMet: boolean | null; pullRequestId: number; pullRequestUrl: string; left: { threadId: number; text: string }[] }
+  | { kind: 'left-for-person'; high: number; criteriaMet: boolean | null; pullRequestId: number; pullRequestUrl: string; left: { threadId: number; text: string }[]; from?: ReviewSeverity }
   /** The pull request still conflicts with the Feature branch after the rounds the settings allow. */
   | { kind: 'conflict'; rounds: number }
   /** The review gave no list of findings, or no verdict on the acceptance criteria, that could be read. */
@@ -110,34 +114,36 @@ export type StoryDecision =
   | { action: 'merge' }
   | { action: 'stuck'; reason: StuckReason };
 
-/** A story's record after a job, and what comes next. `lowerFindings` is set after a review: the findings below high severity it left, which do not block. */
+/** A story's record after a job, and what comes next. `lowerFindings` is set after a review: the findings below the severity it posted from, which do not block. */
 export interface AfterStoryJob {
   progress: StoryProgress;
   decision: StoryDecision;
   lowerFindings?: StoryFinding[];
 }
 
-/** An address or a fix round, while the story has rounds left; stuck once it has none. */
-function round(progress: StoryProgress, step: 'address' | 'fix', allowed: number): StoryDecision {
+/** An address or a fix round, while the story has rounds left; stuck once it has none. `from` is the severity the last review posted from. */
+function round(progress: StoryProgress, step: 'address' | 'fix', allowed: number, from: ReviewSeverity = 'high'): StoryDecision {
   if (progress.rounds < allowed) {
     return { action: 'queue', step, round: true };
   }
   return step === 'fix'
     ? { action: 'stuck', reason: { kind: 'conflict', rounds: progress.rounds } }
-    : { action: 'stuck', reason: { kind: 'findings-remain', rounds: progress.rounds, high: progress.highFindings, criteriaMet: progress.criteriaMet } };
+    : { action: 'stuck', reason: { kind: 'findings-remain', rounds: progress.rounds, high: progress.highFindings, criteriaMet: progress.criteriaMet, from } };
 }
 
 /**
  * What a story's record becomes after one of its jobs, and what comes next. A job that failed
  * or was cancelled leaves the story stuck. After the plan comes its check; after an approved
  * check, implement; after a job that changed code (implement, address, fix), a review, once it
- * has a pull request. An address round that changed no file while a high-severity finding or an
+ * has a pull request. An address round that changed no file while a finding that sends the story back or an
  * unmet criterion is left leaves the story stuck at once (`left-for-person`), whatever rounds
  * are left: a review of the same commit would find the same. After a review: a fix round for a conflict with the Feature branch, an
- * address round for a high-severity finding or an unmet acceptance criterion, each while the
- * story has rounds left (`allowedRounds`, the setting), and otherwise the merge.
+ * address round for a finding at or above the severity the review posted from (its `postFrom`, or
+ * `from`, the setting `reviewPostSeverity` in force, for a review that did not say) or an unmet acceptance
+ * criterion, each while the story has rounds left (`allowedRounds`, the setting), and otherwise the merge.
+ * The findings below that severity are kept on the story (`lowerFindings`) for the review of the whole Feature.
  */
-export function afterStoryJob(progress: StoryProgress, outcome: StoryJobOutcome, allowedRounds: number): AfterStoryJob {
+export function afterStoryJob(progress: StoryProgress, outcome: StoryJobOutcome, allowedRounds: number, from: ReviewSeverity = 'high'): AfterStoryJob {
   const stuck = (reason: StuckReason): AfterStoryJob => ({ progress, decision: { action: 'stuck', reason } });
   if (outcome.status !== 'succeeded') {
     return stuck({ kind: 'stage-failed', step: outcome.step, status: outcome.status, error: outcome.error ?? `The ${outcome.step} step did not succeed.`, ...(outcome.reason ? { reason: outcome.reason } : {}) });
@@ -162,7 +168,7 @@ export function afterStoryJob(progress: StoryProgress, outcome: StoryJobOutcome,
       // An address round that pushed nothing leaves the commit as reviewed: what it did not change, it left for a person.
       if (outcome.step === 'address' && result.unchanged && (progress.highFindings > 0 || progress.criteriaMet === false)) {
         const { pullRequestUrl, left } = result.unchanged;
-        return { progress: next, decision: { action: 'stuck', reason: { kind: 'left-for-person', high: progress.highFindings, criteriaMet: progress.criteriaMet, pullRequestId: next.pullRequestId, pullRequestUrl, left } } };
+        return { progress: next, decision: { action: 'stuck', reason: { kind: 'left-for-person', high: progress.highFindings, criteriaMet: progress.criteriaMet, pullRequestId: next.pullRequestId, pullRequestUrl, left, from } } };
       }
       return { progress: next, decision: { action: 'queue', step: 'review', round: false } };
     }
@@ -171,24 +177,25 @@ export function afterStoryJob(progress: StoryProgress, outcome: StoryJobOutcome,
       if (!review || review.findings === null) {
         return stuck({ kind: 'review-unreadable', missing: 'findings' });
       }
-      const high = review.findings.filter((finding) => finding.severity === 'high').length;
+      const bar = review.postFrom ?? from;
+      const high = review.findings.filter((finding) => atOrAbove(finding.severity, bar)).length;
       const next: StoryProgress = { ...progress, pullRequestId: outcome.pullRequestId ?? progress.pullRequestId, reviewedCommit: outcome.commit, criteriaMet: review.criteriaMet, highFindings: high };
-      const lowerFindings = review.findings.filter((finding) => finding.severity !== 'high').map(({ severity, comment, file, line }) => ({ severity, comment, ...(file ? { file } : {}), ...(line ? { line } : {}) }));
+      const lowerFindings = review.findings.filter((finding) => !atOrAbove(finding.severity, bar)).map(({ severity, comment, file, line }) => ({ severity, comment, ...(file ? { file } : {}), ...(line ? { line } : {}) }));
       if (review.criteriaMet === null) {
         return { progress: next, decision: { action: 'stuck', reason: { kind: 'review-unreadable', missing: 'criteria' } }, lowerFindings };
       }
       if (review.conflict) {
-        return { progress: next, decision: round(next, 'fix', allowedRounds), lowerFindings };
+        return { progress: next, decision: round(next, 'fix', allowedRounds, bar), lowerFindings };
       }
       if (high > 0 || !review.criteriaMet) {
-        return { progress: next, decision: round(next, 'address', allowedRounds), lowerFindings };
+        return { progress: next, decision: round(next, 'address', allowedRounds, bar), lowerFindings };
       }
       return { progress: next, decision: { action: 'merge' }, lowerFindings };
     }
   }
 }
 
-/** What the bar for merging asks, each by name: verification passed, the acceptance criteria met, no high-severity finding left, no conflict with the Feature branch. */
+/** What the bar for merging asks, each by name: verification passed, the acceptance criteria met, no finding left at or above the severity reviews post from, no conflict with the Feature branch. */
 export type BarItem = 'verification' | 'criteria' | 'findings' | 'conflict';
 
 /** The facts the bar is judged on: the story's record and its pull request as Azure DevOps gives it now. */
@@ -201,7 +208,7 @@ export interface BarFacts {
  * The bar a story clears before its pull request is completed into the Feature branch: what it
  * does not meet, none when it clears it. The repo's verification commands passed for the last
  * job that changed code (a repo with none has nothing to fail), the last review found every
- * acceptance criterion met and left no high-severity finding, and Azure DevOps reports no
+ * acceptance criterion met and left no finding at or above the severity it posted from, and Azure DevOps reports no
  * conflict with the Feature branch.
  */
 export function storyBar({ progress, state }: BarFacts): BarItem[] {
@@ -372,15 +379,15 @@ export function nextStory(input: NextStoryInput): NextStory {
 const BAR_WORDS: Record<BarItem, string> = {
   verification: "no verification result is on record for the story's last change",
   criteria: 'the review did not find every acceptance criterion met',
-  findings: 'a high-severity finding is left',
+  findings: 'a finding at or above the severity reviews post from is left',
   conflict: 'the pull request conflicts with the Feature branch',
 };
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** What a review left that blocks the merge: its high-severity findings, and acceptance criteria it found unmet. */
-function leftText(high: number, criteriaMet: boolean | null): string {
-  const left = [high > 0 ? plural(high, 'high-severity finding is', 'high-severity findings are') + ' left' : null, criteriaMet === false ? 'the review did not find every acceptance criterion met' : null].filter((part): part is string => part !== null);
+/** What a review left that blocks the merge: its findings at or above the severity it posted from (`from`), and acceptance criteria it found unmet. */
+function leftText(high: number, criteriaMet: boolean | null, from: ReviewSeverity = 'high'): string {
+  const left = [high > 0 ? `${high} ${findingsFrom(high, from)} ${high === 1 ? 'is' : 'are'} left` : null, criteriaMet === false ? 'the review did not find every acceptance criterion met' : null].filter((part): part is string => part !== null);
   return left.join(', and ') || 'the review still did not clear the bar';
 }
 
@@ -419,13 +426,13 @@ export function stuckReasonText(reason: StuckReason): string {
     case 'plan-rejected':
       return `the independent check did not approve the story's plan:\n\n${reason.reasons}`;
     case 'findings-remain':
-      return `after ${plural(reason.rounds, 'round', 'rounds')} of address and review, ${leftText(reason.high, reason.criteriaMet)}.`;
+      return `after ${plural(reason.rounds, 'round', 'rounds')} of address and review, ${leftText(reason.high, reason.criteriaMet, reason.from)}.`;
     case 'left-for-person':
-      return `its address job changed no file and left the review's findings for a person: ${leftText(reason.high, reason.criteriaMet)}.\n\nA review of the same commit would find the same, so no further review or address round was run. ${leftForPersonSaid(reason)}`;
+      return `its address job changed no file and left the review's findings for a person: ${leftText(reason.high, reason.criteriaMet, reason.from)}.\n\nA review of the same commit would find the same, so no further review or address round was run. ${leftForPersonSaid(reason)}`;
     case 'conflict':
       return `after ${plural(reason.rounds, 'round', 'rounds')} of fix and review, its pull request still conflicts with the Feature branch.`;
     case 'review-unreadable':
-      return reason.missing === 'findings' ? 'the review gave no list of findings that could be read, so the factory cannot tell whether a high-severity finding is left.' : 'the review gave no verdict on the acceptance criteria that could be read.';
+      return reason.missing === 'findings' ? 'the review gave no list of findings that could be read, so the factory cannot tell whether a finding that holds the story back is left.' : 'the review gave no verdict on the acceptance criteria that could be read.';
     case 'no-pull-request':
       return `its ${reason.step} step ended with no pull request for the story.`;
     case 'not-merged':
@@ -462,7 +469,7 @@ export function storyMergedComment(name: string, merged: { pullRequestId: number
         : 'left' in merged.resolved
         ? `Its type, ${literalText(merged.resolved.left)}, has no Resolved State, so its State is left as it is; the Feature's run records it as merged.`
         : `It could not be set to Resolved (${merged.resolved.failed}); the Feature's run records it as merged.`;
-  return `${literalText(name)} merged pull request ${merged.pullRequestId} into the Feature branch \`${merged.branch}\`: it cleared the bar (verification, acceptance criteria, no high-severity finding, no conflict). ${state}`;
+  return `${literalText(name)} merged pull request ${merged.pullRequestId} into the Feature branch \`${merged.branch}\`: it cleared the bar (verification, acceptance criteria, no finding that holds it back, no conflict). ${state}`;
 }
 
 /** What the Feature is told as each story is merged: which, how far the run is, and what comes next. */

@@ -28,6 +28,15 @@ Version 1 supports Linux only: Debian or Ubuntu, WSL2 included. The macOS and Wi
 installers are for Version 2, and are in the repo as they stand, untried or part-tried as the
 table says.
 
+The Linux installer also installs, with apt, the tools the agents read a PDF reference file
+with: poppler-utils (`pdftotext`, `pdfinfo`), qpdf and python3-pypdf, on a fresh install and on
+every upgrade. poppler-utils is under the GPL-2.0, as a separate system tool the agents run as a
+command, not linked into the factory ([THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md#system-tools)).
+Removing the factory leaves them installed, as it leaves Node.js and git; removing them leaves
+the factory working, the agents falling back on what is left and in the end on Claude's Read
+tool, until the next
+run of the installer adds them again. See [The PDF tools](playbooks/linux.md#the-pdf-tools).
+
 Follow the playbook for your platform: it covers installing, the first sign-in, upgrading,
 backing up and removing. [Setting up and troubleshooting](playbooks/setting-up.md) is the
 same for all of them.
@@ -75,21 +84,39 @@ database driver include programs built for one platform; the installers check
 ### Disk for large builds
 
 A factory whose repos build large output, such as Rust, needs more of its disk than of its
-CPUs or memory. On the demo server (bug 699) two Rust jobs at once saturated a 64 GB Azure
-Standard SSD, which also held the data folder and the swap file, and the service stopped
-answering for up to a minute. For such repos:
+CPUs or memory. On a small server with one disk (bug 699) two Rust jobs at once saturated a
+64 GB standard cloud SSD, which also held the data folder and the swap file, and the service
+stopped answering for up to a minute; one job's start, copying a 15 GB warm cache into its
+workspace, did the same (bug 735). For such repos:
 
 - Put the work folder (`SIGIL_FACTORY_WORK_DIR`) on a disk of its own, apart from the data
   folder, whose database is written all the time a job runs.
+- Give the work folder a file system that clones files: XFS (made with `reflink=1`, the default
+  of current `mkfs.xfs`) or btrfs. A job's copy of its repo's warm cache and build output is
+  then a clone, made at once and sharing the cache's blocks, rather than every byte read and
+  written. On ext4, which cannot clone, the copy is a full one, made at a job's low priority
+  and in its cgroup so that the service keeps answering, but it still takes the disk for as
+  long as it lasts. Each job's record and the service's log say which it was, and how long it
+  took. The [Linux playbook](playbooks/linux.md#the-work-folders-disk) shows how.
 - Prefer a premium or NVMe SSD to a small standard one: a cloud disk's throughput grows with
   its size and tier.
-- Size it for the warm caches (up to "Most disk all warm caches may use"; the demo's held
-  15 GB), plus a copy of the repo's cache and its build output in each running job's
-  workspace, plus the clones.
+- Size it for the warm caches (up to "Most disk all warm caches may use"; one Rust repo's
+  held 15 GB, and a Feature run being built keeps a cache of its own beside the repo's), plus
+  a copy of the repo's cache and its build output in each running job's workspace (none to
+  speak of where it is a clone), plus the clones.
 - Keep swap off that disk, and trim it with `fstrim` on a schedule rather than the `discard`
   mount option, which trims each deleted build tree in the same queue as everything else.
 - The recommended number of jobs at once counts CPUs and memory only, not the disk: lower
   Jobs at once until the disk keeps up.
+
+On Linux the factory starts a job's processes at a low CPU and I/O priority, in a cgroup of
+their own whose memory and writes give way to the service's, and commits to its database
+without waiting for the disk each time; `deploy/install.sh` gives the disks an I/O scheduler
+that honours that priority, and sets the kernel to write a build's output in small steps and to
+keep the service's memory out of swap. The
+[Linux playbook](playbooks/linux.md#the-kernels-writeback-and-swap-settings) says what and why.
+Whether that keeps the service answering while one or two Rust jobs build on one slow disk has
+yet to be seen on a server; until it has, the advice above stands.
 
 The [Linux playbook](playbooks/linux.md#the-work-folders-disk) says how to move the work
 folder to a disk of its own.

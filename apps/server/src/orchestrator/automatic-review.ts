@@ -1,7 +1,7 @@
 // @coverage pure
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { FACTORY_TRIGGER, type Stage } from '@sigil-factory/shared';
+import { FACTORY_TRIGGER, findingsFrom, type ReviewSeverity, type Stage } from '@sigil-factory/shared';
 import type { NewJob } from '../db/jobs.js';
 import type { JobRow } from '../db/schema.js';
 import { noticeOpening } from './notices.js';
@@ -53,15 +53,19 @@ export function automaticReviewJob(implement: Pick<JobRow, 'project' | 'workItem
 
 const STILL_OPEN = 'The implementation is not affected: its pull request is still open and waiting for review.';
 
-/** Added to the implement stage's comment when an automatic review follows it. */
-export const AUTOMATIC_REVIEW_QUEUED_NOTE = '**An automatic review of the pull request is queued.** Its result will be posted here.';
-
-/** The same, for a safety-critical repo, whose automatic review posts every finding. */
-export const SAFETY_CRITICAL_REVIEW_QUEUED_NOTE =
-  '**An automatic review of the pull request is queued.** Its result will be posted here, with every finding, since the repo is safety-critical.';
-
-/** The note added to the implement stage's comment, by whether the repo is safety-critical (`everyFinding`). */
-export const automaticReviewQueuedNote = (everyFinding: boolean) => (everyFinding ? SAFETY_CRITICAL_REVIEW_QUEUED_NOTE : AUTOMATIC_REVIEW_QUEUED_NOTE);
+/**
+ * Added to the implement stage's comment when an automatic review follows it: that it is queued,
+ * and what it will post on the pull request, from the setting `reviewPostSeverity` in force, or
+ * every finding for a safety-critical repo (`everyFinding`).
+ */
+export function automaticReviewQueuedNote(from: ReviewSeverity, everyFinding: boolean): string {
+  const posts = everyFinding
+    ? 'every finding, since the repo is safety-critical'
+    : from === 'low'
+      ? 'every finding'
+      : `its ${findingsFrom(2, from)}; the rest are listed here`;
+  return `**An automatic review of the pull request is queued.** Its result will be posted here, and on the pull request ${posts}.`;
+}
 
 // In each of the three comments below, `name` is what the deployment calls the factory.
 

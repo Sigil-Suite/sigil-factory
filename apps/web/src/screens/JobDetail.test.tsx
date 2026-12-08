@@ -93,6 +93,7 @@ const detail = (changes: Partial<JobDetailView> = {}): JobDetailView => ({
   rerun: null,
   told: { kept: false, why: 'This job ran before the factory kept what its agent was told.' },
   safetyCritical: false,
+  reviewPostSeverity: 'high',
   holdoutOutputKept: false,
   ...changes,
 });
@@ -109,6 +110,7 @@ const asUpdate = (job: JobDetailView, changes: Partial<JobView>): JobView => {
   delete view.rerun;
   delete view.told;
   delete view.safetyCritical;
+  delete view.reviewPostSeverity;
   delete view.holdoutOutputKept;
   return { ...(view as JobView), ...changes };
 };
@@ -244,7 +246,7 @@ describe('JobDetail', () => {
     fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'factory', triggerTag: 'factory:review', automatic: true }) });
     render(<JobDetail id={ID} />);
 
-    expect(await screen.findByText('Started automatically after implement. It posts only high-severity findings.')).toBeTruthy();
+    expect(await screen.findByText('Started automatically after implement. It posts only high-severity findings; the rest are listed in its summary.')).toBeTruthy();
     expect(screen.queryByText(/Triggered by/)).toBeNull();
   });
 
@@ -254,6 +256,17 @@ describe('JobDetail', () => {
 
     expect(await screen.findByText('Started automatically after implement. Its repo is safety-critical, so it posts every finding.')).toBeTruthy();
     expect(screen.queryByText(/only high-severity/)).toBeNull();
+  });
+
+  it('names the lowest severity the review ran with, for an automatic review and one someone asked for', async () => {
+    fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'factory', triggerTag: 'factory:review', automatic: true, reviewPostSeverity: 'medium' }) });
+    const { unmount } = render(<JobDetail id={ID} />);
+    expect(await screen.findByText('Started automatically after implement. It posts only findings of medium severity or higher; the rest are listed in its summary.')).toBeTruthy();
+    unmount();
+
+    fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'ana', triggerTag: 'factory:review', automatic: false, reviewPostSeverity: 'low' }) });
+    render(<JobDetail id={ID} />);
+    expect(await screen.findByText('Triggered by ana with factory:review. It posts every finding.')).toBeTruthy();
   });
 
   it("shows what the job's own processes used, where they were measured", async () => {

@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { FACTORY_TRIGGER, type PrReviewerMode, type Stage } from '@sigil-factory/shared';
+import { FACTORY_TRIGGER, type PrReviewerMode, type ReviewSeverity, type Stage } from '@sigil-factory/shared';
 import type { FeatureRunStoryRepository } from '../db/feature-run-stories.js';
 import type { FeatureRunRepository } from '../db/feature-runs.js';
 import type { JobRepository } from '../db/jobs.js';
@@ -9,7 +9,7 @@ import { messageOf } from '../errors.js';
 import type { Logger } from '../logger.js';
 import { reviewerFor } from '../stages/publish.js';
 import type { FeatureRunRoundsNotice } from '../notify/messages.js';
-import { addressLeftComment, afterFeatureJob, autoRoundComment, roundsOutComment } from './feature-auto.js';
+import { addressLeftComment, afterFeatureJob, autoRoundComment, reviewBar, roundsOutComment, roundsOutFindings } from './feature-auto.js';
 import type { FeaturePhaseHandler, FeaturePhaseStart } from './feature-phases.js';
 import {
   closingMove,
@@ -107,12 +107,9 @@ export interface FeatureReviewerDependencies {
   now?: () => number;
 }
 
-/** The problem `factory:auto` stopped on, in a line, for the owner's notice. */
-const ROUNDS_REASON = {
-  'failed-run': 'its pipeline run still fails',
-  findings: 'the review of the whole Feature still finds high-severity problems',
-  left: "the address job changed no file and left the review's high-severity findings for a person",
-} as const;
+/** The problem `factory:auto` stopped on, in a line, for the owner's notice; findings by the severity the review posted from. */
+const roundsReason = (problem: 'failed-run' | 'findings' | 'left', from: ReviewSeverity): string =>
+  problem === 'failed-run' ? 'its pipeline run still fails' : problem === 'findings' ? roundsOutFindings(from) : "the address job changed no file and left the review's findings for a person";
 
 const TERMINAL = new Set<string>(TERMINAL_JOB_STATUSES);
 const TAG_UPDATE_ATTEMPTS = 3;
@@ -130,7 +127,8 @@ const TAG_UPDATE_ATTEMPTS = 3;
  * - `jobEnded` posts the job's comment on the Feature and ends the phase: the run waits for a
  *   person, unless the Feature carries `factory:auto`: then `afterJob` reviews again after a fix
  *   or an address, and after a review starts fix for a failed pipeline run or address for
- *   high-severity findings, up to the fix and address rounds, and stops the run once they ran out.
+ *   the findings at or above the severity the review posted from, up to the fix and address rounds,
+ *   and stops the run once they ran out.
  * - The pull request watcher hands the Feature's pull request here (`pullRequestFor`): a person
  *   completing it closes the Feature, its stories and its fixed bugs and finishes the run; an
  *   abandoned one stops it; a conflict is fixed in the run (`queueConflictFix`); and while it is
@@ -255,7 +253,7 @@ export class FeatureReviewer implements FeaturePhaseJobs {
     await this.queue({ ...run, pullRequestId: opened.id }, 'review', { startedBy, triggerTag, automatic: featureReviewIsAutomatic(askedBy) });
   }
 
-  /** Queues the Feature's own job of a phase, on its pull request, as a job of the run. An automatic review posts only its high-severity findings as threads. */
+  /** Queues the Feature's own job of a phase, on its pull request, as a job of the run. Its review posts the findings `reviewPostSeverity` lets through as threads. */
   private async queue(run: FeatureRunRow, stage: Stage, how: { startedBy: string; triggerTag: string; automatic: boolean }): Promise<string> {
     const feature = await this.deps.workItems.getWorkItem(run.project, run.featureId);
     const job = await this.deps.jobs.create({
@@ -342,7 +340,7 @@ export class FeatureReviewer implements FeaturePhaseJobs {
    * run waits for a person (`afterFeatureJob`): nothing without `factory:auto` on the Feature, or
    * where the repo does not allow it, as a story's trigger with it is refused there. Otherwise a
    * fix or an address is followed by a review, and a review by a fix round for a failed pipeline
-   * run or an address round for high-severity findings, counted on the run (`autoRounds`); with the
+   * run or an address round for findings at or above the severity the review posted from, counted on the run (`autoRounds`); with the
    * rounds used up, the run stops, the Feature is tagged `factory:failed`, and its owner is told.
    * An address that changed no file stops the run the same way at once, saying what it left for
    * a person. The run moves on in one statement (`enterPhase`), so a person's tag at the same moment wins
@@ -357,6 +355,7 @@ export class FeatureReviewer implements FeaturePhaseJobs {
     const settings = await this.deps.autoSettings({ project: run.project, repo: run.repo });
     const current = (await this.deps.runs.get(run.id)) ?? run;
     const review = end.status === 'succeeded' ? end.story?.review : undefined;
+    const from = reviewBar(review);
     const unchanged = end.status === 'succeeded' ? end.story?.unchanged : undefined;
     const next = afterFeatureJob({
       phase: run.phase,
@@ -378,7 +377,7 @@ export class FeatureReviewer implements FeaturePhaseJobs {
       const comment =
         next.problem === 'left'
           ? addressLeftComment(name, { pullRequestId, pullRequestUrl: unchanged?.pullRequestUrl ?? run.pullRequestUrl ?? '', left: unchanged?.left ?? [] })
-          : roundsOutComment(name, { problem: next.problem, rounds: next.rounds, pullRequestId });
+          : roundsOutComment(name, { problem: next.problem, rounds: next.rounds, pullRequestId, from });
       await this.deps.workItems.addComment(run.project, run.featureId, comment).catch((error: unknown) => log.warn({ err: error }, 'could not say on the Feature that the rounds ran out'));
       await Promise.resolve(
         this.deps.notify?.({
@@ -387,7 +386,7 @@ export class FeatureReviewer implements FeaturePhaseJobs {
           repo: run.repo,
           feature: { id: run.featureId, title: feature.title },
           owner: feature.assignedTo?.name ?? null,
-          reason: ROUNDS_REASON[next.problem],
+          reason: roundsReason(next.problem, from),
           pullRequest: { id: run.pullRequestId, url: run.pullRequestUrl },
           ...(next.problem === 'left' ? { left: true } : {}),
         }),
@@ -406,7 +405,7 @@ export class FeatureReviewer implements FeaturePhaseJobs {
     await moveFeatureTags(this.deps.workItems, moved, next.stage, 'running', log);
     if (next.stage !== 'review') {
       await this.deps.workItems
-        .addComment(run.project, run.featureId, autoRoundComment(name, { stage: next.stage, round: rounds, allowedRounds: settings.fixAndAddressRounds, pullRequestId: run.pullRequestId }))
+        .addComment(run.project, run.featureId, autoRoundComment(name, { stage: next.stage, round: rounds, allowedRounds: settings.fixAndAddressRounds, pullRequestId: run.pullRequestId, from }))
         .catch((error: unknown) => log.warn({ err: error }, 'could not say on the Feature that factory:auto started a round'));
     }
     try {

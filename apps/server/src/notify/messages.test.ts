@@ -214,8 +214,8 @@ describe('what a stuck Feature run says', () => {
     );
     expect(noticeLinks(found.notice)).toContainEqual({ text: 'Pull request 501', url: rounds.pullRequest.url, button: 'Open pull request 501' });
     expect(plainText(noticeForFeatureRun({ ...rounds, pullRequest: { id: 501, url: null } }, NO_ADDRESSES).notice.text)).toContain('Pull request 501 into the default branch');
-    expect(plainText(noticeForFeatureRun({ ...rounds, reason: "the address job changed no file and left the review's high-severity findings for a person", left: true }, NO_ADDRESSES).notice.text)).toBe(
-      "Olga Owner, who owns the Feature, is needed. Pull request 501 into the default branch: the address job changed no file and left the review's high-severity findings for a person. A review of the same commit would find the same, and nothing more is started by itself.",
+    expect(plainText(noticeForFeatureRun({ ...rounds, reason: "the address job changed no file and left the review's findings for a person", left: true }, NO_ADDRESSES).notice.text)).toBe(
+      "Olga Owner, who owns the Feature, is needed. Pull request 501 into the default branch: the address job changed no file and left the review's findings for a person. A review of the same commit would find the same, and nothing more is started by itself.",
     );
   });
 });

@@ -138,6 +138,19 @@ describe('agentSettings', () => {
     expect(settings.sandbox!.filesystem!.denyWrite).toEqual(['/var/lib/sigil-factory-work/workspaces/0b5c7d6e/.git', reference]);
   });
 
+  it('closes none of the system folders the PDF tools and python3 run from, so that a command can read a PDF of the reference folder with them', () => {
+    const reference = '/var/lib/sigil-factory-work/references/0b5c7d6e';
+    const { denyRead, allowRead } = agentSettings('sandboxed', { platform: 'linux', service: LINUX_SERVICE, job: { ...LINUX_JOB, reference }, allowedHosts: HOSTS }, 'api-key').sandbox!.filesystem!;
+    const closed = (file: string) => denyRead!.some((folder) => file === folder || file.startsWith(`${folder}/`));
+    const opened = (file: string) => allowRead!.some((folder) => file === folder || file.startsWith(`${folder}/`));
+
+    // Where deploy/install.sh's poppler-utils, qpdf and python3-pypdf put them on Debian and Ubuntu, and what they load.
+    for (const file of ['/usr/bin/pdftotext', '/usr/bin/pdfinfo', '/usr/bin/qpdf', '/usr/bin/python3', '/usr/lib/python3/dist-packages/pypdf/__init__.py', '/usr/lib/x86_64-linux-gnu/libpoppler.so', '/usr/share/poppler']) {
+      expect(closed(file), file).toBe(false);
+    }
+    expect(closed(`${reference}/item-42/attachments/spec.pdf`) && opened(`${reference}/item-42/attachments/spec.pdf`)).toBe(true);
+  });
+
   it("denies systemd's credentials folder too when the service has one, and leaves out a master key it has none of", () => {
     const settings = agentSettings('sandboxed', { platform: 'linux', service: { ...LINUX_SERVICE, masterKeyFile: null, credentialsDirectory: '/run/credentials/sigil-factory.service' }, job: LINUX_JOB, allowedHosts: [] }, 'api-key');
     expect(settings.sandbox?.filesystem?.denyRead?.slice(0, 2)).toEqual(['/var/lib/sigil-factory', '/run/credentials/sigil-factory.service']);

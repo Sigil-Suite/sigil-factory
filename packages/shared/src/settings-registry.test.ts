@@ -83,6 +83,7 @@ describe('the registry', () => {
       ['prReviewer', 'pr-reviewer', 'settings.pr-reviewer', 'pr-reviewer'],
       ['prOpenAs', 'pr-open-as', 'settings.pr-open-as', 'pr-open-as'],
       ['autoReview', 'auto-review', 'settings.auto-review', 'auto-review'],
+      ['reviewPostSeverity', 'review-post-severity', 'settings.review-post-severity', 'review-post-severity'],
       ['autoAddress', 'auto-address', 'settings.auto-address', 'auto-address'],
       ['pipelineWaitMinutes', 'pipeline-wait-minutes', 'settings.pipeline-wait-minutes', 'pipeline-wait-minutes'],
       ['autoFixConflicts', 'auto-fix-conflicts', 'settings.auto-fix-conflicts', 'auto-fix-conflicts'],
@@ -301,13 +302,40 @@ describe('the safety-critical switch', () => {
     expect(auditRecord(SIMPLE_SETTINGS.safetyCritical, false)).toMatchObject({ target: 'safety-critical off', detail: { critical: false } });
   });
 
-  it('says what changes for plans, reviews and an automatic review', () => {
+  it('says what changes for plans and reviews', () => {
     expect(SIMPLE_SETTINGS.safetyCritical.said(true, 'UTC')).toBe(
-      'Plans and reviews must now have a Safety impact section, or their job fails and nothing is posted. An automatic review posts every finding.',
+      'Plans and reviews must now have a Safety impact section, or their job fails and nothing is posted. Every review posts every finding.',
     );
-    expect(SIMPLE_SETTINGS.safetyCritical.said(false, 'UTC')).toContain('an automatic review posts only high-severity findings');
+    expect(SIMPLE_SETTINGS.safetyCritical.said(false, 'UTC')).toContain('a review posts the findings review-post-severity lets through');
     expect(SIMPLE_SETTINGS.safetyCritical.help).toContain('a draft for a person to judge');
-    expect(SIMPLE_SETTINGS.autoReview.help).toContain('every finding where Safety-critical is on');
+    expect(SIMPLE_SETTINGS.safetyCritical.help).toContain('Every review then posts every finding, whatever Reviews post findings from says');
+    expect(SIMPLE_SETTINGS.autoReview.help).toContain('posts the findings that Reviews post findings from lets through');
+  });
+});
+
+describe('the lowest severity a review posts', () => {
+  const entry = SIMPLE_SETTINGS.reviewPostSeverity;
+
+  it('is High by default, a choice of High, Medium or Low, beside the automatic review, and can be set at every level', () => {
+    expect(entry).toMatchObject({ kind: 'choice', default: 'high', values: ['high', 'medium', 'low'], label: 'Reviews post findings from', group: 'Plans and pull requests', stored: 'review-post-severity', command: 'review-post-severity' });
+    expect(entry).not.toHaveProperty('noRepo');
+    expect(entry).not.toHaveProperty('factoryOnly');
+    expect(SIMPLE_KEYS.indexOf('reviewPostSeverity')).toBe(SIMPLE_KEYS.indexOf('autoReview') + 1);
+    expect(entry.options).toEqual({ high: 'High severity only', medium: 'Medium severity and higher', low: 'Low: every finding' });
+  });
+
+  it('is recorded in the audit log with the severity', () => {
+    expect(auditRecord(entry, 'medium')).toEqual({ action: 'settings.review-post-severity', target: 'reviews post findings from medium', detail: { from: 'medium' } });
+  });
+
+  it('says what reviews post now, and what sends a pull request back', () => {
+    expect(entry.said('high', 'UTC')).toBe(
+      'Reviews now post only high-severity findings as threads on the pull request, and list the rest in their summary; those findings, and no others, send a pull request in a Feature run back for an address round.',
+    );
+    expect(entry.said('medium', 'UTC')).toContain('post only findings of medium severity or higher as threads');
+    expect(entry.said('low', 'UTC')).toBe('Reviews now post every finding as a thread on the pull request, and any finding sends a pull request in a Feature run back for an address round.');
+    expect(entry.help).toContain('a review someone asks for with `factory:review` alike');
+    expect(entry.help).toContain('Where Safety-critical is on, every finding is posted whatever this says.');
   });
 });
 

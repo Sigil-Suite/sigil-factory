@@ -120,7 +120,7 @@ export class JobActions {
       triggeredBy: `${from}:${user}`,
       triggerTag: job.triggerTag,
       triggeredAt: this.now(),
-      // A retried automatic review is the same review again: only high-severity findings, or every finding for a safety-critical repo.
+      // A retried automatic review is the same review again: automatic, posting what the settings in force let through.
       automatic: job.automatic,
     });
     this.logger.info({ jobId: retried.id, retryOf: jobId, user }, from === 'slack' ? 'job retried from Slack' : 'job retried from the dashboard');

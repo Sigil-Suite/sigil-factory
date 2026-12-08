@@ -171,6 +171,14 @@ describe('jobs', () => {
     expect(jobDetailView(job(), ORG, 5).safetyCritical).toBe(false);
     // The list view does not carry it.
     expect(jobView(ranWith({ safetyCritical: true }))).not.toHaveProperty('safetyCritical');
+
+    // The lowest severity a review posts, as the job ran with it: High from before the setting, with none kept, or with a value no longer known.
+    expect(jobDetailView(ranWith({ reviewPostSeverity: 'medium' }), ORG, 5).reviewPostSeverity).toBe('medium');
+    expect(jobDetailView(ranWith({ reviewPostSeverity: 'low' }), ORG, 5).reviewPostSeverity).toBe('low');
+    expect(jobDetailView(ranWith({}), ORG, 5).reviewPostSeverity).toBe('high');
+    expect(jobDetailView(ranWith({ reviewPostSeverity: 'critical' }), ORG, 5).reviewPostSeverity).toBe('high');
+    expect(jobDetailView(job(), ORG, 5).reviewPostSeverity).toBe('high');
+    expect(jobView(ranWith({ reviewPostSeverity: 'low' }))).not.toHaveProperty('reviewPostSeverity');
   });
 
   it('says when a job’s transcript was removed under the retention policy, and null while it is kept', () => {

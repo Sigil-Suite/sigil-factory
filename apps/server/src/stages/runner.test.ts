@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { SIMPLE_SETTINGS, type PrOpenMode, type PrReviewerMode, type Stage } from '@sigil-factory/shared';
+import { SIMPLE_SETTINGS, type PrOpenMode, type PrReviewerMode, type ReviewSeverity, type Stage } from '@sigil-factory/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRunRequest, AgentRunResult } from '../agent/runner.js';
 import { commandSandboxConfig, commandSandboxFailureMessage, holdoutCommandSandboxConfig, refusedHostsNote, type CommandSandboxConfig } from '../agent/sandbox.js';
@@ -197,6 +197,8 @@ describe('FactoryStageRunner', () => {
   let requireExactModels: boolean;
   /** Whether the job's repo is safety-critical. */
   let safetyCritical: boolean;
+  /** The lowest severity the job's reviews post. */
+  let reviewPostSeverity: ReviewSeverity;
   /** How long the job's settings say a review waits for the pull request's pipeline run, in minutes. */
   let pipelineWaitMinutes: number;
   /** Where the runner reads the safety impact instructions of a stage. */
@@ -232,7 +234,7 @@ describe('FactoryStageRunner', () => {
     const defaults = defaultJobSettings();
     return {
       ...defaults,
-      values: { ...defaults.values, maxCostPerJobUsd, models: { ...defaults.values.models, ...stageModels }, planTasks: planTasksEnabled, prReviewer, allowUnsandboxedAgents, allowedHosts, protectedPaths, requireVerification, requireExactModels, safetyCritical, independentChecking, pipelineWaitMinutes, ...(watchedPaths ? { watchedPaths } : {}), ...(prOpenAs ? { prOpenAs } : {}), ...(relatedSettings ?? {}) },
+      values: { ...defaults.values, maxCostPerJobUsd, models: { ...defaults.values.models, ...stageModels }, planTasks: planTasksEnabled, prReviewer, allowUnsandboxedAgents, allowedHosts, protectedPaths, requireVerification, requireExactModels, safetyCritical, reviewPostSeverity, independentChecking, pipelineWaitMinutes, ...(watchedPaths ? { watchedPaths } : {}), ...(prOpenAs ? { prOpenAs } : {}), ...(relatedSettings ?? {}) },
       guidance,
       setupCommands,
       verifyCommands,
@@ -529,6 +531,7 @@ describe('FactoryStageRunner', () => {
     requireVerification = false;
     requireExactModels = false;
     safetyCritical = false;
+    reviewPostSeverity = 'high';
     pipelineWaitMinutes = 10;
     safetyImpactFor = loadSafetyImpact;
     independentChecking = false;
@@ -2331,6 +2334,8 @@ describe('FactoryStageRunner', () => {
     beforeEach(() => {
       openPullRequest = { id: 7, url: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7', created: false, targetBranch: 'main' };
       agentResult = { status: 'succeeded', text: REVIEW, sessionId: 'session-1', model: 'claude-opus-5-5', usage: USAGE, durationMs: 5 };
+      // Most of what a review does is told here of one that posts every finding; what the setting holds back is told under its own heading.
+      reviewPostSeverity = 'low';
     });
 
     it('checks out the pull request branch and tells the agent what to compare', async () => {
@@ -2470,6 +2475,8 @@ describe('FactoryStageRunner', () => {
       });
 
       it('has an automatic review post the failed run as a finding with its own high-severity one', async () => {
+        // Posting from High, as an automatic review does by default.
+        reviewPostSeverity = 'high';
         latestBuild = run;
         failedSteps = { total: 1, steps: [{ step: 'Unit tests', job: 'Desktop (Windows)', errors: [], logTail: ['error: test failed'], logLines: 1 }] };
 
@@ -2555,6 +2562,8 @@ describe('FactoryStageRunner', () => {
         });
 
         it('has an automatic review say on the pull request that the run was still going, and not to merge, with no finding of its own', async () => {
+          // Posting from High, as an automatic review does by default.
+          reviewPostSeverity = 'high';
           latestBuild = running;
 
           const { summary } = await review(queue('review', { automatic: true, triggeredBy: 'factory' }));
@@ -2926,6 +2935,8 @@ describe('FactoryStageRunner', () => {
       });
 
       it('posts it from an automatic review too, as a high-severity finding', async () => {
+        // Posting from High, as an automatic review does by default.
+        reviewPostSeverity = 'high';
         await runner().run(await queue('review', { automatic: true, triggeredBy: 'factory' }), workItem, new AbortController().signal);
 
         expect(threads.map((thread) => thread.content.split('\n')[0])).toEqual([CONFLICT.split('\n')[0], '**High severity.** The file handle is never closed.']);
@@ -2985,34 +2996,70 @@ describe('FactoryStageRunner', () => {
       expect(prepared).toEqual([]);
     });
 
-    describe('started automatically after implement', () => {
+    describe('what the setting for the lowest severity holds back, and an automatic review', () => {
       const automatic = () => queue('review', { automatic: true, triggeredBy: 'factory' });
       const reviewWith = (findings: unknown[]) => ['**Verdict.** Ready after small fixes.', '', '```findings', JSON.stringify(findings), '```'].join('\n');
 
-      it('posts only the high-severity findings, and counts the rest on the work item without their text', async () => {
+      beforeEach(() => {
+        reviewPostSeverity = 'high';
+      });
+
+      it('posts only the high-severity findings by default, and counts and lists the rest on the work item', async () => {
         const outcome = await runner().run(await automatic(), workItem, new AbortController().signal);
 
         expect(threads).toEqual([{ content: `**High severity.** The file handle is never closed.\n\n${CHECKED}\n\n_Sigil Factory review._`, filePath: 'src/app/export.ts', line: 12 }]);
         expect(outcome).toMatchObject({ status: 'succeeded', pullRequestId: 7, branch: 'factory/wi-42' });
         const summary = outcome.status === 'succeeded' ? outcome.summary : '';
         expect(summary).toContain(
-          '## Automatic review\n\nPull request [!7](https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7): 1 high-severity finding posted on the pull request. 1 lower-severity finding, not posted. Add the `factory:review` tag for a review that posts every finding.',
+          "## Automatic review\n\nPull request [!7](https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7): 1 high-severity finding posted on the pull request. 1 finding below high severity held back (1 low): listed below, not posted, as this repo's reviews post findings from High.",
         );
         expect(summary).toContain('**Verdict.** Ready after small fixes.');
-        expect(summary).not.toContain('no test for an empty plan');
+        expect(summary).toContain('**Held back**, below high severity and not posted:\n- Low: The change has no test for an empty plan.');
       });
 
-      it('posts nothing on the pull request when no finding is high-severity, and says so', async () => {
+      it('posts nothing on the pull request when no finding is at or above the setting, and says so', async () => {
         agentResult = { status: 'succeeded', text: reviewWith([{ severity: 'medium', comment: 'No test.' }, { severity: 'low', comment: 'Name is unclear.' }]), usage: USAGE, durationMs: 5 };
 
         const outcome = await runner().run(await automatic(), workItem, new AbortController().signal);
 
         expect(threads).toEqual([]);
         const summary = outcome.status === 'succeeded' ? outcome.summary : '';
-        expect(summary).toContain('No high-severity findings. 2 lower-severity findings, not posted.');
-        expect(summary).not.toContain('Name is unclear.');
+        expect(summary).toContain('No high-severity findings. 2 findings below high severity held back (1 medium, 1 low)');
       });
 
+      it('posts the findings from the setting up, for an automatic review and one someone asked for alike (story 731)', async () => {
+        agentResult = { status: 'succeeded', text: reviewWith([{ severity: 'high', comment: 'Off by one.' }, { severity: 'medium', comment: 'No test.' }, { severity: 'low', comment: 'Name is unclear.' }]), usage: USAGE, durationMs: 5 };
+        reviewPostSeverity = 'medium';
+
+        const automaticOutcome = await runner().run(await automatic(), workItem, new AbortController().signal);
+        expect(threads.map((thread) => thread.content)).toEqual([expect.stringContaining('**High severity.** Off by one.'), expect.stringContaining('**Medium severity.** No test.')]);
+        expect(automaticOutcome.status === 'succeeded' && automaticOutcome.summary).toContain(
+          "2 findings of medium severity or higher posted on the pull request. 1 finding below medium severity held back (1 low): listed below, not posted, as this repo's reviews post findings from Medium.",
+        );
+
+        threads.length = 0;
+        const askedFor = await runner().run(await queue('review'), workItem, new AbortController().signal);
+        expect(threads).toHaveLength(2);
+        expect(askedFor.status === 'succeeded' && askedFor.summary).toContain('## Review\n\nPull request [!7]');
+        expect(askedFor.status === 'succeeded' && askedFor.summary).toContain('2 findings of medium severity or higher posted on the pull request. 1 finding below medium severity held back (1 low)');
+      });
+
+      it('holds back the lower findings of a review someone asked for too, at the default', async () => {
+        const outcome = await runner().run(await queue('review'), workItem, new AbortController().signal);
+
+        expect(threads).toEqual([{ content: expect.stringContaining('**High severity.** The file handle is never closed.'), filePath: 'src/app/export.ts', line: 12 }]);
+        expect(outcome.status === 'succeeded' && outcome.summary).toContain('1 high-severity finding posted on the pull request. 1 finding below high severity held back (1 low)');
+      });
+
+      it('posts every finding from Low', async () => {
+        reviewPostSeverity = 'low';
+
+        const outcome = await runner().run(await automatic(), workItem, new AbortController().signal);
+
+        expect(threads).toHaveLength(2);
+        expect(outcome.status === 'succeeded' && outcome.summary).toContain('2 findings posted on the pull request.');
+        expect(outcome.status === 'succeeded' && outcome.summary).not.toContain('held back');
+      });
       it('uses the model, the cost cap and the prompt of the review stage, like any review', async () => {
         maxCostPerJobUsd = 3;
         stageModels = { review: 'claude-sonnet-5-5' };
@@ -4437,18 +4484,20 @@ describe('FactoryStageRunner', () => {
         expect(outcome.status === 'succeeded' && outcome.summary).toContain('4. **Risks and open questions.** The safety impact is low.');
       });
 
-      it('posts a review without the section, and an automatic review posts only its high-severity findings', async () => {
+      it('posts a review without the section, and any review posts only the findings from the setting up', async () => {
         openPullRequest = PR;
         answer(review(false));
 
-        expect(await runner().run(await queue('review'), workItem, new AbortController().signal)).toMatchObject({ status: 'succeeded', promptVersion: 'v1-review' });
-        expect(threads).toHaveLength(3);
+        const askedFor = await runner().run(await queue('review'), workItem, new AbortController().signal);
+        expect(askedFor).toMatchObject({ status: 'succeeded', promptVersion: 'v1-review' });
+        expect(threads).toHaveLength(1);
         threads = [];
 
         const outcome = await runner().run(await queue('review', { automatic: true, triggeredBy: 'factory' }), workItem, new AbortController().signal);
 
         expect(threads).toHaveLength(1);
-        expect(outcome.status === 'succeeded' && outcome.summary).toContain(': 1 high-severity finding posted on the pull request. 2 lower-severity findings, not posted.');
+        expect(outcome.status === 'succeeded' && outcome.summary).toContain(': 1 high-severity finding posted on the pull request. 2 findings below high severity held back');
+        expect(outcome.status === 'succeeded' && outcome.summary).not.toContain('safety-critical');
       });
     });
   });
@@ -5186,6 +5235,18 @@ describe('FactoryStageRunner', () => {
         expect(outcome).toMatchObject({ status: 'succeeded', story: { review: { criteriaMet: false, findings: [{ severity: 'high', comment: expect.stringContaining('This acceptance criterion is not met:') }] } } });
       });
 
+      it('is told the severity reviews post from, posts from it, and reports it for the run to send the story back by (story 731)', async () => {
+        reviewPostSeverity = 'medium';
+        agentResult = { status: 'succeeded', text: verdict([], [{ severity: 'medium', comment: 'No test.' }, { severity: 'low', comment: 'Tidy.' }]), sessionId: 'session-1', model: 'claude-opus-5-5', usage: USAGE, durationMs: 5 };
+
+        const outcome = await runStep('review');
+
+        expect(agentRequests[0]!.instructions).toMatch(/\n\n## Story review section\n\n\*\*This repo's reviews post findings from Medium severity\.\*\* Only your findings of medium severity or higher are posted as threads/);
+        expect(threads.map((thread) => thread.content)).toEqual([expect.stringContaining('**Medium severity.** No test.')]);
+        expect(outcome).toMatchObject({ status: 'succeeded', story: { review: { criteriaMet: true, postFrom: 'medium', findings: [{ severity: 'medium' }, { severity: 'low' }] } } });
+        expect(outcome.status === 'succeeded' && outcome.summary).toContain('- Low: Tidy.');
+      });
+
       it('opens no second thread for a criterion an open thread already says is not met, and still reports it unmet (bug 692)', async () => {
         openThreads = [
           {
@@ -5282,7 +5343,7 @@ describe('FactoryStageRunner', () => {
       // Its target is the default branch; its fetch names the Feature branch to the warm-ups all the same (bug 708).
       expect(preparedTargets).toEqual([null]);
       expect(preparedFeatureBranches).toEqual(['feature/42-export']);
-      expect(agentRequests[0]!.instructions).toMatch(/\n\n## Feature review section$/);
+      expect(agentRequests[0]!.instructions).toMatch(/\n\n## Feature review section\n\n\*\*This repo's reviews post findings from High severity\.\*\* Only your high-severity findings are posted as threads on the pull request[^\n]*$/);
       expect(agentRequests[0]!.prompt).toContain("## The Feature's pull request\nThis work item is Feature #42.");
       expect(agentRequests[0]!.prompt).toContain('- #72 Export button, low: Tidy it.');
       expect(threads).toEqual([
@@ -5292,7 +5353,7 @@ describe('FactoryStageRunner', () => {
       expect(outcome).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
       // For factory:auto (story 680): the agent's findings and what the pipeline made of the change.
       expect(outcome.status === 'succeeded' && outcome.story).toEqual({
-        review: { findings: [{ severity: 'high', comment: 'The stories disagree.' }, { severity: 'low', comment: 'Tidy.' }], criteriaMet: null, conflict: false, pipeline: 'unknown' },
+        review: { findings: [{ severity: 'high', comment: 'The stories disagree.' }, { severity: 'low', comment: 'Tidy.' }], criteriaMet: null, conflict: false, pipeline: 'unknown', postFrom: 'high' },
       });
     });
 
@@ -5304,7 +5365,7 @@ describe('FactoryStageRunner', () => {
 
       expect(buildRefs).toEqual(['refs/heads/feature/42-export', 'refs/pull/7/merge']);
       expect(threads[0]!.content).toMatch(/^\*\*High severity\.\*\* Pipeline run 20261206\.4 failed \(failed\) on this change\./);
-      expect(outcome.status === 'succeeded' && outcome.story).toEqual({ review: { findings: [], criteriaMet: null, conflict: false, pipeline: 'failed' } });
+      expect(outcome.status === 'succeeded' && outcome.story).toEqual({ review: { findings: [], criteriaMet: null, conflict: false, pipeline: 'failed', postFrom: 'high' } });
     });
 
     it('addresses and fixes on the Feature branch, and does not take a review section', async () => {

@@ -62,6 +62,8 @@ import { recordSource } from './records/azure-devops.js';
 import type { RecordAzureDevOpsSource } from './records/export.js';
 import { FactoryStageRunner } from './stages/runner.js';
 import type { GitRunner } from './workspace/git.js';
+import { priorityWords } from './workspace/priority.js';
+import { jobPriorityTools } from './workspace/shell.js';
 import { adoRemoteUrl, jobFolders, WorkspaceManager } from './workspace/workspaces.js';
 import { WarmUpRepository } from './db/warm-ups.js';
 import { CacheKeeper, CacheUse } from './warm-up/cache-keeper.js';
@@ -331,6 +333,7 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
       complete: (location, completion) => guardCompletions(pullRequests, async (project, repo, branch) => (await workspaceManager.remoteHeads(project, repo, branch)).defaultBranch).complete(location, completion),
     },
     rounds: async (scope) => (await settings.effective(scope)).fixAndAddressRounds,
+    reviewPostSeverity: async (scope) => (await settings.effective(scope)).reviewPostSeverity,
     stuckSettings: async (scope) => {
       const { stuckRetries, stuckAction } = await settings.effective(scope);
       return { stuckRetries, stuckAction };
@@ -364,7 +367,7 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
     },
     reviewerMode: async (scope) => (await settings.effective(scope)).prReviewer,
     implement: featureImplementer,
-    // factory:auto on the Feature: a failed pipeline run or high-severity findings on its pull request start fix or address, up to the rounds.
+    // factory:auto on the Feature: a failed pipeline run, or findings at or above the severity its review posted from, on its pull request start fix or address, up to the rounds.
     autoSettings: async (scope) => {
       const { allowFactoryAuto, fixAndAddressRounds } = await settings.effective(scope);
       return { allowFactoryAuto, fixAndAddressRounds };
@@ -502,6 +505,9 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
       await workspaceManager.refresh(target.project, target.repo).catch((error: unknown) => logger.warn({ err: error, project: target.project, repo: target.repo }, "could not ask whether the repo's default branch moved, for its warm cache; the next look asks again"));
     }
   });
+  // Looked for once, here: the agents' Claude Code processes and the repos' commands start at a job's priority on Linux (bug 699).
+  const priority = jobPriorityTools();
+  logger.info({ priority }, priorityWords(priority));
   const agent = new AgentRunner({
     jobs,
     credential: async () => claudeCredentialFrom(credentials, await settings.getClaudeChoice()),
@@ -509,6 +515,7 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
     query: deps.query,
     deniedPaths: deps.agentDeniedPaths,
     sandbox: { platform, service: deps.agentSandbox },
+    priority,
   });
   if (!sandboxRuns(platform)) {
     logger.warn(

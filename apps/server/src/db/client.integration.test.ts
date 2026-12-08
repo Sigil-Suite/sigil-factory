@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BUSY_TIMEOUT_MS, type DbHandle } from './client.js';
+import type { DbHandle } from './client.js';
 import { JobRepository } from './jobs.js';
 import { OperationalState } from './operational-state.js';
 import { jobEvents, jobs as jobsTable } from './schema.js';
@@ -18,13 +18,15 @@ describe('database connections', () => {
   let handle: DbHandle;
   let jobs: JobRepository;
 
-  const pragma = async (db: Pick<DbHandle['db'], 'all'>, name: 'foreign_keys' | 'busy_timeout') => Number(Object.values((await db.all<Record<string, number>>(sql.raw(`PRAGMA ${name}`)))[0]!)[0]);
+  const pragma = async (db: Pick<DbHandle['db'], 'all'>, name: 'foreign_keys' | 'busy_timeout' | 'synchronous') => Number(Object.values((await db.all<Record<string, number>>(sql.raw(`PRAGMA ${name}`)))[0]!)[0]);
   const jobWithEvents = async () => {
     const job = await jobs.create({ project: 'Contoso Labs', workItemId: 42, repo: 'Contoso Web', stage: 'plan', triggeredBy: 'owner@example.com', triggerTag: 'factory:plan', triggeredAt: 1 });
     await jobs.appendEvent(job.id, 'assistant', { text: 'one' });
     await jobs.appendEvent(job.id, 'assistant', { text: 'two' });
     return job;
   };
+  /** How long a statement waits for another writer's lock before it fails: five seconds, in milliseconds. */
+  const BUSY_WAIT = 5000;
   const eventsOf = async (jobId: string) => (await handle.db.select().from(jobEvents).where(eq(jobEvents.jobId, jobId))).length;
 
   beforeEach(async () => {
@@ -36,15 +38,26 @@ describe('database connections', () => {
 
   it('waits for another writer and enforces foreign keys on every pooled connection, not only the first', async () => {
     // Eight statements at once make the pool open more connections.
-    expect(await Promise.all(Array.from({ length: 8 }, () => pragma(handle.db, 'busy_timeout')))).toEqual(Array(8).fill(BUSY_TIMEOUT_MS));
+    expect(await Promise.all(Array.from({ length: 8 }, () => pragma(handle.db, 'busy_timeout')))).toEqual(Array(8).fill(BUSY_WAIT));
     expect(await Promise.all(Array.from({ length: 8 }, () => pragma(handle.db, 'foreign_keys')))).toEqual(Array(8).fill(1));
+  });
+
+  it('commits without waiting for the disk on every connection the pool can open, under WAL (bug 699)', async () => {
+    // 1 is NORMAL; libsql opens a connection at 2, FULL. Each statement of many at once takes a connection of its own, up to
+    // the pool's limit (20), so 40 at once reach every connection it has.
+    expect(await Promise.all(Array.from({ length: 40 }, () => pragma(handle.db, 'synchronous')))).toEqual(Array(40).fill(1));
+    expect(String(Object.values((await handle.db.all<Record<string, string>>(sql.raw('PRAGMA journal_mode')))[0]!)[0])).toBe('wal');
+    await handle.db.transaction(async (tx) => {
+      expect(await pragma(tx, 'synchronous')).toBe(1);
+      expect(await pragma(handle.db, 'synchronous')).toBe(1);
+    });
   });
 
   it('does the same inside a transaction and on the connection used beside it', async () => {
     await handle.db.transaction(async (tx) => {
-      expect(await pragma(tx, 'busy_timeout')).toBe(BUSY_TIMEOUT_MS);
+      expect(await pragma(tx, 'busy_timeout')).toBe(BUSY_WAIT);
       expect(await pragma(tx, 'foreign_keys')).toBe(1);
-      expect(await pragma(handle.db, 'busy_timeout')).toBe(BUSY_TIMEOUT_MS);
+      expect(await pragma(handle.db, 'busy_timeout')).toBe(BUSY_WAIT);
       expect(await pragma(handle.db, 'foreign_keys')).toBe(1);
     });
   });

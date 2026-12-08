@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { STAGES } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
+import { OPEN_SHELL_STAGES } from '../agent/sandbox.js';
 import type { WorkItemContext } from '../orchestrator/ports.js';
 import { blocksFor } from './definitions.js';
 import { NO_CHANGES_ANSWER, storyRefinement } from './feature-refinement.js';
@@ -174,6 +175,24 @@ describe('loadWarmCache', () => {
 
     expect(told.version).toMatch(new RegExp(`^${base.version}\\+warm-cache-[0-9a-f]{8}$`));
     expect(told.instructions.startsWith(`${base.instructions}\n\n## A dependency the warm cache does not have`)).toBe(true);
+  });
+});
+
+describe('reading a PDF among the reference files', () => {
+  it('tells each stage that runs any shell command to read it with pdftotext, its page count from pdfinfo, then pypdf, then Read', () => {
+    for (const stage of OPEN_SHELL_STAGES) {
+      const text = loadStagePrompt(stage)!.instructions;
+      expect(text, stage).toContain('`pdftotext -layout <file> -`');
+      expect(text, stage).toContain('`pdfinfo <file>` gives its page count');
+      expect(text, stage).toContain('python3 -c "import pypdf, sys;');
+      expect(text, stage).toContain('open it with the Read tool instead');
+    }
+  });
+
+  it('names no PDF tool to a stage whose agent cannot run it, which reads a PDF with the Read tool', () => {
+    for (const stage of STAGES.filter((stage) => !OPEN_SHELL_STAGES.includes(stage))) {
+      expect(loadStagePrompt(stage)!.instructions, stage).not.toMatch(/pdftotext|pdfinfo|pypdf/);
+    }
   });
 });
 

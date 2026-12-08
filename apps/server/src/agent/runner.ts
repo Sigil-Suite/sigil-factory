@@ -6,6 +6,8 @@ import type { JobRepository } from '../db/jobs.js';
 import { messageOf } from '../errors.js';
 import type { Logger } from '../logger.js';
 import type { Usage } from '../orchestrator/ports.js';
+import { keepStderrTail, lowersPriority, withStderrTail, type PriorityTools } from '../workspace/priority.js';
+import { lowPriorityClaudeProcess } from './claude-process.js';
 import { holdoutPathRules, protectedPathRules, referenceFolderRules } from './denied-paths.js';
 import { buildAgentEnvironment, type ClaudeCredential, type JobVariables } from './environment.js';
 import { DEFAULT_MODEL } from './models.js';
@@ -118,6 +120,12 @@ export interface AgentRunnerDependencies {
    * agent's commands (`agent/sandbox.ts`).
    */
   sandbox: { platform: NodeJS.Platform; service: ServiceFolders };
+  /**
+   * What the machine has to start the agent's Claude Code process at a job's priority with
+   * (`jobPriorityTools`), so the agent and every command it runs start there (`priority.ts`).
+   * Without it, or where it lowers nothing, the SDK starts the process itself.
+   */
+  priority?: PriorityTools;
   now?: () => number;
 }
 
@@ -217,6 +225,14 @@ export class AgentRunner {
     let apiErrorKind: string | undefined;
     /** Set when Claude Code refused a command because the sandbox it requires stopped working; the run is stopped then. */
     let sandboxRefusal: string | null = null;
+    // Claude Code's error output: logged as it comes, and the end of it kept, for an exit the SDK reports without it.
+    let stderrTail = '';
+    const onStderr = (data: string) => {
+      stderrTail = keepStderrTail(stderrTail, data);
+      log.debug({ stderr: redact(data, credential.value) }, 'agent stderr');
+    };
+    const lowPriority = this.deps.priority && lowersPriority(this.deps.priority) ? this.deps.priority : null;
+    const maxTurns = request.maxTurns ?? policy.maxTurns;
     try {
       const stream = this.query({
         prompt: request.prompt,
@@ -233,7 +249,7 @@ export class AgentRunner {
           permissionMode: 'dontAsk',
           // The "flag" layer, above the target repo's .claude/settings.json: no hooks, and the sandbox where it runs.
           settings,
-          maxTurns: request.maxTurns ?? policy.maxTurns,
+          maxTurns,
           maxBudgetUsd: request.maxCostUsd,
           systemPrompt: { type: 'preset', preset: 'claude_code', append: request.instructions },
           // A readable summary in each thinking block, kept in the transcript as why the agent did what it did.
@@ -244,7 +260,9 @@ export class AgentRunner {
           strictMcpConfig: true,
           env: buildAgentEnvironment(this.env, credential, { ...(plan === 'sandboxed' ? { home: request.home } : {}), ...(request.environment ? { job: request.environment } : {}) }),
           abortController,
-          stderr: (data) => log.debug({ stderr: redact(data, credential.value) }, 'agent stderr'),
+          stderr: onStderr,
+          // At a job's priority, started by the factory: the SDK then hands it nothing of the process's error output.
+          ...(lowPriority ? { spawnClaudeCodeProcess: lowPriorityClaudeProcess(lowPriority, onStderr) } : {}),
         },
       });
 
@@ -298,7 +316,7 @@ export class AgentRunner {
               cacheWriteTokens: message.usage.cache_creation_input_tokens,
               numTurns: message.num_turns,
             };
-            const failure = message.subtype === 'success' ? null : describeFailure(message.subtype, message.errors);
+            const failure = message.subtype === 'success' ? null : describeFailure(message.subtype, message.errors, { stage: request.stage, used: message.num_turns, limit: maxTurns });
             const sandboxFailure = message.subtype === 'success' ? null : sandboxStartFailure({ startupFailureReason: message.startup_failure_reason, errors: message.errors });
             await record('result', {
               subtype: message.subtype,
@@ -331,12 +349,26 @@ export class AgentRunner {
         log.warn({ reason: sandboxRefusal }, "the agent's sandbox stopped working; the run was stopped");
         return finish({ status: 'failed', error: redact(text, credential.value), reason: 'sandbox_unavailable' });
       }
+      // After an error result the SDK throws too, when Claude Code exits on it ("Claude Code returned an error result: …"):
+      // the result has already said why the run failed, as at its turn limit, and that is what the job says (bug 728).
+      if (!signal.aborted && outcome?.status === 'failed') {
+        log.debug({ err: error }, 'Claude Code ended with an error after its error result; the result says why');
+        return finish(outcome);
+      }
+      // A turn limit the SDK reported only by throwing is still a turn limit.
+      const limitSaid = signal.aborted ? null : turnLimitIn(messageOf(error));
+      if (limitSaid !== null) {
+        const text = describeFailure('error_max_turns', [], { stage: request.stage, used: result.usage.numTurns || limitSaid, limit: maxTurns });
+        await record('error', { message: text }).catch(() => undefined);
+        log.warn({ err: error, reason: 'error_max_turns' }, 'the agent reached its turn limit');
+        return finish({ status: 'failed', error: text, reason: 'error_max_turns' });
+      }
       const reason = signal.aborted ? 'cancelled' : apiErrorKind;
       const text = signal.aborted
         ? 'The job was cancelled'
         : reason === 'authentication_failed'
           ? `Claude did not accept the stored credential. Store a new one with the admin command, then retry. (${messageOf(error)})`
-          : `The agent stopped unexpectedly: ${messageOf(error)}`;
+          : `The agent stopped unexpectedly: ${lowPriority ? withStderrTail(messageOf(error), stderrTail) : messageOf(error)}`;
       await record('error', { message: text }).catch(() => undefined);
       log.warn({ err: error, reason }, 'agent run ended with an error');
       return finish({ status: 'failed', error: redact(text, credential.value), reason });
@@ -393,10 +425,30 @@ function refusedBySandbox(content: unknown): string | null {
   return null;
 }
 
-function describeFailure(subtype: string, errors: string[]): string {
+/** How many turns Claude Code says it was limited to, in the error it throws at the limit ("Reached maximum number of turns (60)"), or null. */
+function turnLimitIn(message: string): number | null {
+  const match = /Reached maximum number of turns \((\d+)\)/.exec(message);
+  return match ? Number(match[1]) : null;
+}
+
+/** How many turns a run took and its stage allows, for what a turn limit says. */
+interface TurnsTaken {
+  stage: Stage;
+  used: number;
+  limit: number;
+}
+
+/**
+ * What a job says when its agent stopped short: at its turn limit, how many turns it took
+ * against the stage's limit and what a person can do, since the limit is not a setting (bug 728).
+ */
+function describeFailure(subtype: string, errors: string[], turns: TurnsTaken): string {
   switch (subtype) {
     case 'error_max_turns':
-      return 'The agent reached its turn limit before finishing';
+      return [
+        `The agent reached its turn limit before finishing: it took ${turns.used} turns, and the ${turns.stage} stage allows ${turns.limit}.`,
+        "Each stage's limit is the same for every repo. Before you retry, split the work item into smaller ones, or say more narrowly what it asks for, so the agent can finish within it.",
+      ].join(' ');
     case 'error_max_budget_usd':
       return 'The agent reached its cost limit before finishing';
     default:

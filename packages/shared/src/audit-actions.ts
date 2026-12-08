@@ -96,6 +96,7 @@ export const AUDIT_ACTIONS = [
   'settings.related-work-items',
   'settings.requirement-types',
   'settings.auto-review',
+  'settings.review-post-severity',
   'settings.pipeline-wait-minutes',
   'settings.auto-address',
   'settings.auto-fix-conflicts',

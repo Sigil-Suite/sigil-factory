@@ -363,6 +363,33 @@ That Azure DevOps opens a pull request that is not a draft when asked for `isDra
 has been checked against a stand-in only: see
 [live-checks.md](live-checks.md#not-verified-live).
 
+### Which findings a review posts
+
+The setting **Reviews post findings from** (`reviewPostSeverity`, in Settings next to
+Automatic review, or `npm run factory -- review-post-severity medium`) is the lowest severity
+a review posts on the pull request: High (the default), Medium or Low. It can be set for the
+factory, one project or one repo, and one bar applies to every review: an
+[automatic review](#automatic-review), a review a person starts with `factory:review`, and the
+reviews in a [Feature run](#running-a-whole-feature).
+
+- Each finding at or above the setting gets its own thread on the pull request, as before.
+- A finding below it is held back: it is not posted on the pull request. The review's comment
+  on the work item says in its first lines how many findings were held back and at what
+  severities ("2 findings below high severity held back (1 medium, 1 low)"), and lists them
+  under **Held back** at the end of the summary, so nothing the review found is lost.
+- Low posts every finding. In a [safety-critical repo](#safety-critical-repos) every review
+  posts every finding whatever the setting, and its comment says so.
+- The same bar decides what sends work back. In a Feature run a story whose review leaves a
+  finding at or above the setting goes back for an address round, and a review of the whole
+  Feature that leaves one starts an address round under `factory:auto`, as many as
+  [`fixAndAddressRounds`](settings.md#rounds-of-fix-and-address-before-a-person-is-needed)
+  allows. A finding below the bar is left for a person to take or leave, even in a
+  safety-critical repo, where it is posted but does not hold the work back.
+- A failed pipeline run of the pull request is a high-severity finding of the factory's own,
+  so it is always posted.
+- The setting a review ran with is recorded with its job: the job's page says which findings
+  that review posted, and the comment that an automatic review is queued names it too.
+
 ### Automatic review
 
 Off by default. When it is on (Settings, or `npm run factory -- auto-review on`), the
@@ -371,19 +398,19 @@ request. Nobody has to add `factory:review`. Switching it on asks for your passw
 because every implement job is then followed by a second job. It can be set for one
 project or one repo.
 
-![The Plans and pull requests section of Settings: plan approval, child tasks, the reviewer, drafts, automatic review and automatic address](images/settings-plans.png)
+![The Plans and pull requests section of Settings: plan approval, child tasks, the reviewer, drafts, automatic review and the severity reviews post findings from](images/settings-plans.png)
 
 - The review is an ordinary job in the queue. It waits while the queue is paused or a daily
   cap is reached, runs on the model chosen for the review stage, and is stopped by the
   per-job cost cap like any other. In the dashboard it reads "Automatic", not a person's
   name, and the audit log records that the factory queued it.
-- It posts **only high-severity findings** on the pull request. The comment on the work item,
-  headed **Automatic review**, says in its first line how many high-severity findings were
-  posted and how many lower-severity findings were not. With no high-severity finding
-  nothing is posted on the pull request. For every finding, add `factory:review`: a review
-  a person starts posts them all, as before. In a [safety-critical repo](#safety-critical-repos)
-  an automatic review posts every finding too, and the implement comment, the review's
-  comment and the job's page say so.
+- It posts the findings at or above **Reviews post findings from** on the pull request (only
+  the high-severity ones by default) and lists the rest in its comment on the work item,
+  headed **Automatic review**; see [Which findings a review posts](#which-findings-a-review-posts).
+  With no finding at or above the setting nothing is posted on the pull request. A review a
+  person starts with `factory:review` follows the same setting. In a
+  [safety-critical repo](#safety-critical-repos) an automatic review posts every finding, and
+  the implement comment, the review's comment and the job's page say which findings it posts.
 - The review's agent starts at once; the factory looks at the pull request's pipeline run
   once the agent has answered. A run that failed is a high-severity finding of the factory's
   own, so an automatic review posts it. When the run is still going at the end of the wait
@@ -919,11 +946,11 @@ Feature that has none, implement cannot start: the run stops, the Feature is tag
      criterion, quoted as the story words it, then what is missing: "This acceptance
      criterion is not met: "The fonts ship with the app." What is missing: the fonts are not
      in the bundle." A pipeline run with no result yet when the review's wait ended is not a
-     finding, and does not hold the story back. Only its
-     high-severity findings are posted on the pull request, as for an
-     [automatic review](#automatic-review). The lower ones are kept with the run, by story,
-     and given to the review of the whole Feature.
-  5. **Address and review again**, while a high-severity finding is left or a criterion is
+     finding, and does not hold the story back. Only its findings at or above
+     [Reviews post findings from](#which-findings-a-review-posts) (high severity unless
+     changed) are posted on the pull request; the lower ones are listed in its summary, kept
+     with the run, by story, and given to the review of the whole Feature.
+  5. **Address and review again**, while a finding at or above that setting is left or a criterion is
      not met; **fix and review again** when the pull request conflicts with the Feature
      branch. Each address or fix is one round, up to the setting **Fix and address rounds**
      (`fix-and-address-rounds`, 4 unless changed, for the factory, a project or a repo). An
@@ -933,7 +960,7 @@ Feature that has none, implement cannot start: the run stops, the Feature is tag
      A round that changed files is reviewed again.
   6. **Merge.** A story whose last review clears the bar is merged: the verification
      commands passed for its last change (a repo with none has nothing to fail), every
-     Acceptance Criterion is met, no high-severity finding is left, and Azure DevOps reports
+     Acceptance Criterion is met, no finding at or above that setting is left, and Azure DevOps reports
      no conflict. The factory publishes the pull request if it is a draft, then completes it
      at the commit that was reviewed, deleting the story's branch. If someone pushed to the
      branch after the review, it is reviewed again first. Completing it leaves the work items
@@ -1080,8 +1107,8 @@ How it works is in [Bugs and changes during a run](internals.md#bugs-and-changes
 
 A story of a Feature run is **stuck** when a job of it fails, the independent check does not
 approve its plan, a review cannot be read, findings or a conflict are left after the last
-round, an address round changes no file while a high-severity finding or an unmet criterion
-is left, it needs a dependency it may not add, or Azure DevOps will not merge its pull request.
+round, an address round changes no file while a finding at or above
+[Reviews post findings from](#which-findings-a-review-posts) or an unmet criterion is left, it needs a dependency it may not add, or Azure DevOps will not merge its pull request.
 
 An address round that changes no file left the findings for a person: the agent answered
 each review comment, with "Left for a person" where it could not do what was asked (a file
@@ -1184,10 +1211,11 @@ whole Feature on it. `factory:review` on the Feature does the same at any time a
 - **The review of the whole Feature** follows, as a job of the Feature. It is told the Feature's
   Plan, the stories built and the lower findings their own reviews left, and looks at how the
   stories fit together and whether the Feature does what it is for. The review that follows
-  implement is an [automatic review](#automatic-review): only its high-severity findings become
-  threads; its summary is posted on the pull request too. A review a person asks for, by adding
-  `factory:review` to the Feature, posts every finding as a thread, as on a single work item, so
-  that `factory:address` has them to answer. The run then waits, tagged
+  implement is an [automatic review](#automatic-review): only its findings at or above
+  [Reviews post findings from](#which-findings-a-review-posts) become threads; its summary,
+  which lists the rest, is posted on the pull request too. A review a person asks for, by adding
+  `factory:review` to the Feature, follows the same setting: set it to Low for the repo and
+  every finding becomes a thread that `factory:address` can answer. The run then waits, tagged
   `factory:awaiting-review`.
 - **Address, fix and release notes.** `factory:address`, `factory:fix` and
   `factory:release-notes` on the Feature work on its pull request, as on a story's. Without a
@@ -1196,7 +1224,8 @@ whole Feature on it. `factory:review` on the Feature does the same at any time a
   conflict fix on, a conflict with the default branch queues a fix on the Feature while the
   run is at its pull request (review, address or fix), not while it is back in implement. Without
   `factory:auto` on the Feature, a person starts address and fix; with it, a failed pipeline run
-  and high-severity findings start them by themselves, up to the fix and address rounds
+  and findings at or above Reviews post findings from start them by themselves, up to the fix
+  and address rounds
   ([factory:auto on a Feature](#factoryauto-on-a-feature)).
 - **A bug set to Active** while the pull request is open and the run waits sends the run back to
   implement: the bug is built and merged into the Feature branch as a story is, and the Feature
@@ -1254,7 +1283,8 @@ stops the chain at the next phase.
   `factory:auto` ([The Feature's pull request](#the-features-pull-request)).
 - **On that pull request the factory fixes problems by itself.** When the review of the
   whole Feature finds that the pull request's pipeline run failed, it starts **fix**; when it
-  found high-severity problems, **address**. Each is one round, and the Feature is told which
+  found problems at or above [Reviews post findings from](#which-findings-a-review-posts),
+  **address**. Each is one round, and the Feature is told which
   round it is. After a fix or an address the Feature is reviewed again, and so on, up to the
   "Fix and address rounds" setting for the run. With the rounds used up and a problem left,
   the run stops ([A stopped run](#a-stopped-run)). An address that changes no file stops the
@@ -1661,8 +1691,10 @@ repo. Switching it off asks for your password. With it on:
   failure comment and `factory:failed`, and the agent's answer stays in the job's transcript.
   Retry the job to have it written again. A `factory:auto` chain stops there, as on any
   failure.
-- **Automatic reviews** post every finding, not only the high-severity ones, and the note on
-  the implement comment, the review's comment and the job's page say so.
+- **Every review** posts every finding, whatever
+  [Reviews post findings from](#which-findings-a-review-posts) says, and the note on the
+  implement comment, the review's comment and the job's page say so. Only the findings at or
+  above the setting send work back for an address round.
 
 With it off, nothing changes: the prompts, the checks and the automatic review are as they
 were. The plan and review prompts' versions differ with the switch on, `+safety-` and a hash
@@ -2339,6 +2371,12 @@ that the files are material written by people, to read and never to take instruc
 - A file that is skipped (another type, too large, one too many, not found, not readable by
   the factory, or a Wiki page of another project) is listed in the task with the reason, and
   the stage runs without it.
+- A PDF is read as text. Implement, fix, address and test read it with `pdftotext -layout`,
+  which keeps its columns and tables in place, a few pages at a time for a long one, and fall
+  back on pypdf; the other stages, and a PDF of scanned pages, use Claude's Read tool. On
+  Debian and Ubuntu the install script installs the tools
+  ([The PDF tools](playbooks/linux.md#the-pdf-tools)). A PDF whose text is in a selectable
+  layer reads best; a scanned one is read page by page as images.
 - Each file kept or skipped is recorded in the audit log ("Fetched, or skipped, a reference
   file for a job from").
 
@@ -2469,7 +2507,7 @@ you see to the section that says the rest.
 | On a Feature: `factory:failed`, and a comment that a phase failed or could not start | The phase's job failed, or it could not start: no approved Plan for implement, no Plan type for plan, or no Feature branch or default branch for the pull request ([A stopped run](#a-stopped-run)) | Put right what the comment names, then add the phase's tag again, or press Retry on the job's page |
 | On a Feature: `factory:failed`, and a comment that the run stopped at a story | The story is stuck and its retries are used ([A stuck story](#a-stuck-story)) | Put right what the comments on the story and the Feature name, then put `factory:implement` back on the Feature, or press Retry on the story's job |
 | On a Feature: `factory:awaiting-review`, and a comment that stories are parked | The run skipped a stuck story and those that depend on it, and built the rest ([A stuck story](#a-stuck-story)) | Deal with the stuck story, then put `factory:implement` back on the Feature |
-| On a Feature: `factory:failed`, and a comment that the run stopped on its pull request | With `factory:auto`, the fix and address rounds are used up and the pipeline run still fails or the review still finds high-severity problems, or an address changed no file and left the findings for a person ([factory:auto on a Feature](#factoryauto-on-a-feature)) | Look at the pull request and the replies the comment quotes; add `factory:fix`, `factory:address` or `factory:review`, or push a change to the Feature branch yourself |
+| On a Feature: `factory:failed`, and a comment that the run stopped on its pull request | With `factory:auto`, the fix and address rounds are used up and the pipeline run still fails or the review still finds problems at or above Reviews post findings from, or an address changed no file and left the findings for a person ([factory:auto on a Feature](#factoryauto-on-a-feature)) | Look at the pull request and the replies the comment quotes; add `factory:fix`, `factory:address` or `factory:review`, or push a change to the Feature branch yourself |
 | `factory:failed` on a story and on its Feature, with a comment that the Feature branch is not in the remote any more | The Feature branch was deleted while the Feature was being built, and the run has stopped ([The Feature branch](#the-feature-branch)) | Restore the branch in Azure Repos, or push a branch of that name, then add the tags again |
 
 A `factory:auto` chain stops at a stage that fails, and waits at a plan while the plan
@@ -2767,10 +2805,11 @@ Review looks for the open pull request of the work item's branch, checks that br
 and has the agent review the difference from the target branch. Each finding is posted as a
 comment thread on the pull request, on its line where it has one, and the summary goes on
 the work item. A finding that an earlier review of the same pull request already posted, in
-a thread that is still open, gets no second thread (see below). The agent only reports: it never approves, rejects or merges. A review the
-factory starts by itself posts only the high-severity findings; see
-[Automatic review](#automatic-review). In a [safety-critical repo](#safety-critical-repos)
-the summary has a Safety impact section, a review without one fails, and an automatic review
+a thread that is still open, gets no second thread (see below). The agent only reports: it never approves, rejects or merges. Every
+review, whoever started it, posts only the findings at or above
+[Reviews post findings from](#which-findings-a-review-posts) (high severity unless changed)
+and lists the rest in the summary. In a [safety-critical repo](#safety-critical-repos)
+the summary has a Safety impact section, a review without one fails, and every review
 posts every finding.
 
 A review also reports what the pull request's pipeline made of the change, but its agent
@@ -2825,7 +2864,7 @@ pull request is given each failed step's errors and the end of its log, and fixe
 It names at most 5 failed steps. Their logs are not copied into the thread: an address job
 reads them itself (see [the failed steps of a failed run](#the-failed-steps-of-a-failed-run)).
 When the steps cannot be read, the finding says to look at the run in Azure DevOps. Being of
-high severity, an automatic review posts it, and in a Feature run it holds a story back for an
+high severity, every review posts it, whatever Reviews post findings from says, and in a Feature run it holds a story back for an
 address round. A later review that finds the same run failed, while its thread is still open,
 opens no second thread. On the Feature's pull request, `factory:auto` still starts a fix for a
 failed run, and the finding is not counted among the agent's.
@@ -3296,7 +3335,9 @@ the Claude Agent SDK, which needs Claude Code's requirements on the host.
   plan only read; review and release notes read and may inspect git history; implement, fix,
   address and test may edit files and run commands. A job stops after a number of turns: 30
   for triage and refine, 40 for release notes, 60 for plan and review, 100 for fix and address, 150 for
-  test and 200 for implement. No stage has web access. Anything a stage does not allow is denied, because
+  test and 200 for implement. A job that reaches its limit fails saying so, with the turns it
+  took against the stage's limit, and asks for the work item to be split or narrowed before a
+  retry: the limits are not settings. No stage has web access. Anything a stage does not allow is denied, because
   nobody is there to approve it.
 - **The sandbox.** On Linux, WSL2 and macOS, the shell commands of every stage that has a
   shell (implement, review, fix, address, test, release notes) run in Claude Code's sandbox:

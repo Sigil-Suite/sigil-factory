@@ -49,6 +49,7 @@ export * from './capacity.js';
 export * from './drain.js';
 export * from './job-environment.js';
 export * from './warm-up.js';
+export * from './review-severity.js';
 
 /**
  * What a team wants the agent to know about a repo, beyond the repo's own files: under

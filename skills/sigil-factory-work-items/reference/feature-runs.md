@@ -290,11 +290,11 @@ Feature that has none, implement cannot start: the run stops, the Feature is tag
      criterion, quoted as the story words it, then what is missing: "This acceptance
      criterion is not met: "The fonts ship with the app." What is missing: the fonts are not
      in the bundle." A pipeline run with no result yet when the review's wait ended is not a
-     finding, and does not hold the story back. Only its
-     high-severity findings are posted on the pull request, as for an
-     automatic review (`docs/using-the-factory.md#automatic-review`). The lower ones are kept with the run, by story,
-     and given to the review of the whole Feature.
-  5. **Address and review again**, while a high-severity finding is left or a criterion is
+     finding, and does not hold the story back. Only its findings at or above
+     Reviews post findings from (`docs/using-the-factory.md#which-findings-a-review-posts`) (high severity unless
+     changed) are posted on the pull request; the lower ones are listed in its summary, kept
+     with the run, by story, and given to the review of the whole Feature.
+  5. **Address and review again**, while a finding at or above that setting is left or a criterion is
      not met; **fix and review again** when the pull request conflicts with the Feature
      branch. Each address or fix is one round, up to the setting **Fix and address rounds**
      (`fix-and-address-rounds`, 4 unless changed, for the factory, a project or a repo). An
@@ -304,7 +304,7 @@ Feature that has none, implement cannot start: the run stops, the Feature is tag
      A round that changed files is reviewed again.
   6. **Merge.** A story whose last review clears the bar is merged: the verification
      commands passed for its last change (a repo with none has nothing to fail), every
-     Acceptance Criterion is met, no high-severity finding is left, and Azure DevOps reports
+     Acceptance Criterion is met, no finding at or above that setting is left, and Azure DevOps reports
      no conflict. The factory publishes the pull request if it is a draft, then completes it
      at the commit that was reviewed, deleting the story's branch. If someone pushed to the
      branch after the review, it is reviewed again first. Completing it leaves the work items
@@ -451,8 +451,8 @@ How it works is in Bugs and changes during a run (`docs/internals.md#bugs-and-ch
 
 A story of a Feature run is **stuck** when a job of it fails, the independent check does not
 approve its plan, a review cannot be read, findings or a conflict are left after the last
-round, an address round changes no file while a high-severity finding or an unmet criterion
-is left, it needs a dependency it may not add, or Azure DevOps will not merge its pull request.
+round, an address round changes no file while a finding at or above
+Reviews post findings from (`docs/using-the-factory.md#which-findings-a-review-posts`) or an unmet criterion is left, it needs a dependency it may not add, or Azure DevOps will not merge its pull request.
 
 An address round that changes no file left the findings for a person: the agent answered
 each review comment, with "Left for a person" where it could not do what was asked (a file
@@ -555,10 +555,11 @@ whole Feature on it. `factory:review` on the Feature does the same at any time a
 - **The review of the whole Feature** follows, as a job of the Feature. It is told the Feature's
   Plan, the stories built and the lower findings their own reviews left, and looks at how the
   stories fit together and whether the Feature does what it is for. The review that follows
-  implement is an automatic review (`docs/using-the-factory.md#automatic-review`): only its high-severity findings become
-  threads; its summary is posted on the pull request too. A review a person asks for, by adding
-  `factory:review` to the Feature, posts every finding as a thread, as on a single work item, so
-  that `factory:address` has them to answer. The run then waits, tagged
+  implement is an automatic review (`docs/using-the-factory.md#automatic-review`): only its findings at or above
+  Reviews post findings from (`docs/using-the-factory.md#which-findings-a-review-posts`) become threads; its summary,
+  which lists the rest, is posted on the pull request too. A review a person asks for, by adding
+  `factory:review` to the Feature, follows the same setting: set it to Low for the repo and
+  every finding becomes a thread that `factory:address` can answer. The run then waits, tagged
   `factory:awaiting-review`.
 - **Address, fix and release notes.** `factory:address`, `factory:fix` and
   `factory:release-notes` on the Feature work on its pull request, as on a story's. Without a
@@ -567,7 +568,8 @@ whole Feature on it. `factory:review` on the Feature does the same at any time a
   conflict fix on, a conflict with the default branch queues a fix on the Feature while the
   run is at its pull request (review, address or fix), not while it is back in implement. Without
   `factory:auto` on the Feature, a person starts address and fix; with it, a failed pipeline run
-  and high-severity findings start them by themselves, up to the fix and address rounds
+  and findings at or above Reviews post findings from start them by themselves, up to the fix
+  and address rounds
   ([factory:auto on a Feature](#factoryauto-on-a-feature)).
 - **A bug set to Active** while the pull request is open and the run waits sends the run back to
   implement: the bug is built and merged into the Feature branch as a story is, and the Feature
@@ -625,7 +627,8 @@ stops the chain at the next phase.
   `factory:auto` ([The Feature's pull request](#the-features-pull-request)).
 - **On that pull request the factory fixes problems by itself.** When the review of the
   whole Feature finds that the pull request's pipeline run failed, it starts **fix**; when it
-  found high-severity problems, **address**. Each is one round, and the Feature is told which
+  found problems at or above Reviews post findings from (`docs/using-the-factory.md#which-findings-a-review-posts`),
+  **address**. Each is one round, and the Feature is told which
   round it is. After a fix or an address the Feature is reviewed again, and so on, up to the
   "Fix and address rounds" setting for the run. With the rounds used up and a problem left,
   the run stops ([A stopped run](#a-stopped-run)). An address that changes no file stops the

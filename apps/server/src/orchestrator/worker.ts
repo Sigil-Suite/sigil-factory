@@ -551,7 +551,7 @@ export class Worker {
       });
       // A fix that merged the pull request's target branch in takes the conflict tag off.
       const mergedTarget = outcome.mergedTarget === true;
-      const summary = waits ? `${outcome.summary}\n\n${planApprovalNote(outcome.plan)}` : reviewFollows ? `${outcome.summary}\n\n${automaticReviewQueuedNote(settings.values.safetyCritical)}` : outcome.summary;
+      const summary = waits ? `${outcome.summary}\n\n${planApprovalNote(outcome.plan)}` : reviewFollows ? `${outcome.summary}\n\n${automaticReviewQueuedNote(settings.values.reviewPostSeverity, settings.values.safetyCritical)}` : outcome.summary;
       // A stage run after the item's pull request was completed or abandoned, such as release notes after the merge, leaves the item done or abandoned.
       const finalTag = !reviewFollows && !automaticReview && keepsFinalTag(stage) ? await this.finalTag(job, log) : null;
       // Left for a person, as the tags say once they are moved: not while a review follows by itself, nor where factory:auto

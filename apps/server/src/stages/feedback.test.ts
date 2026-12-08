@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { STAGES, type Stage } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
-import { AUTOMATIC_REVIEW_QUEUED_NOTE, automaticReviewCancelledComment, automaticReviewFailedComment, automaticReviewNotQueuedComment } from '../orchestrator/automatic-review.js';
+import { automaticReviewCancelledComment, automaticReviewFailedComment, automaticReviewNotQueuedComment, automaticReviewQueuedNote } from '../orchestrator/automatic-review.js';
 import { withJobLink } from '../orchestrator/notices.js';
 import { PLAN_APPROVAL_NOTE } from '../orchestrator/worker.js';
 import { noOpenThreadsComment } from './address.js';
@@ -85,7 +85,7 @@ describe('isFactoryComment', () => {
 
   it('knows an old result with the notes and the link the factory adds under it', () => {
     expect(isFactoryComment(`${posted('plan', '1. Add a button.')}\n\n${PLAN_APPROVAL_NOTE}\n\n${JOB_LINK}`)).toBe(true);
-    expect(isFactoryComment(`${posted('implement', 'Done.')}\n\n${AUTOMATIC_REVIEW_QUEUED_NOTE}\n\n${JOB_LINK}`)).toBe(true);
+    expect(isFactoryComment(`${posted('implement', 'Done.')}\n\n${automaticReviewQueuedNote('high', false)}\n\n${JOB_LINK}`)).toBe(true);
     expect(isFactoryComment(stageComment(AUTOMATIC_REVIEW_HEADING, ['No findings.'], stageFooter('review', 'a1b2c3d4e5f6', COMMIT)))).toBe(true);
   });
 

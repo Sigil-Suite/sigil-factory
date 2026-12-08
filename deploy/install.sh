@@ -29,6 +29,8 @@
 #   /var/lib/sigil-factory-work   the work folder: repo clones and job workspaces (kept)
 #   sigil-factory.service         the systemd unit
 #   sigil-factory.service.d/wsl.conf   on WSL2 only: hides Windows from the service
+#   /etc/sysctl.d/60-sigil-factory.conf   the kernel's writeback and swap settings (replaced on every run)
+#   /etc/udev/rules.d/60-sigil-factory-io.rules   the I/O scheduler of the folders' disks (replaced on every run)
 #   /usr/local/bin/sigil-factory  the admin command
 #
 # No credential is ever written by this script. Store them afterwards with
@@ -161,6 +163,26 @@ if [ -e /etc/apparmor.d/bwrap-userns-restrict ] && [ -d /sys/kernel/security/app
   echo "WARNING: the AppArmor profile bwrap-userns-restrict is installed. It keeps capabilities from what" >&2
   echo "bubblewrap starts, so the sandbox for a repo's setup and verification commands may not start." >&2
   echo "See \"The agent's sandbox\" in docs/playbooks/linux.md." >&2
+fi
+# The PDF tools: an agent reads a PDF among a job's reference files with them, as the prompts of
+# the stages with a shell say. pdftotext and pdfinfo come with poppler-utils; qpdf mends and
+# splits a PDF; pypdf is the fallback, from python3. Each is a system tool the agent runs as a
+# command, not linked into the factory (see THIRD-PARTY-NOTICES.md). They are installed on
+# every run, so an upgrade adds them to an install from before them.
+pdf_packages=(python3 poppler-utils qpdf)
+# python3-pypdf is not in every release this script supports: without it, pdftotext is all.
+if apt-cache show python3-pypdf >/dev/null 2>&1; then
+  pdf_packages+=(python3-pypdf)
+fi
+apt-get install -y -qq "${pdf_packages[@]}" >/dev/null
+# A package's version, or nothing when it is not installed (removed with its settings kept included).
+package_version() { dpkg-query -W -f="\${db:Status-Status} \${Version}" "$1" 2>/dev/null | sed -n 's/^installed //p'; }
+echo "Installed poppler-utils $(package_version poppler-utils) (pdftotext, pdfinfo) and qpdf $(package_version qpdf) for reading PDF reference files"
+if [ -n "$(package_version python3-pypdf)" ]; then
+  echo "Installed python3-pypdf $(package_version python3-pypdf), the fallback when pdftotext gives no text"
+else
+  echo "WARNING: python3-pypdf is not in this release's packages, so agents have no pypdf to fall back on" >&2
+  echo "when pdftotext gives no text for a PDF reference file; they read it with Claude's Read tool instead." >&2
 fi
 
 node_major() { node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'; }
@@ -297,6 +319,108 @@ if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
 else
   rm -f "$WSL_DROPIN"
 fi
+
+# A job's build (cargo, say) writes gigabytes into the page cache. With the kernel's defaults a
+# tenth to a fifth of memory may wait to be written, and it is flushed in bursts that hold a
+# slow disk for half a minute; the service's own database writes and reads wait behind them, and
+# so does its memory, which a swappiness of 60 lets the kernel swap out for the build's cache.
+# The service then stops answering while the build runs (bug 699). These settings keep what may
+# wait small, so it is written as it comes, and keep the service's memory in memory. Applied now
+# and at every boot; a machine where they cannot be set (a container) installs without them.
+SYSCTL_FILE=/etc/sysctl.d/60-sigil-factory.conf
+cat > "$SYSCTL_FILE" <<'EOF'
+# Written by deploy/install.sh for Sigil Factory, and replaced at each upgrade. See "The
+# kernel's writeback and swap settings" in docs/playbooks/linux.md (bug 699).
+#
+# A job's build writes gigabytes. With the defaults (vm.dirty_ratio 20 and
+# vm.dirty_background_ratio 10) it is flushed in bursts that hold a slow disk for half a
+# minute, and the service's database writes wait behind them; with vm.swappiness 60 the
+# kernel swaps the service's memory out for the build's page cache, and reading it back
+# waits on the same disk. The service stops answering while the build runs. Here 64 MB may
+# wait before writing starts in the background, and 256 MB before the writer itself has to
+# wait; and swap is used only under real pressure.
+vm.swappiness = 10
+vm.dirty_background_bytes = 67108864
+vm.dirty_bytes = 268435456
+EOF
+chmod 0644 "$SYSCTL_FILE"
+if sysctl -q -p "$SYSCTL_FILE" >/dev/null; then
+  echo "Set the kernel's writeback and swap settings ($SYSCTL_FILE)"
+else
+  echo "WARNING: the kernel's writeback and swap settings in $SYSCTL_FILE could not be applied (see above)." >&2
+  echo "A job's large build can then stop the service answering on a slow disk: see \"The kernel's" >&2
+  echo "writeback and swap settings\" in docs/playbooks/linux.md." >&2
+fi
+
+# A job's processes, and the cgroup the service keeps them in, are in the idle I/O class, so that
+# the disk serves the service first. Only an I/O scheduler that honours I/O priorities makes that
+# count: mq-deadline (or bfq). Many virtual and NVMe disks start at none, under which the class
+# counts for nothing (bug 699). For each disk under the folders given that is at none,
+# set_io_scheduler chooses mq-deadline now, and writes a udev rule that does so at every boot; a
+# disk already at another scheduler is left as it is. The rules are written again on every run.
+IO_RULES_FILE=/etc/udev/rules.d/60-sigil-factory-io.rules
+SYS_BLOCK=/sys/block
+set_io_scheduler() {
+  local folder source_device disk scheduler_file schedulers serial match
+  local io_rules="" io_disks=" "
+  for folder in "$@"; do
+    source_device="$(findmnt -n -o SOURCE --target "$folder" 2>/dev/null | head -n 1 || true)"
+    # A btrfs subvolume is named after its device: /dev/sda2[/@].
+    source_device="${source_device%%\[*}"
+    case "$source_device" in
+      /dev/*) ;;
+      *) continue ;;
+    esac
+    for disk in $(lsblk -n -r -s -o NAME,TYPE "$source_device" 2>/dev/null | awk '$2 == "disk" { print $1 }'); do
+      case "$io_disks" in
+        *" $disk "*) continue ;;
+      esac
+      io_disks="$io_disks$disk "
+      scheduler_file="$SYS_BLOCK/$disk/queue/scheduler"
+      schedulers="$(cat "$scheduler_file" 2>/dev/null || true)"
+      case " $schedulers " in
+        *" mq-deadline "*|*" [mq-deadline] "*) ;;
+        *)
+          echo "Note: the disk $disk offers no mq-deadline I/O scheduler (${schedulers:-none listed}), so a job's"
+          echo "low I/O priority may count for nothing there: see \"The disk's I/O scheduler\" in docs/playbooks/linux.md."
+          continue
+          ;;
+      esac
+      # A rule names the disk by its serial number where it has one, since a name such as sda can change at a boot.
+      serial="$(udevadm info --query=property --name="/dev/$disk" 2>/dev/null | sed -n 's/^ID_SERIAL=//p' | head -n 1 || true)"
+      case "$serial" in
+        ''|*[!A-Za-z0-9_.:-]*) match="KERNEL==\"$disk\"" ;;
+        *) match="ENV{ID_SERIAL}==\"$serial\"" ;;
+      esac
+      io_rules="${io_rules}ACTION==\"add|change\", SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk\", $match, ATTR{queue/scheduler}==\"*none]*\", ATTR{queue/scheduler}=\"mq-deadline\""$'\n'
+      case "$schedulers" in
+        *"[none]"*)
+          if echo mq-deadline > "$scheduler_file"; then
+            echo "Set the I/O scheduler of the disk $disk to mq-deadline, so that a job's low I/O priority counts"
+          else
+            echo "WARNING: the I/O scheduler of the disk $disk could not be set to mq-deadline now; the udev rule sets it at the next boot." >&2
+          fi
+          ;;
+        *) echo "The disk $disk keeps its I/O scheduler: $schedulers" ;;
+      esac
+    done
+  done
+  if [ -n "$io_rules" ]; then
+    mkdir -p "$(dirname "$IO_RULES_FILE")"
+    {
+      echo "# Written by deploy/install.sh for Sigil Factory, and replaced at each upgrade. See \"The disk's"
+      echo "# I/O scheduler\" in docs/playbooks/linux.md (bug 699). Each disk under the data folder or the"
+      echo "# work folder that comes up at the none scheduler is put at mq-deadline, which honours the idle"
+      echo "# I/O class of a job's processes."
+      printf '%s' "$io_rules"
+    } > "$IO_RULES_FILE"
+    chmod 0644 "$IO_RULES_FILE"
+  else
+    rm -f "$IO_RULES_FILE"
+  fi
+}
+set_io_scheduler "${DATA_IN_ENV:-$DATA_DIR}" "${WORK_IN_ENV:-$WORK_DIR}"
+
 systemctl daemon-reload
 systemctl enable --quiet sigil-factory.service
 systemctl restart sigil-factory.service

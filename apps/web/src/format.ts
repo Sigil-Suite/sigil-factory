@@ -1,7 +1,7 @@
 // @coverage pure
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { AUDIT_ACTIONS, CREDENTIAL_NAMES, FACTORY_TRIGGER, retentionCountsText, retentionCountText, STAGE_LABELS, type AuditAction, type CredentialName, type JobStatus, type JobView, type JobWaitView, type Stage } from '@sigil-factory/shared';
+import { AUDIT_ACTIONS, CREDENTIAL_NAMES, FACTORY_TRIGGER, retentionCountsText, retentionCountText, reviewPostsSentence, STAGE_LABELS, type AuditAction, type CredentialName, type JobStatus, type JobView, type JobWaitView, type ReviewSeverity, type Stage } from '@sigil-factory/shared';
 
 // The stage names are shared with the server, which uses them in notifications.
 export { STAGE_LABELS };
@@ -249,6 +249,8 @@ const AUDIT_LABELS: Record<AuditAction, string> = {
   'settings.requirement-types': 'Set the work item types that are requirements to',
   // Its target is already "automatic review on" or "automatic review off".
   'settings.auto-review': 'Switched',
+  // Its target is "reviews post findings from medium"; its detail the severity.
+  'settings.review-post-severity': 'Set',
   // Its target is "pipeline wait minutes 10"; its detail the minutes.
   'settings.pipeline-wait-minutes': 'Set',
   // Likewise: "automatic address on" or "automatic address off".
@@ -393,12 +395,15 @@ export function auditRunId(entry: { action: string; detail: Record<string, unkno
  * Who or what started a job, in words. `who` is short, for a table; `sentence` says it in
  * full. A review the factory queued by itself reads as automatic, not as a person, and so
  * does an address job it queued after a reviewer voted "Waiting for author", which names the
- * reviewer, and a fix it queued for a pull request in conflict. An automatic review says what it posts: every finding when `safetyCritical` says
- * its repo was, which only a job's detail carries, and the high-severity ones otherwise.
+ * reviewer, and a fix it queued for a pull request in conflict. A review says what it posts, from what only a job's detail carries:
+ * every finding when `safetyCritical` says its repo was, and otherwise the findings from `reviewPostSeverity` up (High when not given).
+ * A review someone asked for says it only where the detail gives `reviewPostSeverity`.
  */
-export function startedBy(job: { automatic: boolean; stage: string; triggeredBy: string; triggerTag: string; safetyCritical?: boolean }): { who: string; sentence: string } {
+export function startedBy(job: { automatic: boolean; stage: string; triggeredBy: string; triggerTag: string; safetyCritical?: boolean; reviewPostSeverity?: ReviewSeverity }): { who: string; sentence: string } {
+  const reports = reviewPostsSentence(job.reviewPostSeverity ?? 'high', job.safetyCritical === true);
   if (!job.automatic) {
-    return { who: job.triggeredBy, sentence: `Triggered by ${job.triggeredBy} with ${job.triggerTag}` };
+    const triggered = `Triggered by ${job.triggeredBy} with ${job.triggerTag}`;
+    return { who: job.triggeredBy, sentence: job.stage === 'review' && job.reviewPostSeverity !== undefined ? `${triggered}. ${reports}` : triggered };
   }
   if (job.stage === 'address') {
     // A retry is by `dashboard:<user>`, or `slack:<email>` from a button in Slack; the first run is by whoever voted.
@@ -412,8 +417,6 @@ export function startedBy(job: { automatic: boolean; stage: string; triggeredBy:
       ? { who: 'Automatic', sentence: 'Started automatically: its pull request conflicts with the branch it merges into.' }
       : { who: `Automatic, retried by ${job.triggeredBy}`, sentence: `Automatic conflict fix, started again by ${job.triggeredBy}.` };
   }
-  // A safety-critical repo's automatic review posts every finding; the job's detail says which it ran as.
-  const reports = job.safetyCritical ? 'Its repo is safety-critical, so it posts every finding.' : 'It posts only high-severity findings.';
   return job.triggeredBy === FACTORY_TRIGGER
     ? { who: 'Automatic', sentence: `Started automatically after implement. ${reports}` }
     : { who: `Automatic, retried by ${job.triggeredBy}`, sentence: `Automatic review, started again by ${job.triggeredBy}. ${reports}` };

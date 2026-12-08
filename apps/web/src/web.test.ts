@@ -274,7 +274,7 @@ describe('startedBy', () => {
   it('reads as automatic for a review the factory queued by itself', () => {
     expect(startedBy({ automatic: true, stage: 'review', triggeredBy: 'factory', triggerTag: 'factory:review' })).toEqual({
       who: 'Automatic',
-      sentence: 'Started automatically after implement. It posts only high-severity findings.',
+      sentence: 'Started automatically after implement. It posts only high-severity findings; the rest are listed in its summary.',
     });
   });
 
@@ -287,14 +287,30 @@ describe('startedBy', () => {
       'Automatic review, started again by dashboard:ana. Its repo is safety-critical, so it posts every finding.',
     );
     expect(startedBy({ automatic: true, stage: 'review', triggeredBy: 'factory', triggerTag: 'factory:review', safetyCritical: false }).sentence).toBe(
-      'Started automatically after implement. It posts only high-severity findings.',
+      'Started automatically after implement. It posts only high-severity findings; the rest are listed in its summary.',
     );
+  });
+
+  it('names the lowest severity a review posts, as the job ran with it, for an automatic review and one someone asked for', () => {
+    expect(startedBy({ automatic: true, stage: 'review', triggeredBy: 'factory', triggerTag: 'factory:review', reviewPostSeverity: 'medium' }).sentence).toBe(
+      'Started automatically after implement. It posts only findings of medium severity or higher; the rest are listed in its summary.',
+    );
+    expect(startedBy({ automatic: true, stage: 'review', triggeredBy: 'factory', triggerTag: 'factory:review', reviewPostSeverity: 'low' }).sentence).toBe('Started automatically after implement. It posts every finding.');
+    expect(startedBy({ automatic: false, stage: 'review', triggeredBy: 'ana@example.com', triggerTag: 'factory:review', reviewPostSeverity: 'high' })).toEqual({
+      who: 'ana@example.com',
+      sentence: 'Triggered by ana@example.com with factory:review. It posts only high-severity findings; the rest are listed in its summary.',
+    });
+    expect(startedBy({ automatic: false, stage: 'review', triggeredBy: 'ana@example.com', triggerTag: 'factory:review', reviewPostSeverity: 'low', safetyCritical: true }).sentence).toBe(
+      'Triggered by ana@example.com with factory:review. Its repo is safety-critical, so it posts every finding.',
+    );
+    // Where the list gives no severity, a review someone asked for is told by its tag alone.
+    expect(startedBy({ automatic: false, stage: 'review', triggeredBy: 'ana@example.com', triggerTag: 'factory:review' }).sentence).toBe('Triggered by ana@example.com with factory:review');
   });
 
   it('says who started an automatic review again', () => {
     expect(startedBy({ automatic: true, stage: 'review', triggeredBy: 'dashboard:ana', triggerTag: 'factory:review' })).toEqual({
       who: 'Automatic, retried by dashboard:ana',
-      sentence: 'Automatic review, started again by dashboard:ana. It posts only high-severity findings.',
+      sentence: 'Automatic review, started again by dashboard:ana. It posts only high-severity findings; the rest are listed in its summary.',
     });
   });
 
@@ -374,12 +390,16 @@ describe('toTranscript', () => {
       event(1, 'warm-cache', { key, copyMs: 2_340, missing: ['ms-playwright'] }),
       event(2, 'warm-cache', { key: null, cold: 'no warm-up has filled a cache for the repo yet' }),
       event(3, 'warm-cache', { key, readOnly: false }),
+      event(5, 'warm-cache', { key, copyMs: 400, cloned: true }),
+      event(6, 'warm-cache', { key, copyMs: 312_000, cloned: false }),
     ]);
 
     expect(entries.map((entry) => [entry.title, entry.tone, entry.text])).toEqual([
       ['Warm cache', '', "Given the repo's warm cache d5ba549fe48b; its copies took 2.3 s.\nNot in the cache, so not given: ms-playwright."],
       ['Started cold', '', 'Started cold: no warm-up has filled a cache for the repo yet.'],
       ['Warm cache', 'bad', "Given the repo's warm cache d5ba549fe48b.\nNo sandbox runs here: nothing kept the paths read in the cache read-only."],
+      ['Warm cache', '', "Given the repo's warm cache d5ba549fe48b; its copies took 0.4 s, as clones of the cache."],
+      ['Warm cache', '', "Given the repo's warm cache d5ba549fe48b; its copies took 312.0 s, byte by byte, as the work folder's file system cannot clone files."],
     ]);
     expect(toTranscript([event(4, 'warm-cache', { key: null })])[0]!.text).toBe('Started cold: no cache.');
   });

@@ -87,16 +87,16 @@ describe('afterStoryJob', () => {
     const high = review([{ severity: 'high', comment: 'It is wrong.' }]);
     expect(afterStoryJob(reviewed({ rounds: 3 }), high, ROUNDS)).toMatchObject({ progress: { highFindings: 1 }, decision: { action: 'queue', step: 'address', round: true }, lowerFindings: [] });
     expect(afterStoryJob(reviewed(), review([], false), ROUNDS).decision).toEqual({ action: 'queue', step: 'address', round: true });
-    expect(afterStoryJob(reviewed({ rounds: 4 }), high, ROUNDS).decision).toEqual({ action: 'stuck', reason: { kind: 'findings-remain', rounds: 4, high: 1, criteriaMet: true } });
+    expect(afterStoryJob(reviewed({ rounds: 4 }), high, ROUNDS).decision).toEqual({ action: 'stuck', reason: { kind: 'findings-remain', rounds: 4, high: 1, criteriaMet: true, from: 'high' } });
     // With no rounds allowed, the first review that does not clear the bar stops the story.
-    expect(afterStoryJob(reviewed(), review([], false), 0).decision).toEqual({ action: 'stuck', reason: { kind: 'findings-remain', rounds: 0, high: 0, criteriaMet: false } });
+    expect(afterStoryJob(reviewed(), review([], false), 0).decision).toEqual({ action: 'stuck', reason: { kind: 'findings-remain', rounds: 0, high: 0, criteriaMet: false, from: 'high' } });
   });
 
   it('is stuck at once when an address round changed no file while a high-severity finding or an unmet criterion is left, whatever rounds are left', () => {
     const unchanged = { pullRequestUrl: 'https://example/pullrequest/7', left: [{ threadId: 12, text: 'Add the font files by hand.' }] };
     expect(afterStoryJob(reviewed({ step: 'address', rounds: 1, highFindings: 2, criteriaMet: false }), succeeded('address', { pullRequestId: 7, result: { verification: 'passed', unchanged } }), ROUNDS)).toEqual({
       progress: reviewed({ step: 'address', rounds: 1, highFindings: 2, criteriaMet: false }),
-      decision: { action: 'stuck', reason: { kind: 'left-for-person', high: 2, criteriaMet: false, pullRequestId: 7, pullRequestUrl: 'https://example/pullrequest/7', left: unchanged.left } },
+      decision: { action: 'stuck', reason: { kind: 'left-for-person', high: 2, criteriaMet: false, pullRequestId: 7, pullRequestUrl: 'https://example/pullrequest/7', left: unchanged.left, from: 'high' } },
     });
     expect(afterStoryJob(reviewed({ step: 'address', criteriaMet: false }), succeeded('address', { result: { unchanged: { ...unchanged, left: [] } } }), ROUNDS).decision).toMatchObject({ action: 'stuck', reason: { kind: 'left-for-person', high: 0, left: [] } });
     // A round that pushed a change is reviewed again, as is one that changed nothing with nothing left to answer for.
@@ -107,6 +107,25 @@ describe('afterStoryJob', () => {
   it('fixes a conflict with the Feature branch before anything else, while rounds are left', () => {
     expect(afterStoryJob(reviewed(), review([{ severity: 'high', comment: 'x' }], true, true), ROUNDS).decision).toEqual({ action: 'queue', step: 'fix', round: true });
     expect(afterStoryJob(reviewed({ rounds: 4 }), review([], true, true), ROUNDS).decision).toEqual({ action: 'stuck', reason: { kind: 'conflict', rounds: 4 } });
+  });
+
+  it('sends the story back for the findings at or above the severity its review posted from, and keeps the rest (story 731)', () => {
+    const findings = [{ severity: 'medium' as const, comment: 'Split it.' }, { severity: 'low' as const, comment: 'Rename it.' }];
+    const fromMedium = succeeded('review', { result: { review: { findings, criteriaMet: true, conflict: false, postFrom: 'medium' } }, pullRequestId: 7, commit: 'def' });
+    expect(afterStoryJob(reviewed(), fromMedium, ROUNDS)).toEqual({
+      progress: reviewed({ reviewedCommit: 'def', highFindings: 1 }),
+      decision: { action: 'queue', step: 'address', round: true },
+      lowerFindings: [{ severity: 'low', comment: 'Rename it.' }],
+    });
+    expect(afterStoryJob(reviewed({ rounds: 4 }), fromMedium, ROUNDS).decision).toEqual({ action: 'stuck', reason: { kind: 'findings-remain', rounds: 4, high: 1, criteriaMet: true, from: 'medium' } });
+    // A review that did not say what it posted from is held to the setting in force, High when none is given.
+    expect(afterStoryJob(reviewed(), review(findings), ROUNDS, 'low')).toMatchObject({ progress: { highFindings: 2 }, decision: { action: 'queue', step: 'address' }, lowerFindings: [] });
+    expect(afterStoryJob(reviewed(), review(findings), ROUNDS)).toMatchObject({ progress: { highFindings: 0 }, decision: { action: 'merge' } });
+    // What the review said it posted from wins over the setting.
+    expect(afterStoryJob(reviewed(), fromMedium, ROUNDS, 'high').decision).toEqual({ action: 'queue', step: 'address', round: true });
+    // An address round that changed no file names the setting in force in what it left.
+    const unchanged = { pullRequestUrl: 'u', left: [] };
+    expect(afterStoryJob(reviewed({ step: 'address', highFindings: 1 }), succeeded('address', { result: { unchanged } }), ROUNDS, 'medium').decision).toMatchObject({ action: 'stuck', reason: { kind: 'left-for-person', from: 'medium' } });
   });
 
   it('is stuck on a review whose findings or criteria verdict could not be read', () => {
@@ -227,6 +246,8 @@ describe('what the run says', () => {
     [{ kind: 'findings-remain', rounds: 4, high: 2, criteriaMet: false }, 'after 4 rounds of address and review, 2 high-severity findings are left, and the review did not find every acceptance criterion met.'],
     [{ kind: 'findings-remain', rounds: 1, high: 1, criteriaMet: true }, 'after 1 round of address and review, 1 high-severity finding is left.'],
     [{ kind: 'findings-remain', rounds: 0, high: 0, criteriaMet: null }, 'after 0 rounds of address and review, the review still did not clear the bar.'],
+    [{ kind: 'findings-remain', rounds: 2, high: 3, criteriaMet: true, from: 'medium' }, 'after 2 rounds of address and review, 3 findings of medium severity or higher are left.'],
+    [{ kind: 'findings-remain', rounds: 2, high: 1, criteriaMet: true, from: 'low' }, 'after 2 rounds of address and review, 1 finding is left.'],
     [
       { kind: 'left-for-person', high: 2, criteriaMet: false, pullRequestId: 7, pullRequestUrl: 'https://example/pullrequest/7', left: [{ threadId: 12, text: 'The sandbox cannot reach github.com.\nAdd the font files by hand.' }, { threadId: 14, text: '' }] },
       "its address job changed no file and left the review's findings for a person: 2 high-severity findings are left, and the review did not find every acceptance criterion met.\n\nA review of the same commit would find the same, so no further review or address round was run. What the address job said a person has to do, in its replies on pull request [7](https://example/pullrequest/7):\n\n> **Thread 12.** The sandbox cannot reach github.com.\n> Add the font files by hand.\n\n> **Thread 14.** It gave no reason.",
@@ -236,14 +257,14 @@ describe('what the run says', () => {
       "its address job changed no file and left the review's findings for a person: 1 high-severity finding is left.\n\nA review of the same commit would find the same, so no further review or address round was run. No reply of the address job named a thread left for a person: read its replies on pull request [7](https://example/pullrequest/7).",
     ],
     [{ kind: 'conflict', rounds: 2 }, 'after 2 rounds of fix and review, its pull request still conflicts with the Feature branch.'],
-    [{ kind: 'review-unreadable', missing: 'findings' }, 'the review gave no list of findings that could be read, so the factory cannot tell whether a high-severity finding is left.'],
+    [{ kind: 'review-unreadable', missing: 'findings' }, 'the review gave no list of findings that could be read, so the factory cannot tell whether a finding that holds the story back is left.'],
     [{ kind: 'review-unreadable', missing: 'criteria' }, 'the review gave no verdict on the acceptance criteria that could be read.'],
     [{ kind: 'no-pull-request', step: 'implement' }, 'its implement step ended with no pull request for the story.'],
     [{ kind: 'not-merged', pullRequestId: 7, error: 'Refused.' }, 'Azure DevOps did not merge pull request 7 into the Feature branch:\n\nRefused.'],
     [{ kind: 'abandoned', pullRequestId: 7 }, 'its pull request 7 was abandoned.'],
     [
       { kind: 'bar', unmet: ['verification', 'criteria', 'findings', 'conflict'] },
-      "it did not clear the bar for merging: no verification result is on record for the story's last change; the review did not find every acceptance criterion met; a high-severity finding is left; the pull request conflicts with the Feature branch.",
+      "it did not clear the bar for merging: no verification result is on record for the story's last change; the review did not find every acceptance criterion met; a finding at or above the severity reviews post from is left; the pull request conflicts with the Feature branch.",
     ],
   ];
 
@@ -272,7 +293,7 @@ describe('what the run says', () => {
 
   it('tells a merged story its State, or why it was left', () => {
     const merged = { pullRequestId: 7, branch: 'feature/70-export' };
-    const lead = 'Acme merged pull request 7 into the Feature branch `feature/70-export`: it cleared the bar (verification, acceptance criteria, no high-severity finding, no conflict). ';
+    const lead = 'Acme merged pull request 7 into the Feature branch `feature/70-export`: it cleared the bar (verification, acceptance criteria, no finding that holds it back, no conflict). ';
     expect(storyMergedComment('Acme', { ...merged, resolved: { state: 'Resolved' } })).toBe(`${lead}This story is now **Resolved**; it is Closed when the Feature's pull request into the default branch is completed.`);
     expect(storyMergedComment('Acme', { ...merged, resolved: { left: 'Product Backlog Item' } })).toBe(
       `${lead}Its type, Product Backlog Item, has no Resolved State, so its State is left as it is; the Feature's run records it as merged.`,

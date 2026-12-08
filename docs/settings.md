@@ -56,6 +56,7 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 | [Work item's owner as pull request reviewer](#work-items-owner-as-pull-request-reviewer) | `prReviewer` | `off`, `optional`, `required` | `optional` | `pr-reviewer` | no |
 | [Draft or ready pull request](#draft-or-ready-pull-request) | `prOpenAs` | `draft`, `ready` | `draft` | `pr-open-as` | no |
 | [Automatic review of a new pull request](#automatic-review-of-a-new-pull-request) | `autoReview` | on or off | off | `auto-review` | yes |
+| [Reviews post findings from](#reviews-post-findings-from) | `reviewPostSeverity` | `high`, `medium`, `low` | `high` | `review-post-severity` | no |
 | [Longest a review waits for the pull request's pipeline](#longest-a-review-waits-for-the-pull-requests-pipeline) | `pipelineWaitMinutes` | 0 to 120 | 10 | `pipeline-wait-minutes` | no |
 | [Automatic address on a Waiting for author vote](#automatic-address-on-a-waiting-for-author-vote) | `autoAddress` | on or off | off | `auto-address` | yes |
 | [Fix conflicts automatically](#fix-conflicts-automatically) | `autoFixConflicts` | on or off | on | `auto-fix-conflicts` | yes |
@@ -225,7 +226,7 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 
 ### Automatic review of a new pull request
 
-`autoReview`. Whether the factory reviews a pull request by itself as soon as implement has opened or updated it, posting only high-severity findings (off by default). An automatic review starts as soon as implement has opened or updated a pull request, and posts only high-severity findings, or every finding where Safety-critical is on. Each one is a job of its own, so it counts toward the spending limits.
+`autoReview`. Whether the factory reviews a pull request by itself as soon as implement has opened or updated it (off by default). An automatic review starts as soon as implement has opened or updated a pull request, and posts the findings that Reviews post findings from lets through, as any review does. Each one is a job of its own, so it counts toward the spending limits.
 
 - **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
 - **Takes:** On or off: `true` or `false`; at a project or a repo also `"inherit"`.
@@ -235,6 +236,19 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 - **Password asked again:** when the whole factory is switched on; at a project or a repo, any change, "inherit" included.
 - **Audit log:** `settings.auto-review` for the whole factory, with the target `automatic review on` or `automatic review off` and the detail `{ enabled }`; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
 - **Stored as:** `auto-review`.
+
+### Reviews post findings from
+
+`reviewPostSeverity`. The lowest severity a review posts as a thread on the pull request, and that sends a pull request back for an address round in a Feature run (high by default). The lowest severity a review posts as a thread of its own on the pull request: an automatic review, the review of a whole Feature, and a review someone asks for with `factory:review` alike. Findings below it are held back: the review's summary on the work item counts them by severity and lists them, and posts none of them. Where Safety-critical is on, every finding is posted whatever this says. The same bar decides when a pull request goes back for an address round: in a Feature run, a story's pull request goes back while a finding at or above it is open, and so does a Feature's pull request under `factory:auto`.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** One of `high`, `medium`, `low`; at a project or a repo also `"inherit"`.
+- **Default:** `high`.
+- **Dashboard:** "Reviews post findings from", under Plans and pull requests.
+- **Admin command:** `factory review-post-severity <high|medium|low>` for the whole factory; `factory override <project> <repo|-> review-post-severity <high|medium|low|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.review-post-severity` for the whole factory, with the target `reviews post findings from high` or `reviews post findings from medium` or `reviews post findings from low` and the detail `{ from }`; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `review-post-severity`.
 
 ### Longest a review waits for the pull request's pipeline
 
@@ -277,7 +291,7 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 
 ### Fix and address rounds
 
-`fixAndAddressRounds`. In a Feature run, how many address or fix rounds a story's pull request is given before the story counts as stuck, from 0 to 20 (4 by default). In a Feature run, how many times a story's pull request may go back for an address job (for high-severity findings, or acceptance criteria the review found unmet) or a fix job (for a conflict with the Feature branch) before the story counts as stuck. Each round is reviewed again. 0 merges a story only when its first review clears the bar. On a Feature tagged `factory:auto`, it is also how many fix (for a failed pipeline run) and address (for high-severity findings) rounds the Feature's pull request into the default branch is given before the run stops and its owner is told.
+`fixAndAddressRounds`. In a Feature run, how many address or fix rounds a story's pull request is given before the story counts as stuck, from 0 to 20 (4 by default). In a Feature run, how many times a story's pull request may go back for an address job (for findings at or above Reviews post findings from, or acceptance criteria the review found unmet) or a fix job (for a conflict with the Feature branch) before the story counts as stuck. Each round is reviewed again. 0 merges a story only when its first review clears the bar. On a Feature tagged `factory:auto`, it is also how many fix (for a failed pipeline run) and address (for findings at or above Reviews post findings from) rounds the Feature's pull request into the default branch is given before the run stops and its owner is told.
 
 - **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
 - **Takes:** A whole number from 0 to 20; at a project or a repo also `"inherit"`.
@@ -316,7 +330,7 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 
 ### Safety-critical
 
-`safetyCritical`. Whether plans and reviews must have a Safety impact section, and an automatic review posts every finding (off by default). On, the plan and the review are told to write a Safety impact section: what the change could affect, the units and the coordinate and sign conventions involved, the timing, concurrency or interlock behaviour it touches and the hazards to re-examine, or that there is none and why. A plan or a review without that section fails its job, and nothing of it is posted. An automatic review then posts every finding, not only the high-severity ones. The section is a draft for a person to judge, not the team's risk analysis.
+`safetyCritical`. Whether plans and reviews must have a Safety impact section, and every review posts every finding (off by default). On, the plan and the review are told to write a Safety impact section: what the change could affect, the units and the coordinate and sign conventions involved, the timing, concurrency or interlock behaviour it touches and the hazards to re-examine, or that there is none and why. A plan or a review without that section fails its job, and nothing of it is posted. Every review then posts every finding, whatever Reviews post findings from says; only those at or above it send a pull request back for an address round. The section is a draft for a person to judge, not the team's risk analysis.
 
 - **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
 - **Takes:** On or off: `true` or `false`; at a project or a repo also `"inherit"`.

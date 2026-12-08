@@ -629,7 +629,7 @@ describe('the Feature’s pull request into the default branch', () => {
       expect(notices).toEqual([]);
     });
 
-    it('starts address for high-severity findings up to the rounds, then stops the run and tells the owner', async () => {
+    it('starts address for the findings the review posted, high-severity by default, up to the rounds, then stops the run and tells the owner', async () => {
       await withAuto();
       rounds = 2;
       reviews = [{ pipeline: 'passed', high: 2 }, { pipeline: 'passed', high: 1 }, { pipeline: 'passed', high: 1 }];
@@ -649,7 +649,7 @@ describe('the Feature’s pull request into the default branch', () => {
       expect(await run()).toMatchObject({ phase: 'review', state: 'stopped', autoRounds: 2 });
       expect(await tagsOfFeature()).toEqual(['mvp', 'factory:auto', 'factory:failed']);
       expect(commentsOn(FEATURE).at(-1)).toContain(
-        `Sigil Factory stopped the run of this Feature: on pull request ${opened.id}, the review of the whole Feature still finds high-severity problems. 2 fix and address rounds did not settle it.`,
+        `Sigil Factory stopped the run of this Feature: on pull request ${opened.id}, the review of the whole Feature still leaves high-severity findings open. 2 fix and address rounds did not settle it.`,
       );
       expect(notices).toEqual([
         {
@@ -658,7 +658,7 @@ describe('the Feature’s pull request into the default branch', () => {
           repo: REPO,
           feature: { id: FEATURE, title: 'Export' },
           owner: 'owner@example.com',
-          reason: 'the review of the whole Feature still finds high-severity problems',
+          reason: 'the review of the whole Feature still leaves high-severity findings open',
           pullRequest: { id: opened.id, url: `https://example/pr/${opened.id}` },
         },
       ]);
@@ -692,9 +692,9 @@ describe('the Feature’s pull request into the default branch', () => {
       const opened = pullRequests.feature()!;
       expect(await run()).toMatchObject({ phase: 'address', state: 'stopped', autoRounds: 1 });
       expect(await tagsOfFeature()).toEqual(['mvp', 'factory:auto', 'factory:failed']);
-      expect(commentsOn(FEATURE).at(-1)).toContain(`on pull request ${opened.id}, the address job changed no file and left the review's high-severity findings for a person.`);
+      expect(commentsOn(FEATURE).at(-1)).toContain(`on pull request ${opened.id}, the address job changed no file and left the review's findings for a person.`);
       expect(commentsOn(FEATURE).at(-1)).toContain(`in its replies on pull request [${opened.id}](https://example/pr/${opened.id}):\n\n> **Thread 9.** Only a person can add the fonts.`);
-      expect(notices).toEqual([expect.objectContaining({ kind: 'rounds', reason: "the address job changed no file and left the review's high-severity findings for a person", left: true })]);
+      expect(notices).toEqual([expect.objectContaining({ kind: 'rounds', reason: "the address job changed no file and left the review's findings for a person", left: true })]);
     });
 
     it('gives the rounds back when a person retries the run after a round of it failed', async () => {

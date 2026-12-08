@@ -218,8 +218,10 @@ repo. Switching it off asks for your password. With it on:
   failure comment and `factory:failed`, and the agent's answer stays in the job's transcript.
   Retry the job to have it written again. A `factory:auto` chain stops there, as on any
   failure.
-- **Automatic reviews** post every finding, not only the high-severity ones, and the note on
-  the implement comment, the review's comment and the job's page say so.
+- **Every review** posts every finding, whatever
+  Reviews post findings from (`docs/using-the-factory.md#which-findings-a-review-posts`) says, and the note on the
+  implement comment, the review's comment and the job's page say so. Only the findings at or
+  above the setting send work back for an address round.
 
 With it off, nothing changes: the prompts, the checks and the automatic review are as they
 were. The plan and review prompts' versions differ with the switch on, `+safety-` and a hash

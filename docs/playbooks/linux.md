@@ -70,10 +70,11 @@ sudo deploy/install.sh --package sigil-factory-linux-x64.tar.gz   # the pipeline
 ```
 
 The script installs Node.js 24 and git if they are missing (or Node.js is older than 24),
-installs bubblewrap, socat and ripgrep for the sandbox (see below), creates the `sigil-factory` user, makes the package from the checkout and copies it into
+installs bubblewrap, socat and ripgrep for the sandbox (see below) and the [PDF tools](#the-pdf-tools), creates the `sigil-factory` user, makes the package from the checkout and copies it into
 place (see [The package](../installing.md#the-package)), installs the systemd unit and the
-admin command, starts the service, and ends by checking that it answers. It is safe to run
-again.
+admin command, sets the kernel's writeback and swap settings (see
+[below](#the-kernels-writeback-and-swap-settings)), starts the service, and ends by checking
+that it answers. It is safe to run again.
 
 | Path | What it is | Replaced on upgrade |
 |---|---|---|
@@ -84,6 +85,7 @@ again.
 | `/var/lib/sigil-factory-work` | The work folder: cloned repos and job workspaces, where the agents work | No |
 | `/usr/local/bin/sigil-factory` | The admin command | Yes |
 | `/etc/systemd/system/sigil-factory.service` | The systemd unit | Yes |
+| `/etc/sysctl.d/60-sigil-factory.conf` | The kernel's writeback and swap settings, applied at once and at every boot | Yes |
 
 Back up `/etc/sigil-factory/master.key` somewhere safe as soon as it exists. Without it
 nothing stored can be read, and every credential and account has to be entered again.
@@ -283,21 +285,36 @@ install script says so too, and when the work folder's file system is mounted wi
 
 For repos with large builds:
 
-- **Give the work folder a disk of its own.** Mounted at `/var/lib/sigil-factory-work`, it
-  needs no change to `factory.env` or to the unit's `ReadWritePaths=`. With the new disk at
-  `/dev/sdX` (check with `lsblk`; formatting erases it):
+- **Give the work folder a disk of its own, with a file system that clones files.** Mounted at
+  `/var/lib/sigil-factory-work`, it needs no change to `factory.env` or to the unit's
+  `ReadWritePaths=`. On XFS or btrfs a job's copy of its repo's warm cache and build output is a
+  clone: made at once, sharing the cache's blocks until either changes, and taking no more
+  space for what neither changes (bug 735). On ext4 every byte is read and written, which for a
+  Rust repo's 15 GB takes the disk for minutes at each job's start; the copy runs at a job's low
+  priority and in the jobs' cgroup, so the service should keep answering, but other jobs wait.
+  Each job's transcript says "as clones of the cache" or "byte by byte", with how long the
+  copies took, and so does the service's log. With the new disk at `/dev/sdX` (check with
+  `lsblk`; formatting erases it):
   1. Drain and stop the service:
      [`sudo sigil-factory drain`](../admin-command.md#draining-before-a-stop), then
      `sudo systemctl stop sigil-factory`.
   2. Format the disk and copy the work folder onto it:
-     `sudo mkfs.ext4 -L sf-work /dev/sdX`, `sudo mkdir /mnt/sf-work`,
+     `sudo mkfs.xfs -L sf-work -m reflink=1 /dev/sdX` (`sudo apt-get install xfsprogs` if
+     there is no `mkfs.xfs`; `reflink=1` is its default since xfsprogs 5.1, and is said here so
+     that an older one does not leave it out), `sudo mkdir /mnt/sf-work`,
      `sudo mount /dev/disk/by-label/sf-work /mnt/sf-work`,
      `sudo rsync -aHAX /var/lib/sigil-factory-work/ /mnt/sf-work/`, `sudo umount /mnt/sf-work`.
-  3. Add the line `LABEL=sf-work /var/lib/sigil-factory-work ext4 defaults,noatime,nofail 0 2`
+  3. Add the line `LABEL=sf-work /var/lib/sigil-factory-work xfs defaults,noatime,nofail 0 2`
      to `/etc/fstab`, then `sudo mount /var/lib/sigil-factory-work` and
      `sudo chown sigil-factory:sigil-factory /var/lib/sigil-factory-work`.
   4. `sudo systemctl start sigil-factory`. `sudo sigil-factory status` no longer says the work
-     folder is on the data folder's disk.
+     folder is on the data folder's disk, and `xfs_info /var/lib/sigil-factory-work` shows
+     `reflink=1`.
+
+  To keep the work folder on the disk it is on and still have clones, a btrfs or XFS file
+  system there is the only way: converting the root file system is outside this playbook. The
+  rsync above copies whole files, so the warm caches it brings are not yet clones of anything;
+  the jobs' copies of them are.
 - **Mount it without `discard`.** With `discard`, each deleted build tree is trimmed as it
   is deleted, in the same queue as everything else. Without it, `fstrim.timer` trims once a
   week (`systemctl status fstrim.timer`). Some cloud images mount `/` with `discard`: take it
@@ -307,12 +324,152 @@ For repos with large builds:
   gives more. A VM's local temporary disk (on Azure, the one at `/mnt`) is fast, but emptied
   when the VM is stopped or moved, so it is no place for the work folder.
 - **Size it for the caches and the jobs.** The warm caches (up to "Most disk all warm caches
-  may use"; the demo server's held 15 GB for one Rust repo), plus, for each job running at
-  once, a copy of its repo's cache and build output in its workspace (about 5 GB for that
-  repo), plus the clones.
+  may use"; one Rust repo's held 15 GB, and a Feature run being built keeps a cache of its own
+  beside the repo's, as large), plus, for each job running at once, a copy of its repo's cache
+  and build output in its workspace (as large as the cache on ext4; next to nothing as a
+  clone), plus the clones.
 - **Keep swap off that disk** where you can: the service's own memory, swapped out, is read
   back from it.
 - **Run fewer jobs at once** until the disk keeps up.
+
+## The PDF tools
+
+An agent reads a PDF among a job's [reference files](../internals.md#reference-files) as text.
+The install script installs, with apt, on every run, so that an upgrade adds them too:
+
+- **poppler-utils**: `pdftotext`, which prints a PDF's text (`-layout` keeps its columns and
+  tables in place), and `pdfinfo`, which gives its page count;
+- **qpdf**, which mends, splits and decrypts a PDF;
+- **python3-pypdf**, the fallback where pdftotext gives no text, from `python3`, which it
+  installs too. Where the release has no `python3-pypdf`, the script says so with a warning
+  and goes on without it.
+
+It prints the version of each it installed. The prompts of the stages that run any shell
+command (implement, fix, address and test) tell the agent to read a PDF with
+`pdftotext -layout`, to take its page count from `pdfinfo`, to fall back on pypdf, and to open
+a PDF of scanned pages, which has no text, with Claude's Read tool. The other stages have no
+such shell and read a PDF with the Read tool. The tools are in `/usr/bin` and
+`/usr/lib`, which the sandbox leaves readable, and the job's reference folder is the one
+folder of the work folder's `references` it reads; nothing more is configured for them.
+
+poppler-utils is under the GPL-2.0: it is a separate system tool that the agent runs as a
+command, not linked into the factory or carried in its package (see
+[THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md#system-tools)). To check them:
+
+```sh
+pdftotext -v; pdfinfo -v; qpdf --version
+python3 -c "import pypdf; print(pypdf.__version__)"
+```
+
+The other install scripts (macOS and Windows) do not install them; there an agent reads a PDF
+with the Read tool, or with whatever PDF tools you put on the service's `PATH`.
+
+The factory does not depend on them: with any of them removed
+(`sudo apt-get remove poppler-utils qpdf python3-pypdf`), an agent falls back on the next way
+to read a PDF and in the end on the Read tool, and nothing else changes. The next run of the
+install script, an upgrade included, installs them again.
+
+## The kernel's writeback and swap settings
+
+A large build can make the service stop answering even with the CPUs, the memory and the disk
+space to spare: on a small server with one disk (4 vCPUs, 16 GB, one standard SSD of about
+60 MB/s) a Rust build kept the disk busy all the time, `/healthz` took up to 26 seconds, SSH
+timed out and a request to Azure DevOps gave up after 60 seconds (bug 699). The factory's
+database writes on the service's main thread, so one write or read that waits for the disk
+holds up the dashboard, the API and the polls together. Five things are done about it:
+
+- **The database does not wait for the disk at each commit.** It runs at SQLite's
+  `synchronous = NORMAL` under WAL, so a commit no longer waits on the main thread for the
+  disk to confirm it ([Database](../internals.md#database) says what that gives up).
+- **Jobs run at a low priority** (below).
+- **The disk honours that priority:** the install script sets its I/O scheduler
+  ([The disk's I/O scheduler](#the-disks-io-scheduler)).
+- **Jobs run in a cgroup of their own,** which holds their memory and their writes behind the
+  service's ([The jobs' cgroup](#the-jobs-cgroup)).
+- **The kernel writes a build's output in small steps** and keeps the service's memory out of
+  swap (the settings below).
+
+A copy of a repo's warm cache into a job's workspace runs as a job process too, at the job's
+priority and in its cgroup, and on a file system that can clone files it copies no data at all
+([The work folder's disk](#the-work-folders-disk)).
+
+Whether this is enough for one or two Rust jobs on one slow disk has yet to be seen on a
+server: until it has, lower Jobs at once if the dashboard stops answering while they build.
+
+**Jobs run at a low priority.** On Linux the factory starts every process of a job (its
+agent's Claude Code process, and the shell of each setup, verification and warm-up command)
+through `nice -n 10` and `ionice -c 3`, so it, and everything it starts (cargo, rustc, the
+sandbox), runs at CPU niceness 10 and in the idle I/O class. The service keeps its own
+priority, and the disk serves a job first when the service is not waiting for it. The I/O
+class counts under the `mq-deadline` and `bfq` schedulers (`cat /sys/block/sda/queue/scheduler`,
+the one in brackets), which still serve an idle request that has waited long enough, so a
+busy service does not stop a build; under `none`, as on many virtual and NVMe disks, it counts
+for nothing, which is why the install script chooses `mq-deadline`. Writes the kernel flushes
+later from its cache are not the job's own; in the jobs' cgroup they are put in the idle class
+too, and without it they keep their usual priority. The service logs at start-up what job
+processes start at, and says so when `nice` or `ionice` is missing (both are in every Debian
+and Ubuntu install). To see it for a running job: `ps -o pid,ni,cmd -u sigil-factory` and
+`ionice -p <pid>`.
+
+**The install script sets the kernel's writeback and swap settings,** in
+`/etc/sysctl.d/60-sigil-factory.conf`, applied at once and at every boot:
+
+| Setting | Default | Set to | Why |
+|---|---|---|---|
+| `vm.dirty_background_bytes` | `vm.dirty_background_ratio` 10% of memory | 64 MB | Writing starts in the background once this much is waiting, in small steps rather than gigabytes at once |
+| `vm.dirty_bytes` | `vm.dirty_ratio` 20% of memory | 256 MB | A process that writes faster than the disk (the build) waits itself, rather than everything else waiting behind a burst |
+| `vm.swappiness` | 60 | 10 | The service's memory, idle between requests, stays in memory rather than being swapped out for the build's cache and read back from the busy disk |
+
+Setting a `_bytes` value clears its `_ratio`; `sysctl vm.dirty_ratio` then shows 0. Each
+upgrade writes the file again: to change a value, put it in a file that sorts after it
+(`/etc/sysctl.d/90-local.conf`, say) and run `sudo sysctl --system`. A machine where the
+settings cannot be set (a container) installs without them, and the script says so.
+
+## The disk's I/O scheduler
+
+For each disk under the data folder and the work folder (through a partition, LVM or RAID),
+the install script looks at the I/O scheduler (`/sys/block/<disk>/queue/scheduler`). A disk at
+`none` is set to `mq-deadline` at once, and by a udev rule at every boot, in
+`/etc/udev/rules.d/60-sigil-factory-io.rules`, which names the disk by its serial number (or
+by its kernel name, such as `sda`, where it has none a rule can hold). A disk at another
+scheduler is left as it is, and so is one that offers no `mq-deadline`, which the script says.
+Each upgrade writes the rules again.
+
+`mq-deadline` serves requests of the idle I/O class, in which job processes run, after
+everyone else's, and serves one anyway once it has waited about ten seconds, so a build is
+slowed, never stopped. On a fast NVMe disk it costs a little throughput that the factory does
+not need. To check: `cat /sys/block/sda/queue/scheduler` shows `[mq-deadline]`. To prefer
+`bfq`, which honours the same classes, write a rule of your own in a file that sorts after it
+(`/etc/udev/rules.d/90-local.rules`); the script leaves a disk at `bfq` alone.
+
+## The jobs' cgroup
+
+The unit delegates the service's cgroup to it (`Delegate=yes`, with
+`SIGIL_FACTORY_JOB_CGROUP=delegated` to say so). As it starts, the service makes two cgroups
+under its own, `service`, which it moves itself into, and `jobs`, and every job process moves
+itself into `jobs` before it becomes the command it runs. Only the memory and I/O controllers
+are switched on for them, so niceness still orders CPU time between the service and the jobs.
+`jobs` gets:
+
+- `memory.high` at the machine's memory less a reserve for the service and the system (a
+  quarter of it, at least 1 GB and at most 4 GB): past it the kernel takes memory back from the
+  jobs first, their page cache before anything else, and slows them, rather than evicting the
+  service's memory. Without it, a build's page cache, or a copy of a warm cache, fills the
+  whole of memory, and the service's memory is read back from the busy disk.
+- `io.prio.class` `idle`: every request of the jobs', the writes the kernel flushes later from
+  their page cache included, is in the idle class, which `mq-deadline` serves last.
+
+The service logs at start-up where the jobs' cgroup is and its limits, or why there is none:
+an install from before this unit (`Delegate=yes`) until its next upgrade, cgroup v1, or a
+control file the kernel refused. Without it, job processes share the service's cgroup, as
+before. To see it: `systemd-cgls -u sigil-factory` lists the two cgroups and their processes,
+and `cat /sys/fs/cgroup/system.slice/sigil-factory.service/jobs/memory.high` shows the limit.
+
+The unit no longer sets `ProtectControlGroups=yes`, which makes `/sys/fs/cgroup` read-only to
+the service and would keep it from making the jobs' cgroup. The service's user can write only
+the cgroup delegated to it and those under it. A job's commands run as that user too, so one
+that the sandbox let write there could move itself out of `jobs` or change its limits, which
+would slow the service but reach nothing else; whether the sandbox lets them is not yet checked.
 
 ## Toolchains for your repos
 
@@ -745,8 +902,10 @@ in the unit file. So does a work folder moved elsewhere with `SIGIL_FACTORY_WORK
 
 **The dashboard says "Failed to fetch" now and then while jobs build.** If the service's log
 has gaps of tens of seconds at those times, with nothing logged at all, its disk is the
-likely cause: see [The work folder's disk](#the-work-folders-disk). `iostat -x 5` (in
-`sysstat`) shows the disk's queue and wait times.
+likely cause: see [The work folder's disk](#the-work-folders-disk) and
+[The kernel's writeback and swap settings](#the-kernels-writeback-and-swap-settings).
+`iostat -x 5` (in `sysstat`) shows the disk's queue and wait times, and
+`cat /proc/pressure/io` how much of the time tasks waited for it.
 
 **The service says the work folder is inside the data folder.** `SIGIL_FACTORY_WORK_DIR`
 must name a folder outside `SIGIL_FACTORY_DATA_DIR` that does not hold it or the master key
@@ -776,8 +935,23 @@ sudo systemctl disable --now sigil-factory
 sudo rm -f /etc/systemd/system/sigil-factory.service /usr/local/bin/sigil-factory
 sudo rm -rf /etc/systemd/system/sigil-factory.service.d
 sudo systemctl daemon-reload
+sudo rm -f /etc/sysctl.d/60-sigil-factory.conf
+sudo sysctl -w vm.swappiness=60 vm.dirty_background_ratio=10 vm.dirty_ratio=20
+sudo rm -f /etc/udev/rules.d/60-sigil-factory-io.rules
+sudo udevadm control --reload
 sudo rm -rf /opt/sigil-factory /etc/sigil-factory /var/lib/sigil-factory /var/lib/sigil-factory-work
 sudo userdel sigil-factory
 ```
 
+The `sysctl` line puts the kernel's default writeback and swap settings back at once, as the
+next boot would; if you had values of your own before the install, set those instead. A disk
+the script set to `mq-deadline` keeps it until the next boot; to put it back at once,
+`echo none | sudo tee /sys/block/<disk>/queue/scheduler`.
+
 If you installed with `--domain`, also restore `/etc/caddy/Caddyfile` or remove Caddy.
+
+The system packages the script installed stay: Node.js, git, the sandbox's bubblewrap, socat
+and ripgrep, and the PDF tools. Other software may use them, so remove only those nothing
+else needs, for the PDF tools with
+`sudo apt-get remove poppler-utils qpdf python3-pypdf` (`apt-get autoremove` then takes the
+libraries they brought). Leave `python3` itself: Ubuntu's own tools use it.

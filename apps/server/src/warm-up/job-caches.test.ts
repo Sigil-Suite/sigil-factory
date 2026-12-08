@@ -34,8 +34,10 @@ interface KeyFileContents {
   atCache?: Record<string, string | null>;
 }
 
-function setUp(existing: string[], filled: string[] = [NEW, OLD], use?: CacheUse, onReleased?: () => void, keyFiles: KeyFileContents = {}, branches: Record<string, string> = {}) {
+function setUp(existing: string[], filled: string[] = [NEW, OLD], use?: CacheUse, onReleased?: () => void, keyFiles: KeyFileContents = {}, branches: Record<string, string> = {}, clones = false) {
   const there = new Set(existing);
+  // Each probe of whether the work folder clones files, and the copies it came before.
+  const probes: { from: string; to: string; copiesBefore: number }[] = [];
   const branchLock = keyFiles.branch === undefined ? LOCK : keyFiles.branch;
   const copied: [string, string][] = [];
   const excluded: string[][] = [];
@@ -46,6 +48,10 @@ function setUp(existing: string[], filled: string[] = [NEW, OLD], use?: CacheUse
     copy: async (from, to) => {
       copied.push([from, to]);
       clock += 2_500;
+    },
+    canClone: async (from, to) => {
+      probes.push({ from, to, copiesBefore: copied.length });
+      return clones;
     },
   };
   const caches = new JobCaches({
@@ -63,7 +69,7 @@ function setUp(existing: string[], filled: string[] = [NEW, OLD], use?: CacheUse
     ...(use ? { use } : {}),
     ...(onReleased ? { onReleased } : {}),
   });
-  return { caches, copied, excluded };
+  return { caches, copied, excluded, probes };
 }
 
 describe('JobCaches', () => {
@@ -80,8 +86,8 @@ describe('JobCaches', () => {
     ]);
     // What is copied into the workspace is kept out of what the factory commits, before it is copied.
     expect(excluded).toEqual([['node_modules']]);
-    expect(given.record).toEqual({ key: OLD, copyMs: 5_000 });
-    expect(jobCacheLog(given.record)).toBe(`the job was given the repo's warm cache ${OLD.slice(0, 12)}`);
+    expect(given.record).toEqual({ key: OLD, copyMs: 5_000, cloned: false });
+    expect(jobCacheLog(given.record)).toBe(`the job was given the repo's warm cache aaaaaaaaaaaa, its copies made byte by byte in 5.0 s, as the work folder's file system cannot clone files`);
   });
 
   it('names the paths the cache does not have, and gives the rest', async () => {
@@ -110,7 +116,30 @@ describe('JobCaches', () => {
     const given = await changing.caches.forJob(TARGET, built, JOB, { buildOutput: true });
     expect(changing.copied).toEqual([[output('.angular/cache'), path.join(JOB.workspace, '.angular', 'cache')]]);
     expect(changing.excluded).toEqual([['.angular/cache', 'dist']]);
-    expect(given.record).toEqual({ key: NEW, copyMs: 2_500, buildOutput: ['.angular/cache'], missing: [path.join('.build-output', 'dist')] });
+    expect(given.record).toEqual({ key: NEW, copyMs: 2_500, cloned: false, buildOutput: ['.angular/cache'], missing: [path.join('.build-output', 'dist')] });
+  });
+
+  it('asks once, before the first copy, whether the work folder clones files, and records and logs the answer (bug 735)', async () => {
+    const cache = path.join(CACHES, NEW);
+    const { caches, probes } = setUp([cache, path.join(cache, 'cargo'), path.join(cache, 'node_modules')], [NEW], undefined, undefined, {}, {}, true);
+
+    const given = await caches.forJob(TARGET, WARM_UP, JOB);
+
+    // From the repo's caches folder into the folder of the job's workspace, ahead of both copies.
+    expect(probes).toEqual([{ from: CACHES, to: '/work/workspaces', copiesBefore: 0 }]);
+    expect(given.record).toMatchObject({ key: NEW, copyMs: 5_000, cloned: true });
+    expect(jobCacheLog(given.record)).toBe("the job was given the repo's warm cache bbbbbbbbbbbb, its copies cloned in 5.0 s");
+  });
+
+  it('asks nothing, and records no answer, when the job is given nothing to copy', async () => {
+    const cache = path.join(CACHES, NEW);
+    const { caches, probes } = setUp([cache, path.join(cache, 'npm')], [NEW]);
+
+    const given = await caches.forJob(TARGET, WARM_UP, JOB);
+
+    expect(probes).toEqual([]);
+    expect(given.record).not.toHaveProperty('cloned');
+    expect(jobCacheLog(given.record)).toBe("the job was given the repo's warm cache bbbbbbbbbbbb");
   });
 
   it('starts a job cold when its repo has no warm-up, or no cache yet', async () => {

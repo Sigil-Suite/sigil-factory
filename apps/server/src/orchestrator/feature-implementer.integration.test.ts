@@ -245,7 +245,7 @@ describe('implement on a Feature', () => {
     await implement();
 
     expect(ran).toEqual([...steps(72, FULL), ...steps(71, FULL), ...steps(73, FULL)]);
-    // Every job was the run's, under the tag that started it; the review was automatic, so that only its high-severity findings are posted.
+    // Every job was the run's, under the tag that started it; the review was automatic, posting the findings reviewPostSeverity lets through.
     const all = (await jobs.list()).reverse();
     const runId = (await run()).id;
     expect(all.every((job) => job.featureRunId === runId && job.triggerTag === 'factory:implement' && job.status === 'succeeded')).toBe(true);

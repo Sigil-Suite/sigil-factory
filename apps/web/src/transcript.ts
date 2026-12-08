@@ -117,12 +117,16 @@ function sandboxEntry(base: { key: string; createdAt: number }, payload: Record<
  * finished call with its exit code as a note (`exitCodeOf`); any other result marked as an
  * error is a failed call.
  */
-/** The job's warm cache: the key it was given and how long its copies took, or why it started cold; and what it was not given. */
+/** Whether a job's copies of its warm cache were clones, which share the cache's data, or every byte read and written (bug 735); nothing for a record that does not say. */
+const copiedHow = (cloned: unknown) =>
+  cloned === true ? ', as clones of the cache' : cloned === false ? ", byte by byte, as the work folder's file system cannot clone files" : '';
+
+/** The job's warm cache: the key it was given and how long its copies took, and how they were made, or why it started cold; and what it was not given. */
 function warmCacheEntry(base: Pick<TranscriptEntry, 'createdAt' | 'key'>, payload: Record<string, unknown>): TranscriptEntry {
   const key = typeof payload.key === 'string' ? payload.key : null;
   const missing = Array.isArray(payload.missing) ? payload.missing.filter((each): each is string => typeof each === 'string') : [];
   const lines = [
-    key === null ? `Started cold: ${String(payload.cold ?? 'no cache')}.` : `Given the repo's warm cache ${key.slice(0, 12)}${typeof payload.copyMs === 'number' ? `; its copies took ${(payload.copyMs / 1000).toFixed(1)} s` : ''}.`,
+    key === null ? `Started cold: ${String(payload.cold ?? 'no cache')}.` : `Given the repo's warm cache ${key.slice(0, 12)}${typeof payload.copyMs === 'number' ? `; its copies took ${(payload.copyMs / 1000).toFixed(1)} s${copiedHow(payload.cloned)}` : ''}.`,
     ...(missing.length > 0 ? [`Not in the cache, so not given: ${missing.join(', ')}.`] : []),
     ...(payload.readOnly === false ? ['No sandbox runs here: nothing kept the paths read in the cache read-only.'] : []),
   ];

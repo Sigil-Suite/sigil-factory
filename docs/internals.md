@@ -46,6 +46,7 @@ managed from the dashboard.
 | `SIGIL_FACTORY_LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 | `SIGIL_FACTORY_WEB_DIR` | `apps/web/dist` | Folder holding the built dashboard |
 | `SIGIL_FACTORY_MASTER_KEY_FILE` | none | Path of the file holding the master key (see Credentials below) |
+| `SIGIL_FACTORY_JOB_CGROUP` | `off` | `delegated` where the service's cgroup is delegated to it, as the Linux unit sets it: job processes then run in a cgroup of their own ([Jobs at once and the machine](#jobs-at-once-and-the-machine)) |
 
 ## Credentials
 
@@ -233,8 +234,27 @@ and anything that runs beside an open transaction, use a connection other than t
 A `PRAGMA` sent with `execute` reaches only the connection that ran it, so the busy timeout
 is given to `createClient` (`timeout`), which sets it on every connection; `journal_mode`
 is stored in the file; and libsql switches `foreign_keys` on for every connection it opens.
+`synchronous` is neither kept in the file nor a client option, so `openDatabase` gives the
+pool a fixed size (`POOL_CONNECTIONS`, 20, libsql's default) and sets it with that many
+statements at once, each of which borrows a connection of its own; the pool keeps them all.
 `db/client.integration.test.ts` checks all of this on every pooled connection, and that
 deleting a job removes its events inside and outside a transaction.
+
+**`synchronous = NORMAL` (bug 699).** libsql opens every connection at FULL: each commit
+waits until the disk confirms the WAL is written (`fsync`). libsql runs SQLite on the event
+loop, and every job event is a commit, so while a job's build kept a slow disk's queue full
+each commit waited behind it, and the dashboard, the polls and the jobs' own records waited
+on the commit: the service stopped answering for up to a minute. Under WAL, NORMAL writes the
+WAL at each commit without waiting for the disk, and syncs it at each checkpoint, about every
+4 MB of changes. What it gives up: a power cut, or a crash of the machine itself, can lose the
+commits since the last checkpoint. The database is not corrupted by it, and a crash or a kill
+of the service alone loses nothing, since what was written is in the operating system's
+hands. For the factory such a loss is the last few seconds of job events and records: a job
+running at that moment is counted as interrupted at the next start in any case, and the audit
+log's hash chain stays whole, ending at the last entry that reached the disk (an export taken
+earlier holds entries the database may then lack). A connection the pool opens later, after
+one was closed on an error, is at FULL again until the service restarts; that is slower,
+never less safe.
 
 ### The order of the service's writes
 
@@ -422,7 +442,8 @@ daily cap that let it start and the day it is counted in; its cost limit and its
 the guidance its agent is given; the setup, verification and holdout commands, and the
 holdout folders its agent is kept out of; whether a plan's
 tasks are created; the pull request's reviewer and whether it opens as a draft; whether a
-plan waits for approval; and whether an automatic review follows implement. Neither the
+plan waits for approval; whether an automatic review follows implement; and the lowest
+severity a review posts (`reviewPostSeverity`). Neither the
 worker nor the stage runner reads a setting itself. A job whose settings cannot be read is
 not started: it stays queued, the error is logged, and it is tried again at the next look.
 
@@ -1526,8 +1547,9 @@ the run and the story): its step (`plan`, `check`, `implement`, `review`, `addre
 it waits on (`job_id`, null between jobs), when a merge of it was claimed (`merging_at`), the address and fix
 rounds it has had, its plan and the model that wrote it, its pull request, the commit its last
 review read (`reviewed_commit`), what the last job that changed code said of verification,
-the last review's verdict on the criteria and its count of high-severity findings, the
-findings below high severity (`lower_findings`, JSON, kept and shown nowhere yet), why it is
+the last review's verdict on the criteria and its count of findings at or above the severity
+it posted from (`high_findings`, named for the default; see below), the findings below it
+(`lower_findings`, JSON, given to the review of the whole Feature), why it is
 stuck (`stuck`, a `StuckReason` as JSON), and its merge (`merged_at`, `merged_commit`,
 `resolved_state`). The loop is driven from these rows, so a restart resumes from them.
 
@@ -1554,20 +1576,32 @@ jobs are both plan's and implement's.
 stuck. Plan, then check; an approved check, then implement; implement, address and fix, then
 review (stuck without a pull request). An address whose `StageOutcome.story.unchanged` is set
 (it answered every thread without changing a file, `publishAddressed`, or found none open)
-while the last review left a high-severity finding or an unmet criterion is stuck at once
+while the last review left a finding at or above its bar or an unmet criterion is stuck at once
 (`left-for-person`, bug 691), whatever rounds are left: a review of the same commit would find
 the same. `unchanged` carries the pull request's page and the threads the answer left for a
 person, each with the agent's entry for it (`leftForPerson`, read by `parseAddressAnswer`), which
 `stuckReasonText` quotes (`leftForPersonSaid`: five at most, each cut at 600 characters). A fix
 that changes nothing fails (`nothingChangedError`), or, when the branch already holds the target,
 ends with `mergedTarget` and is reviewed again as before. After a review: stuck when its findings or its criteria
-verdict cannot be read; a fix round for a conflict; an address round for a high-severity
-finding or an unmet criterion; each while the story has had fewer rounds than
+verdict cannot be read; a fix round for a conflict; an address round for a finding at or
+above the bar or an unmet criterion; each while the story has had fewer rounds than
 `fixAndAddressRounds` for the repo; otherwise the merge.
+
+**The bar.** A story's review reports `postFrom`, the severity it posted from: the
+`reviewPostSeverity` of the settings kept with the review job (`postBar` in
+`stages/review.ts`). `afterStoryJob` counts the findings at or above it (`atOrAbove` in
+`packages/shared/src/review-severity.ts`) into `high_findings` and keeps the rest in
+`lower_findings`; a review without `postFrom` is read against the repo's setting now, which
+`FeatureImplementer` reads through its `reviewPostSeverity` dependency (`high` when it has
+none). A safety-critical repo's reviews post every finding, but only those at or above the
+bar hold a story back. The column keeps its name to spare a migration: before story 731 the
+bar was always high. The runner appends `reviewBarParagraph` to the story review's section
+and to the Feature review's (`withReviewBar`), so the agent is told the bar in force and
+the prompt's version changes with it.
 
 **The merge** (`decideMerge`, `merge`). The pull request is read again. Completed already is
 merged; abandoned is stuck; a conflict is a fix round; anything else under the bar
-(`storyBar`: verification on record, criteria met, no high-severity finding, no conflict) is
+(`storyBar`: verification on record, criteria met, no finding at or above the bar, no conflict) is
 stuck; a head other than `reviewed_commit` is reviewed again. Otherwise a draft is published
 (`PullRequestGateway.publish`) and the pull request completed at `reviewed_commit` with
 `transitionWorkItems: false` and `deleteSourceBranch: true`. The run then reads it every five
@@ -3087,8 +3121,7 @@ and, for an unmet criterion, `This acceptance criterion is not met: "<criterion>
 (`unmetCriterionKey`), so what the review says is missing may change from round to round.
 
 `postReview` posts no thread for a marked finding. The note on the work item counts the new
-ones and names the threads still open (`reviewReport`, `automaticReviewReport`,
-`repeatedNote`). The findings the review reports for a Feature run are all of them, marked
+ones and names the threads still open (`reviewReport`, `repeatedNote`). The findings the review reports for a Feature run are all of them, marked
 or not, without the mark: a finding still open still counts as left, so a story still goes
 to an address round, which answers it in its open thread. A finding whose thread was
 resolved or closed is not listed, and is posted again as a new thread.
@@ -3250,6 +3283,69 @@ seen keeps no figures. On Windows and macOS there is no `/proc`, and finding a j
 processes would need a dependency or a command per sample, so nothing is measured there
 (`NO_METER`), and the recommendation stays on the starting assumptions.
 
+**A job's priority.** The service writes its database synchronously on its main thread
+(`db/write-queue.ts`), so a write or a page-in that waits for the disk stalls every request.
+On a small server with one slow disk, a Rust build's writes held the service up for tens of
+seconds at a time (bug 699). So on Linux every process the factory starts for a job is
+launched at CPU niceness 10 (`JOB_NICENESS`) and in the idle I/O class (`IDLE_IO_CLASS`), and
+whatever it starts inherits both: the agent's Claude Code process with the commands it runs,
+and each setup, verification, holdout and warm-up command with the sandbox around it. The
+decision is `lowPriorityArgv` (`workspace/priority.ts`, pure): the argv to spawn is
+`<nice> -n 10 <ionice> -c 3 -t <command> <args…>`, as separate arguments with no shell
+between them. Each tool sets the priority and execs the next, so the process spawned is the
+command itself (its process id, signals and exit code), and nothing can run before its
+priority is lowered. `-t` runs the command even where the kernel refuses the I/O class. With
+only one tool on the PATH only that one is used; off Linux, or with neither, the command is
+spawned as before. `jobPriorityTools` (`workspace/shell.ts`) looks for `nice` and `ionice` on
+the service's PATH once, which `startFactory` does at start-up, logging what job processes
+start at (`priorityWords`).
+
+- **The repo's commands.** `runShellCommand` spawns the `/bin/sh -c <command>` that
+  `shell: true` would, behind the two tools, still `detached`, so the shell leads its own
+  process group and a timeout or a cancel still stops the whole group. Commands in the
+  sandbox reach it the same way, with the runtime's `bwrap` command line as the command.
+- **The agent.** The runner gives the Agent SDK `spawnClaudeCodeProcess`
+  (`lowPriorityClaudeProcess` in `agent/claude-process.ts`) when the machine lowers the
+  priority, and leaves the spawn to the SDK otherwise. It spawns the SDK's command and
+  arguments, in its folder, with its environment and abort signal and three pipes, as the
+  SDK's own spawn does, and passes an exit on only once the error output has closed (or 200
+  ms after), as the SDK's does. The SDK reads Claude Code's error output only from a process
+  it spawned itself, so the factory reads it: each piece goes to the runner's `stderr`
+  callback (logged at debug), and the runner keeps its last 2,048 characters and adds them to
+  the SDK's "Claude Code process exited with code …" error as the SDK would
+  (`withStderrTail`).
+
+What the I/O class does depends on the disk's scheduler: `mq-deadline` and `bfq` honour it,
+and serve an idle request that has waited long enough, so a busy service does not stop a
+build; `none` ignores it, so `deploy/install.sh` puts each disk under the data and work
+folders that is at `none` at `mq-deadline` (`set_io_scheduler`, and a udev rule for every
+boot; [Linux playbook](playbooks/linux.md#the-disks-io-scheduler)). The class covers a job's
+reads and its own synchronous writes, not the pages the kernel writes back later from its
+cache, which is why the install script also sets the kernel's writeback and swap settings
+([Linux playbook](playbooks/linux.md#the-kernels-writeback-and-swap-settings)), and why the
+jobs have a cgroup of their own.
+
+**The jobs' cgroup.** Where the unit delegates the service's cgroup to it (`Delegate=yes`,
+and `SIGIL_FACTORY_JOB_CGROUP=delegated` in its environment, which is what asks for it: a
+developer's `npm start` shares a cgroup with the terminal, and must not move it),
+`setUpJobCgroup` (`workspace/job-cgroup-setup.ts`) runs in `index.ts` before anything starts
+a process. It reads the service's cgroup from `/proc/self/cgroup` (cgroup v2's `0::` line),
+checks that it may write its `cgroup.procs` and `cgroup.subtree_control`, makes `service` and
+`jobs` under it, moves the service's processes into `service` (a cgroup that shares out a
+controller may hold no process of its own), switches on the `memory` and `io` controllers for
+the two, and writes the jobs' `memory.high` and `io.prio.class` (`jobCgroupPlan` in
+`workspace/job-cgroup.ts`, pure: the machine's memory less a quarter of it, from 1 to 4 GB,
+and `idle`). Not the `cpu` controller: with it the jobs would be weighed against the service
+as one group, and their niceness would count only among themselves. What it could not do is
+in its outcome, which `index.ts` logs (`jobCgroupWords`); with no cgroup, job processes stay
+in the service's. `useJobCgroup` hands the jobs' `cgroup.procs` to `jobPriorityTools`, and
+`lowPriorityArgv` then puts `/bin/sh -c '{ echo $$ > "$0"; } 2>/dev/null; exec "$@"'
+<cgroup.procs>` before `nice`: the shell writes its own process id there and execs the rest
+of the chain, so the command keeps that process id and nothing of it runs outside the
+cgroup. A write the kernel refuses leaves the process where it was. Tested against stand-in
+files (`job-cgroup-setup.test.ts`, `job-cgroup-setup.integration.test.ts`); not yet seen on
+a server.
+
 ## Time limits on Azure DevOps and git
 
 - **Azure DevOps.** `AdoClient` gives each attempt of a request `timeoutMs` (default
@@ -3352,6 +3448,18 @@ and never change.
   file that was skipped, with why (type, size, total, count, not found, no permission, another
   project's Wiki, or a failure with what Azure DevOps said). With nothing to fetch the section
   is left out. A failure never stops the stage.
+- **A PDF** is read as text. The prompts of the stages whose agent runs any shell command
+  (`OPEN_SHELL_STAGES`: implement, fix, address, test) say how, in one bullet of their "How to
+  work": `pdftotext -layout <file> -`, with `pdfinfo <file>` for the page count so that a long
+  one is read a few pages at a time (`-f`, `-l`); pypdf from `python3` where pdftotext is
+  missing or gives no text; and the Read tool for a PDF of scanned pages. The other stages,
+  with no shell or only read-only git commands, read a PDF with the Read tool, which the
+  section names ("images and PDFs included, unless your instructions give another way"); no
+  PDF tool is named to them, as they could not run it. On Debian and Ubuntu `deploy/install.sh`
+  installs poppler-utils, qpdf and python3-pypdf ([The PDF tools](playbooks/linux.md#the-pdf-tools));
+  the sandbox needs nothing for them: `/usr` is not among what `sandboxRules` closes, and the
+  job's reference folder is in its `allowRead`. Nothing is converted ahead of the agent: the
+  folder keeps the PDF as it was fetched.
 - **Read, never changed:** the agent's file tools get `Edit` deny rules for the folder
   (`referenceFolderRules`), and its sandbox reads it inside the closed `references` and may
   not write it (`sandboxRules`). Every other job's reference folder is closed to it. The
@@ -4004,13 +4112,31 @@ and the agent, and sets the result as the workspace's `cache` (`JobCache`: key, 
   (`agentSettings`), the setup and verification commands' (`commandSandboxConfig`) and the
   holdout commands' (`holdoutCommandSandboxConfig`) all have it. `caches/` stays in `denyRead`,
   so the rest of the cache and every other repo's stay closed. A `copy` path is copied
-  (`fs.cp`, recursive, links kept as they are) into the same path in the job's home folder or
+  (recursive, links kept as they are, times kept; below) into the same path in the job's home folder or
   workspace, removed with them; a path copied into the workspace is first added to the clone's
   `info/exclude` (`excludeCacheCopies`, under its own heading), so it is never committed. A path
   the cache does not have is left out and named. A job of a stage that changes code
   (`changesCode`: implement, fix, address and test) is given the build output too (story 653): each
   output folder is copied from `.build-output/<path>` to `<path>` in the workspace, with its
-  times (`preserveTimestamps`), after the copy paths, and kept out of commits as they are.
+  times, after the copy paths, and kept out of commits as they are.
+- **How it is copied** (bug 735). A Rust repo's build output can be 15 GB, and the copy was made
+  with `fs.cp` inside the service: every byte read and written on a slow disk, its page cache
+  evicting the service's memory, and Node.js's thread pool, which also looks up host names and
+  reads the dashboard's files, taken up by it. The dashboard stopped answering and Azure
+  DevOps' queries timed out while one job started. On Linux `jobCacheFiles.copy` now runs
+  `cp -R --no-dereference --preserve=mode,timestamps,links --reflink=auto -T -- <from> <to>` in a
+  process started as a job's are (`lowPriorityArgv`: niceness 10, the idle I/O class, and the
+  jobs' cgroup where there is one), and waits for it; a `cp` that fails fails the copy with the
+  end of what it said. `--reflink=auto` clones each file where the file system can (XFS made
+  with `reflink=1`, the default of `mkfs.xfs` since xfsprogs 5.1, and btrfs): the copy shares
+  the cache's blocks until either changes, and takes a moment whatever its size. On ext4 it is
+  still every byte. Elsewhere, or where there is no `cp`, `fs.cp` copies with
+  `COPYFILE_FICLONE`, which clones where it can too (APFS on macOS). Before the first copy,
+  `canClone` asks once whether the work folder clones files: it writes a file in the repo's
+  caches folder, clones it with `COPYFILE_FICLONE_FORCE` into the workspaces folder, which
+  fails rather than copy where cloning cannot be done, and removes both. The answer is the
+  record's `cloned`; the log line and the transcript say "cloned" or "byte by byte", with how
+  long the copies took.
 - **`$CACHE`** is the cache's folder in the job's places (`jobPlaces`), for the agent and the
   commands alike.
 - **A work item that allows new dependencies** (story 667). A job reads the cache read-only, and
@@ -4045,7 +4171,7 @@ and the agent, and sets the result as the workspace's `cache` (`JobCache`: key, 
   and to say first in its answer that the work item needs `factory:allow-dependencies` and a
   rerun. A cold job is not given it.
 - **Recorded** as a `warm-cache` event of the job (`recordCache`): the key, or null and why it
-  started cold, how long the copies took, the build output folders copied (`buildOutput`), the
+  started cold, how long the copies took and whether they were clones (`cloned`), the build output folders copied (`buildOutput`), the
   paths missing, and `readOnly: false` where no
   sandbox runs, since nothing then keeps the read paths read-only. The job's transcript shows
   it. A cache that cannot be given (a copy that fails) is logged, and the job starts cold.
@@ -4405,14 +4531,14 @@ child task, no finding. The worker then does what it does for any failure (`fact
 and its failure comment, or for an automatic review its own failure comment), a
 `factory:auto` chain stops, and the answer stays in the transcript's `result` event.
 
-An automatic review of a safety-critical repo posts every finding (`automaticReviewFindings`
-in `stages/review.ts`) and reports them as a review someone asked for does (`reviewReport`),
-under the lead `automaticReviewLead` gives it with `everyFinding`. The worker adds
-`automaticReviewQueuedNote(safetyCritical)` (`orchestrator/automatic-review.ts`) to the
+Every review of a safety-critical repo posts every finding (`postBar` in `stages/review.ts`
+gives `everyFinding`), and `reviewedLead` says so. The worker adds
+`automaticReviewQueuedNote(reviewPostSeverity, safetyCritical)` (`orchestrator/automatic-review.ts`) to the
 implement comment, from the implement job's settings; the review job reads its own. A review
 that cannot be read as a list of findings is still kept off the pull request. The job's
-detail in the API carries `safetyCritical` from the settings kept with the job, for the
-sentence on the job's page (`startedBy` in `apps/web/src/format.ts`).
+detail in the API carries `safetyCritical` and `reviewPostSeverity` from the settings kept with
+the job, for the sentence on the job's page (`startedBy` in `apps/web/src/format.ts`, from
+`reviewPostsSentence` in the shared package).
 
 **`factory:auto`.** With `allowFactoryAuto` off for a repo, `Intake.consider` refuses a trigger
 on an item that carries `factory:auto`, once the tag's adder is allowed and the repo is known,

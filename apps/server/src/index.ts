@@ -24,6 +24,9 @@ import { SlackPresses } from './notify/slack-presses.js';
 import { RetentionRunner } from './retention/runner.js';
 import { scheduleRetention } from './retention/schedule.js';
 import { removeOldWorkFolders } from './workspace/old-folders.js';
+import { jobCgroupWords } from './workspace/job-cgroup.js';
+import { setUpJobCgroup } from './workspace/job-cgroup-setup.js';
+import { useJobCgroup } from './workspace/shell.js';
 
 async function main(): Promise<void> {
   let config;
@@ -38,6 +41,11 @@ async function main(): Promise<void> {
   }
 
   const logger = createLogger(config.logLevel);
+  // Before anything starts a process: where the unit delegates the service's cgroup to it, job processes get one of their own (bug 699).
+  const jobCgroup = await setUpJobCgroup({ requested: config.jobCgroup === 'delegated' });
+  useJobCgroup(jobCgroup.kind === 'set-up' ? jobCgroup.procs : null);
+  const cgroupProblem = jobCgroup.kind === 'unavailable' || (jobCgroup.kind === 'set-up' && jobCgroup.problems.length > 0);
+  logger[cgroupProblem ? 'warn' : 'info']({ jobCgroup }, jobCgroupWords(jobCgroup));
   const { db, close } = await openDatabase(config.databasePath);
   logger.info({ databasePath: config.databasePath }, 'database ready');
   // Before any job is claimed: older versions kept clones and workspaces in the data folder, where the agent must not work.

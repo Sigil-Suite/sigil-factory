@@ -61,6 +61,7 @@ import { featurePlanTypeMissingError, readBuildOrder } from '../orchestrator/fea
 import { addUsage, buildOrderCorrection, buildOrderFailedError, buildOrderInput } from './feature-planning.js';
 import { withFactorySection } from './prompt-sections.js';
 import { loadFeaturePlan, loadFeatureRefine, loadFeatureReview, loadFeatureStory, loadFeatureStoryStep, loadFixConflicts, loadStoryPlanCheck, loadIndependentTest, loadSafetyImpact, loadStagePrompt, loadWarmCache, renderTask, type StagePrompt } from './prompts.js';
+import { postBar, withReviewBar } from './review.js';
 import { NO_RESULT_ERROR } from './publish.js';
 import { commandSandboxOutcome, runCommands } from './publishing.js';
 import { checkoutError, missingPullRequestError, modelNotExactRefusal, noSandboxError, notFactoryPullRequestError, setupFailedError, verificationRequiredRefusal } from './refusals.js';
@@ -355,11 +356,11 @@ export class FactoryStageRunner implements StageRunner {
       ? stagePrompt
       : part?.role === 'pull-request' && stage === 'review'
         ? // The review of the whole Feature, on its pull request into the default branch: do the stories fit together, is the goal met.
-          withFactorySection(stagePrompt, 'feature-review', (this.deps.featureReview ?? loadFeatureReview)())
+          withFactorySection(stagePrompt, 'feature-review', withReviewBar((this.deps.featureReview ?? loadFeatureReview)(), postBar(settings.values)))
         : part?.role === 'story'
         ? withFactorySection(stagePrompt, 'feature', (this.deps.featureStory ?? loadFeatureStory)())
         : build?.step === 'plan' || build?.step === 'review'
-          ? withFactorySection(stagePrompt, `feature-story-${build.step}`, (this.deps.featureStoryStep ?? loadFeatureStoryStep)(build.step))
+          ? withFactorySection(stagePrompt, `feature-story-${build.step}`, withReviewBar((this.deps.featureStoryStep ?? loadFeatureStoryStep)(build.step), build.step === 'review' ? postBar(settings.values) : null))
           : stagePrompt;
     if (!isStage(stage) || !basePrompt) {
       return { status: 'failed', error: `The ${stage} stage is not available: it has no prompt.` };

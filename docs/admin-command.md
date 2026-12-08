@@ -124,6 +124,15 @@ default) or ready for review, for the whole factory, and
 pull request that already exists is left as it is. `overrides <project> [repo]` shows it as
 `prOpenAs`. See [Draft or ready for review](using-the-factory.md#draft-or-ready-for-review).
 
+`review-post-severity <high|medium|low>` sets the lowest severity a review posts as a thread of
+its own on the pull request (high by default), for the whole factory, and
+`override <project> <repo|-> review-post-severity <high|medium|low|inherit>` for one project or
+repo. It applies to every review: an automatic one, the review of a whole Feature, and one
+asked for with `factory:review`. Findings below it are counted and listed in the review's
+summary on the work item only. In a Feature run, and under `factory:auto`, a pull request goes
+back for an address round while a finding at or above it is open. `overrides <project> [repo]`
+shows it as `reviewPostSeverity`. See [Which findings a review posts](using-the-factory.md#which-findings-a-review-posts).
+
 `fix-and-address-rounds <0-20>` sets how many address or fix rounds a story's pull request
 is given in a Feature run's implement before the story counts as stuck (4 by default), for
 the whole factory, and `override <project> <repo|-> fix-and-address-rounds <0-20|inherit>` for
@@ -142,7 +151,7 @@ A Feature's Plan can say otherwise. See [A stuck story](using-the-factory.md#a-s
 (off by default), for the whole factory, and
 `override <project> <repo|-> safety-critical <on|off|inherit>` for one project or repo. On, a
 plan or a review whose answer has no such section fails its job and nothing of it is posted,
-and an automatic review posts every finding. `overrides <project> [repo]` shows it as
+and every review posts every finding, whatever `review-post-severity` says. `overrides <project> [repo]` shows it as
 `safetyCritical`. See [Safety-critical repos](using-the-factory.md#safety-critical-repos).
 
 `status`'s `Work folder:` line adds "(on the same disk as the data folder: ...)" when the
@@ -678,7 +687,10 @@ Setup
   pr-open-as <draft|ready>            Whether the factory opens a pull request as a draft or ready for review
                                       (draft by default). One that already exists is left as it is
   auto-review <on|off>                Whether the factory reviews a pull request by itself as soon as implement
-                                      has opened or updated it, posting only high-severity findings (off by default)
+                                      has opened or updated it (off by default)
+  review-post-severity <high|medium|low>
+                                      The lowest severity a review posts as a thread on the pull request, and that sends
+                                      a pull request back for an address round in a Feature run (high by default)
   auto-address <on|off>               Whether a reviewer's "Waiting for author" vote on a pull request the factory
                                       opened starts an address job by itself (off by default)
   auto-fix-conflicts <on|off>         Whether a pull request the factory opened that conflicts with the branch it
@@ -689,8 +701,8 @@ Setup
                                       before the story counts as stuck, from 0 to 5 (1 by default)
   stuck-action <stop|skip>            In a Feature run, whether a story still stuck after its retries stops the run or
                                       is skipped with the stories that depend on it (stop by default)
-  safety-critical <on|off>            Whether plans and reviews must have a Safety impact section, and an automatic
-                                      review posts every finding (off by default)
+  safety-critical <on|off>            Whether plans and reviews must have a Safety impact section, and every review
+                                      posts every finding (off by default)
   protected-paths <pattern,pattern,...|none>
                                       Path patterns the factory never commits a change to, comma separated, or
                                       "none" (none by default). A change touching one fails the job
@@ -724,7 +736,7 @@ Setup
                                       not inherit. Settings: allow-anyone, allowed-users (comma separated),
                                       jobs-at-once, max-cost-per-job, daily-cost-cap (dollars or none),
                                       plan-approval-override, allow-factory-auto, plan-tasks, plan-work-item-type,
-                                      plan-fallback-to-task, pr-reviewer, pr-open-as, auto-review, auto-address,
+                                      plan-fallback-to-task, pr-reviewer, pr-open-as, auto-review, review-post-severity, auto-address,
                                       auto-fix-conflicts, fix-and-address-rounds, stuck-retries, stuck-action, safety-critical,
                                       protected-paths, watched-paths,
                                       require-verification, dependency-files, refuse-new-dependencies, allowed-hosts,

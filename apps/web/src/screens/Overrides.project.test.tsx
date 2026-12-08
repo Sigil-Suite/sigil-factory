@@ -39,10 +39,11 @@ describe('OverridesEditor', () => {
     });
 
     it('words the inherited value by what the factory has set', async () => {
-      await open('project', settings({ allowAnyone: true, maxCostPerJobUsd: null, dailyCostCapUsd: 80, planApproval: true, planTasks: true, autoReview: true, autoAddress: true, prReviewer: 'required', prOpenAs: 'ready' }));
+      await open('project', settings({ allowAnyone: true, maxCostPerJobUsd: null, dailyCostCapUsd: 80, planApproval: true, planTasks: true, autoReview: true, reviewPostSeverity: 'medium', autoAddress: true, prReviewer: 'required', prOpenAs: 'ready' }));
 
       expect(await chosen('Draft or ready pull request')).toBe('Same as the factory: open pull requests ready for review');
       expect(await chosen('Automatic review of a new pull request')).toBe('Same as the factory: reviewing pull requests automatically');
+      expect(await chosen('Reviews post findings from')).toBe('Same as the factory: medium severity and higher');
       expect(await chosen('Automatic address on a Waiting for author vote')).toBe('Same as the factory: addressing on a Waiting for author vote');
       expect(await chosen('Whose tags start a job')).toBe('Same as the factory: anyone in the organization');
       expect(await chosen('Most one job may cost')).toBe('Same as the factory: no limit');
@@ -86,6 +87,8 @@ describe('OverridesEditor', () => {
       ['Draft or ready pull request', 'Open pull requests ready for review', { prOpenAs: 'ready' }],
       ['Automatic review of a new pull request', 'Review pull requests automatically', { autoReview: true }],
       ['Automatic review of a new pull request', 'Review only when someone asks', { autoReview: false }],
+      ['Reviews post findings from', 'Medium severity and higher', { reviewPostSeverity: 'medium' }],
+      ['Reviews post findings from', 'Low: every finding', { reviewPostSeverity: 'low' }],
       ['Automatic address on a Waiting for author vote', 'Address on a Waiting for author vote', { autoAddress: true }],
       ['Automatic address on a Waiting for author vote', 'Address only when someone asks', { autoAddress: false }],
       ['Fix conflicts automatically', 'Fix a conflicted pull request by itself', { autoFixConflicts: true }],
@@ -118,6 +121,7 @@ describe('OverridesEditor', () => {
       ["Work item's owner as pull request reviewer", { prReviewer: 'optional' }, { prReviewer: 'inherit' }],
       ['Draft or ready pull request', { prOpenAs: 'ready' }, { prOpenAs: 'inherit' }],
       ['Automatic review of a new pull request', { autoReview: true }, { autoReview: 'inherit' }],
+      ['Reviews post findings from', { reviewPostSeverity: 'low' }, { reviewPostSeverity: 'inherit' }],
       ['Automatic address on a Waiting for author vote', { autoAddress: true }, { autoAddress: 'inherit' }],
       ['Fix conflicts automatically', { autoFixConflicts: false }, { autoFixConflicts: 'inherit' }],
       ['A job failed', { notifyEvents: { 'job-failed': false } }, { notifyEvents: { 'job-failed': 'inherit' } }],

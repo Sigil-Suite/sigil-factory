@@ -5,6 +5,7 @@ import { z } from 'zod/mini';
 import type { AuditAction } from './audit-actions.js';
 import { DEFAULT_ALLOWED_HOSTS, hostProblem, MAX_ALLOWED_HOSTS, tidyHost } from './hosts.js';
 import { DEFAULT_DEPENDENCY_FILES, DEFAULT_WATCHED_PATHS, MAX_PATH_PATTERNS, pathPatternProblem, tidyPathPattern } from './path-patterns.js';
+import { findingsFrom, REVIEW_SEVERITIES } from './review-severity.js';
 import { DEFAULT_REQUIREMENT_TYPES, MAX_REQUIREMENT_TYPES, tidyTypePattern, typePatternProblem } from './work-items.js';
 
 /**
@@ -423,16 +424,31 @@ export const SIMPLE_SETTINGS = {
     on: { option: 'Review pull requests automatically', inherited: 'reviewing pull requests automatically' },
     off: { option: 'Review only when someone asks', inherited: 'reviewing only when someone asks' },
     widens: true,
-    help: 'An automatic review starts as soon as implement has opened or updated a pull request, and posts only high-severity findings, or every finding where Safety-critical is on. Each one is a job of its own, so it counts toward the spending limits.',
+    help: 'An automatic review starts as soon as implement has opened or updated a pull request, and posts the findings that Reviews post findings from lets through, as any review does. Each one is a job of its own, so it counts toward the spending limits.',
     group: 'Plans and pull requests',
     stored: 'auto-review',
     command: 'auto-review',
-    usage: ['Whether the factory reviews a pull request by itself as soon as implement', 'has opened or updated it, posting only high-severity findings (off by default)'],
+    usage: ['Whether the factory reviews a pull request by itself as soon as implement', 'has opened or updated it (off by default)'],
     audit: switchAudit('settings.auto-review', 'automatic review', 'enabled'),
     said: (on) =>
       on
-        ? 'The factory now reviews a pull request by itself as soon as implement has opened or updated it, and posts only high-severity findings. Each one is a job of its own and counts toward the spending limits.'
+        ? 'The factory now reviews a pull request by itself as soon as implement has opened or updated it, and posts the findings review-post-severity lets through. Each one is a job of its own and counts toward the spending limits.'
         : 'The factory no longer reviews pull requests by itself. A review starts when someone adds factory:review.',
+  }),
+  reviewPostSeverity: choice(REVIEW_SEVERITIES, {
+    default: 'high',
+    label: 'Reviews post findings from',
+    options: { high: 'High severity only', medium: 'Medium severity and higher', low: 'Low: every finding' },
+    help: "The lowest severity a review posts as a thread of its own on the pull request: an automatic review, the review of a whole Feature, and a review someone asks for with `factory:review` alike. Findings below it are held back: the review's summary on the work item counts them by severity and lists them, and posts none of them. Where Safety-critical is on, every finding is posted whatever this says. The same bar decides when a pull request goes back for an address round: in a Feature run, a story's pull request goes back while a finding at or above it is open, and so does a Feature's pull request under `factory:auto`.",
+    group: 'Plans and pull requests',
+    stored: 'review-post-severity',
+    command: 'review-post-severity',
+    usage: ['The lowest severity a review posts as a thread on the pull request, and that sends', 'a pull request back for an address round in a Feature run (high by default)'],
+    audit: { action: 'settings.review-post-severity', target: (from) => `reviews post findings from ${from}`, detail: (from) => ({ from }) },
+    said: (from) =>
+      from === 'low'
+        ? 'Reviews now post every finding as a thread on the pull request, and any finding sends a pull request in a Feature run back for an address round.'
+        : `Reviews now post only ${findingsFrom(2, from)} as threads on the pull request, and list the rest in their summary; those findings, and no others, send a pull request in a Feature run back for an address round.`,
   }),
   pipelineWaitMinutes: count({
     default: 10,
@@ -491,7 +507,7 @@ export const SIMPLE_SETTINGS = {
     max: 20,
     unit: 'rounds',
     label: 'Fix and address rounds',
-    help: "In a Feature run, how many times a story's pull request may go back for an address job (for high-severity findings, or acceptance criteria the review found unmet) or a fix job (for a conflict with the Feature branch) before the story counts as stuck. Each round is reviewed again. 0 merges a story only when its first review clears the bar. On a Feature tagged `factory:auto`, it is also how many fix (for a failed pipeline run) and address (for high-severity findings) rounds the Feature's pull request into the default branch is given before the run stops and its owner is told.",
+    help: "In a Feature run, how many times a story's pull request may go back for an address job (for findings at or above Reviews post findings from, or acceptance criteria the review found unmet) or a fix job (for a conflict with the Feature branch) before the story counts as stuck. Each round is reviewed again. 0 merges a story only when its first review clears the bar. On a Feature tagged `factory:auto`, it is also how many fix (for a failed pipeline run) and address (for findings at or above Reviews post findings from) rounds the Feature's pull request into the default branch is given before the run stops and its owner is told.",
     group: 'Plans and pull requests',
     stored: 'fix-and-address-rounds',
     command: 'fix-and-address-rounds',
@@ -540,16 +556,16 @@ export const SIMPLE_SETTINGS = {
     on: { option: 'Require a safety impact section in plans and reviews', inherited: 'requiring a safety impact section in plans and reviews' },
     off: { option: 'Plan and review as usual', inherited: 'planning and reviewing as usual' },
     widens: false,
-    help: 'On, the plan and the review are told to write a Safety impact section: what the change could affect, the units and the coordinate and sign conventions involved, the timing, concurrency or interlock behaviour it touches and the hazards to re-examine, or that there is none and why. A plan or a review without that section fails its job, and nothing of it is posted. An automatic review then posts every finding, not only the high-severity ones. The section is a draft for a person to judge, not the team\'s risk analysis.',
+    help: 'On, the plan and the review are told to write a Safety impact section: what the change could affect, the units and the coordinate and sign conventions involved, the timing, concurrency or interlock behaviour it touches and the hazards to re-examine, or that there is none and why. A plan or a review without that section fails its job, and nothing of it is posted. Every review then posts every finding, whatever Reviews post findings from says; only those at or above it send a pull request back for an address round. The section is a draft for a person to judge, not the team\'s risk analysis.',
     group: 'Plans and pull requests',
     stored: 'safety-critical',
     command: 'safety-critical',
-    usage: ['Whether plans and reviews must have a Safety impact section, and an automatic', 'review posts every finding (off by default)'],
+    usage: ['Whether plans and reviews must have a Safety impact section, and every review', 'posts every finding (off by default)'],
     audit: switchAudit('settings.safety-critical', 'safety-critical', 'critical'),
     said: (on) =>
       on
-        ? 'Plans and reviews must now have a Safety impact section, or their job fails and nothing is posted. An automatic review posts every finding.'
-        : 'Plans and reviews are written as before, with no Safety impact section, and an automatic review posts only high-severity findings.',
+        ? 'Plans and reviews must now have a Safety impact section, or their job fails and nothing is posted. Every review posts every finding.'
+        : 'Plans and reviews are written as before, with no Safety impact section, and a review posts the findings review-post-severity lets through.',
   }),
   relatedWorkItems: count({
     default: 10,

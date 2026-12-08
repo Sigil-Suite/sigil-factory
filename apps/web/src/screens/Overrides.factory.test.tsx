@@ -39,6 +39,7 @@ describe('OverridesEditor', () => {
       expect(await chosen("Work item's owner as pull request reviewer")).toBe('Do not add a reviewer');
       expect(await chosen('Draft or ready pull request')).toBe('Open pull requests as drafts');
       expect(await chosen('Automatic review of a new pull request')).toBe('Review only when someone asks');
+      expect(await chosen('Reviews post findings from')).toBe('High severity only');
       expect(await chosen('Automatic address on a Waiting for author vote')).toBe('Address only when someone asks');
       expect(await chosen('Review')).toBe('A model ID');
       expect(screen.getByLabelText('Review: A model ID')).toHaveProperty('value', 'claude-opus-5-5');
@@ -76,6 +77,7 @@ describe('OverridesEditor', () => {
       expect(await options("Work item's owner as pull request reviewer")).toEqual(['Do not add a reviewer', 'Optional reviewer', 'Required reviewer']);
       expect(await options('Draft or ready pull request')).toEqual(['Open pull requests as drafts', 'Open pull requests ready for review']);
       expect(await options('Automatic review of a new pull request')).toEqual(['Review pull requests automatically', 'Review only when someone asks']);
+      expect(await options('Reviews post findings from')).toEqual(['High severity only', 'Medium severity and higher', 'Low: every finding']);
       expect(await options('Automatic address on a Waiting for author vote')).toEqual(['Address on a Waiting for author vote', 'Address only when someone asks']);
       expect(await options('Plan')).toEqual(['The default, claude-sonnet-5-5', 'A model ID']);
       expect(await options('A credential expires within two weeks, or has expired')).toEqual(['Send', 'Do not send']);
@@ -94,6 +96,8 @@ describe('OverridesEditor', () => {
       ["Work item's owner as pull request reviewer", 'Required reviewer', { prReviewer: 'required' }, { prReviewer: 'required' }],
       ['Draft or ready pull request', 'Open pull requests ready for review', { prOpenAs: 'ready' }, { prOpenAs: 'ready' }],
       ['Automatic review of a new pull request', 'Review pull requests automatically', { autoReview: true }, { autoReview: true }],
+      ['Reviews post findings from', 'Medium severity and higher', { reviewPostSeverity: 'medium' }, { reviewPostSeverity: 'medium' }],
+      ['Reviews post findings from', 'Low: every finding', { reviewPostSeverity: 'low' }, { reviewPostSeverity: 'low' }],
       ['Automatic address on a Waiting for author vote', 'Address on a Waiting for author vote', { autoAddress: true }, { autoAddress: true }],
       ['Fix conflicts automatically', 'Fix a conflict only when someone asks', { autoFixConflicts: false }, { autoFixConflicts: false }],
       ['A job was cancelled', 'Send', { notifyEvents: { 'job-cancelled': true } }, { notifyEvents: { 'job-failed': true, 'job-needs-review': true, 'job-cancelled': true, 'credential-expiring': true } }],
@@ -201,6 +205,20 @@ describe('OverridesEditor', () => {
       expect(await chosen('Automatic address on a Waiting for author vote')).toBe('Address only when someone asks');
     });
 
+    it('puts the lowest severity a review posts next to Automatic review, and keeps it as it was when the server refuses it', async () => {
+      const { user } = await openFactory(settings(), { [OVERRIDES]: refuse(400, 'reviewPostSeverity must be one of high, medium or low.') });
+
+      expect(sectionOf('Reviews post findings from')).toBe(sectionOf('Automatic review of a new pull request'));
+      await goTo(sectionOf('Reviews post findings from'));
+      const groups = screen.getAllByRole('group');
+      expect(groups.indexOf(screen.getByRole('group', { name: 'Reviews post findings from' }))).toBe(groups.indexOf(screen.getByRole('group', { name: 'Automatic review of a new pull request' })) + 1);
+
+      await user.selectOptions(await row('Reviews post findings from'), 'Low: every finding');
+
+      expect((await screen.findByRole('alert')).textContent).toBe('reviewPostSeverity must be one of high, medium or low.');
+      expect(await chosen('Reviews post findings from')).toBe('High severity only');
+    });
+
     it('shows the reason when the server refuses a list, and keeps what was typed', async () => {
       const { user } = await openFactory(settings(), { [OVERRIDES]: refuse(400, 'allowedUsers must be a list of sign-in names.') });
       await openRow('Whose tags start a job');
@@ -222,7 +240,7 @@ describe('OverridesEditor', () => {
       expect(rowOf('Draft or ready pull request').getByText('Default')).toBeTruthy();
       await goTo('spending');
       expect(rowOf('Most one job may cost').getByText('$5.00')).toBeTruthy();
-      for (const label of ['Whose tags start a job', 'Most one job may cost', 'Most all jobs may cost per day (UTC)', 'Plan approval override', 'Child tasks from a plan', "Work item's owner as pull request reviewer", 'Draft or ready pull request', 'Automatic review of a new pull request', 'Automatic address on a Waiting for author vote', 'Plan', 'Review', 'A job failed', 'A credential expires within two weeks, or has expired']) {
+      for (const label of ['Whose tags start a job', 'Most one job may cost', 'Most all jobs may cost per day (UTC)', 'Plan approval override', 'Child tasks from a plan', "Work item's owner as pull request reviewer", 'Draft or ready pull request', 'Automatic review of a new pull request', 'Reviews post findings from', 'Automatic address on a Waiting for author vote', 'Plan', 'Review', 'A job failed', 'A credential expires within two weeks, or has expired']) {
         await goTo(sectionOf(label));
         expect(held(change(label)), label).toEqual([true, ROLE_REFUSALS.admin]);
         await user.click(change(label));

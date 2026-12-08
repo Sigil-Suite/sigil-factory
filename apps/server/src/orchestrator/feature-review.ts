@@ -85,9 +85,9 @@ export const featurePullRequestTitle = (featureId: number, title: string): strin
 export type FeatureReviewAskedBy = 'implement' | 'person';
 
 /**
- * Whether the review of the whole Feature is automatic, posting only its high-severity findings
- * as threads. Only the one implement starts is: a review a person asks for posts every finding,
- * as on a single work item, so that `factory:address` has threads to answer (bug 702).
+ * Whether the review of the whole Feature is automatic: it never posts a whole review, and its
+ * comment is headed as the factory's own. Only the one implement starts is. Either posts the findings
+ * `reviewPostSeverity` lets through as threads, so that `factory:address` has threads to answer.
  */
 export const featureReviewIsAutomatic = (askedBy: FeatureReviewAskedBy): boolean => askedBy === 'implement';
 

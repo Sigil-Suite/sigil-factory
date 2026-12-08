@@ -25,6 +25,12 @@ KillMode=control-group
 # that process dies, and its job fails saying so. systemd's default, stop, would stop the whole
 # service, cancelling every other running job with it.
 OOMPolicy=continue
+# The service's cgroup is delegated to it, so that it can keep a job's processes in a cgroup of
+# their own under it, with a memory limit and the idle I/O class: a build's page cache and disk
+# writes then give way to the service's own, and the service keeps answering (bug 699). The
+# service makes that cgroup as it starts (see "The jobs' cgroup" in the Linux playbook).
+Delegate=yes
+Environment=SIGIL_FACTORY_JOB_CGROUP=delegated
 
 # The service and the agents it starts may write only to the data folder and the work
 # folder (repo clones and job workspaces). install.sh creates both; a path named here that
@@ -36,7 +42,9 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelModules=yes
-ProtectControlGroups=yes
+# Not ProtectControlGroups=yes: it mounts /sys/fs/cgroup read-only, and the service could not
+# then make the jobs' cgroup in the one it is delegated (Delegate= above). The service's user
+# can write only that cgroup and those under it.
 ProtectClock=yes
 # Not ProtectKernelTunables=, ProtectKernelLogs= or ProtectHostname=: the sandbox around the
 # agents' and the repo's commands (bubblewrap) mounts a fresh /proc for each command, and with

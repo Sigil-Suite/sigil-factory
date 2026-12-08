@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.1.0
+
+- **The service keeps answering while large builds run** (the known limit of 1.0.0). On
+  Linux a job's processes start at CPU niceness 10 and the idle I/O class, in a cgroup of
+  their own whose memory and disk writes give way to the service's (the unit now has
+  `Delegate=yes`, and no longer `ProtectControlGroups=yes`). `deploy/install.sh` gives each
+  disk under the data and work folders an I/O scheduler that honours those classes, by a udev
+  rule, and sets the kernel to write a build's output in small steps and to keep the
+  service's memory out of swap. The database commits without waiting for the disk each time,
+  which under WAL can lose the last moments of work to a power cut but never corrupts it. See
+  [the Linux playbook](docs/playbooks/linux.md#the-kernels-writeback-and-swap-settings).
+- **A job's warm cache is cloned where the disk can.** The copy of a repo's cache and build
+  output into a job's workspace runs as a job's processes do, at low priority, instead of
+  inside the service, and on XFS (made with `reflink=1`) or btrfs each file is a clone, made
+  at once. On ext4 every byte is still copied. The job's page says which, and how long it
+  took; [Disk for large builds](docs/installing.md#disk-for-large-builds) says how to give
+  the work folder a file system that clones.
+- **A job that reaches its turn limit says so.** It failed as "The agent stopped
+  unexpectedly"; it now says it reached the limit, with the turns it took against the stage's
+  limit, and asks for the work item to be split or narrowed before a retry.
+- **Reviews post findings from a severity you choose.** The setting Reviews post findings
+  from (`review-post-severity`: high, medium or low, high by default) applies to every
+  review, for the factory, a project or a repo. The findings below it are listed in the
+  review's summary. A safety-critical repo still posts every finding.
+- **PDF tools for the agents.** The installer adds poppler-utils, qpdf and pypdf, and the
+  agents read a PDF attached to a work item a page at a time. poppler-utils is under the
+  GPL, installed from the distribution as a separate program and run as a command, as
+  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says.
+- **A wiki on GitHub**, generated from the guides, with light and dark screenshots.
+
+**Known limit:** whether the service now keeps answering while one or two Rust jobs build on
+a small server with one slow disk has not yet been seen on a server. Until it has, the advice
+in [Disk for large builds](docs/installing.md#disk-for-large-builds) stands: a fast disk of
+its own for the work folder, with a file system that clones, and fewer jobs at once until the
+disk keeps up.
+
 ## 1.0.1
 
 - **A Claude Code plugin.** The work item skill installs from a marketplace, a small

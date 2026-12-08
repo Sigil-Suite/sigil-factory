@@ -1,7 +1,8 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 // Writes THIRD-PARTY-NOTICES.md: every package an installed factory runs with, and its licence,
-// read from package-lock.json. Packages used only to build and test are left out.
+// read from package-lock.json, and the system tools the Linux install script adds (`SYSTEM_TOOLS`).
+// Packages used only to build and test are left out.
 //
 //   node scripts/third-party-notices.mjs           writes the file
 //   node scripts/third-party-notices.mjs --check   fails when the file is not what would be written
@@ -26,6 +27,21 @@ const ELECTED = {
   // the owner approved it on 2026-11-26 (story 106).
   'node-forge': 'BSD-3-Clause',
 };
+
+/**
+ * The system tools `deploy/install.sh` installs on Debian and Ubuntu from the release's own
+ * packages, at the release's version, for the agents to run as commands. None is an npm package,
+ * linked into the factory or carried in its install package. Each licence is as the package's
+ * copyright file states it; one that is not a common permissive licence is listed in the first
+ * table too, with `note`.
+ */
+const SYSTEM_TOOLS = [
+  // GPL-2.0, approved by the owner on 8 December 2026 (story 730): a separate program, run as a command.
+  { name: 'poppler-utils', gives: 'pdftotext and pdfinfo, which read a PDF reference file', license: 'GPL-2.0', note: 'installed as a separate system tool, run as a command, not linked' },
+  { name: 'qpdf', gives: 'qpdf, which mends, splits and decrypts a PDF', license: 'Apache-2.0' },
+  { name: 'python3-pypdf', gives: 'pypdf, which reads a PDF from python3 where pdftotext gives no text', license: 'BSD-3-Clause' },
+];
+const otherTools = SYSTEM_TOOLS.filter((tool) => !PERMISSIVE.has(tool.license));
 
 /** The licences an SPDX expression offers a choice between: `(A OR B)` gives A and B, anything else only itself. */
 const alternatives = (expression) => {
@@ -64,17 +80,19 @@ const text = `# Third-party notices
 Sigil Factory is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). An installed
 factory also runs with the packages below, each under its own licence. The install scripts
 download them from the npm registry; the full text of each licence is in the package's own
-folder under \`node_modules\` once installed.
+folder under \`node_modules\` once installed. On Debian and Ubuntu its agents also run the
+[system tools](#system-tools) the install script adds from the release's own packages.
 
-This file is written by \`npm run notices\` from \`package-lock.json\`. Do not edit it by hand.
-Packages used only to build and test the factory are not listed.
+This file is written by \`npm run notices\` from \`package-lock.json\` and the list of system
+tools in \`scripts/third-party-notices.mjs\`. Do not edit it by hand. Packages used only to
+build and test the factory are not listed.
 
 ## Packages that are not under a common permissive licence
 
 ${
-  other.length === 0
+  other.length + otherTools.length === 0
     ? 'None.'
-    : `${table(other)}
+    : `${[table(other), ...otherTools.map((tool) => `| ${tool.name} (system tool) | the release's | ${tool.license}: ${tool.note} |`)].join('\n')}
 
 The Claude Agent SDK (\`@anthropic-ai/claude-agent-sdk\` and its per-platform packages) is not
 open source. Anthropic provides it under its own terms, which govern its use; this
@@ -93,6 +111,15 @@ Each is used under the licence named here, which the project has chosen from tho
 package offers (\`ELECTED\` in \`scripts/third-party-notices.mjs\`).`
 }
 
+## System tools
+
+\`deploy/install.sh\` installs these on Debian and Ubuntu with apt, at the version the release
+has, and adds them on an upgrade too. The agents run them as commands; none is linked into the
+factory or carried in its install package, and the other install scripts do not install them.
+The licence of each is in \`/usr/share/doc/<package>/copyright\` once installed.
+
+${['| Package | Gives | Licence |', '|---|---|---|', ...SYSTEM_TOOLS.map((tool) => `| ${tool.name} | ${tool.gives} | ${tool.note ? `${tool.license}: ${tool.note}` : tool.license} |`)].join('\n')}
+
 ## By licence
 
 ${['| Licence | Packages |', '|---|---|', ...[...counts].sort((one, other) => other[1] - one[1] || one[0].localeCompare(other[0], 'en')).map(([license, count]) => `| ${license} | ${count} |`)].join('\n')}
@@ -106,7 +133,7 @@ const sameLines = (one, other) => one.replace(/\r\n/g, '\n') === other.replace(/
 if (process.argv.includes('--check')) {
   const current = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
   if (!sameLines(current, text)) {
-    console.error('THIRD-PARTY-NOTICES.md does not match package-lock.json. Run `npm run notices` and commit the file.');
+    console.error('THIRD-PARTY-NOTICES.md does not match package-lock.json and the system tools. Run `npm run notices` and commit the file.');
     process.exit(1);
   }
 } else {

@@ -1,5 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
+import type { ReviewSeverity } from '@sigil-factory/shared';
 import type { JobSettings } from '../db/job-settings.js';
 import type { JobRow, JobWaitingFor } from '../db/schema.js';
 
@@ -384,6 +385,11 @@ export interface StoryStageResult {
     conflict: boolean;
     /** For the review of a whole Feature: what the pull request's pipeline made of the change (`pipelineVerdict`). Its findings are then the agent's alone. */
     pipeline?: 'failed' | 'passed' | 'unknown';
+    /**
+     * The lowest severity the review posted from (`reviewPostSeverity` as its job had it): the
+     * findings at or above it send the pull request back for an address round. High when left out.
+     */
+    postFrom?: ReviewSeverity;
   };
   /** A stage that changes code: the repo's verification commands passed, or the repo has none. */
   verification?: 'passed' | 'none';

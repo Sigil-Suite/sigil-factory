@@ -104,6 +104,34 @@ describe("a job's warm cache", () => {
     expect(await runGit(['status', '--porcelain', '--untracked-files=all'], { cwd: workspace.path })).toBe('');
   });
 
+  it('says whether the copies were clones, and leaves nothing of the probe behind (bug 735)', async () => {
+    const workspace = await workspaces.prepare({ jobId: 'job-6', ...TARGET });
+
+    const given = await caches.forJob(TARGET, WARM_UP, { id: 'job-6', home: workspace.home, workspace: workspace.path });
+
+    // Which it is depends on the machine's file system (a temporary folder on NTFS or ext4 cannot clone; on btrfs it can).
+    expect(given.record.cloned).toEqual(expect.any(Boolean));
+    const probes = (folder: string) => fs.readdirSync(folder).filter((name) => name.startsWith('.clone-probe-'));
+    expect(probes(repoCachesPath(workDir, TARGET.project, TARGET.repo))).toEqual([]);
+    expect(probes(path.dirname(workspace.path))).toEqual([]);
+  });
+
+  // Windows makes no symbolic link without Developer Mode; on Linux this runs the copy through cp.
+  it.skipIf(process.platform === 'win32')('copies a link in the build output as the link it is, not what it leads to', async () => {
+    const output = path.join(cache, '.build-output', 'target', 'debug');
+    fs.mkdirSync(output, { recursive: true });
+    fs.writeFileSync(path.join(output, 'app-0123'), 'built');
+    fs.symlinkSync('app-0123', path.join(output, 'app'));
+    const workspace = await workspaces.prepare({ jobId: 'job-7', ...TARGET });
+
+    await caches.forJob(TARGET, { ...WARM_UP, build: ['build'], outputs: ['target'] }, { id: 'job-7', home: workspace.home, workspace: workspace.path }, { buildOutput: true });
+
+    const link = path.join(workspace.path, 'target', 'debug', 'app');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(link)).toBe('app-0123');
+    expect(fs.readFileSync(link, 'utf8')).toBe('built');
+  });
+
   it("starts a job cold on a branch whose key files differ from the cache's commit, as a Feature branch after a story added a dependency (bug 701)", async () => {
     await runGit(['checkout', '-b', 'feature/1'], { cwd: origin });
     fs.writeFileSync(path.join(origin, 'package-lock.json'), '{ "packages": { "left-pad": {} } }\n');

@@ -1,6 +1,7 @@
 // @coverage pure
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
+import { atOrAbove, findingsFrom, type ReviewSeverity } from '@sigil-factory/shared';
 import { literalText } from '../stages/feedback.js';
 import { leftForPersonSaid } from './feature-implement.js';
 import { problemList } from './feature-plan.js';
@@ -150,11 +151,18 @@ export function withRefineChanged(plan: string, section: string | null | undefin
   return section ? `${plan.trimEnd()}\n\n${section}` : plan;
 }
 
-/** What the review of the whole Feature reported, as `factory:auto` acts on it: its findings (null when they could not be read), and what the pipeline made of the change. */
+/**
+ * What the review of the whole Feature reported, as `factory:auto` acts on it: its findings (null when they could not be read), what the pipeline
+ * made of the change, and the lowest severity it posted from (`reviewPostSeverity`; High when left out).
+ */
 export interface FeatureReviewReport {
-  findings: readonly { severity: 'high' | 'medium' | 'low' }[] | null;
+  findings: readonly { severity: ReviewSeverity }[] | null;
   pipeline?: 'failed' | 'passed' | 'unknown';
+  postFrom?: ReviewSeverity;
 }
+
+/** The lowest severity of finding that sends the Feature's pull request back for an address round: what the review posted from. */
+export const reviewBar = (review: Pick<FeatureReviewReport, 'postFrom'> | undefined): ReviewSeverity => review?.postFrom ?? 'high';
 
 /** What follows a job of the Feature's own on its pull request into the default branch, under `factory:auto`. */
 export type AfterFeatureJob =
@@ -170,7 +178,8 @@ export type AfterFeatureJob =
  * has succeeded (`phase`, `auto`: the Feature carries `factory:auto` and the repo allows it). A fix
  * or an address is followed by a review of the whole Feature again, except an address that changed
  * no file (`addressUnchanged`), which stops the run at once: it left the findings for a person. After a review, a failed
- * pipeline run starts fix, and else a high-severity finding starts address, each as one round while
+ * pipeline run starts fix, and else a finding at or above the severity the review posted from
+ * (`reviewPostSeverity`, `reviewBar`) starts address, each as one round while
  * the run has started fewer than `allowedRounds` (the setting `fixAndAddressRounds`); with the
  * rounds used up and a problem left, the run stops. A review with nothing to fix, or whose findings
  * could not be read, leaves the pull request to a person. Release notes, and every job without
@@ -191,8 +200,9 @@ export function afterFeatureJob(input: { phase: FeaturePhase; auto: boolean; rev
     return { action: 'wait' };
   }
   const failed = input.review.pipeline === 'failed';
-  const high = (input.review.findings ?? []).some((finding) => finding.severity === 'high');
-  if (!failed && !high) {
+  const from = reviewBar(input.review);
+  const found = (input.review.findings ?? []).some((finding) => atOrAbove(finding.severity, from));
+  if (!failed && !found) {
     return { action: 'wait' };
   }
   if (input.rounds >= input.allowedRounds) {
@@ -203,16 +213,19 @@ export function afterFeatureJob(input: { phase: FeaturePhase; auto: boolean; rev
 
 const roundsWord = (count: number) => (count === 1 ? 'round' : 'rounds');
 
+/** What is left once the rounds ran out on findings, in a line: said on the Feature and in the notice to its owner. */
+export const roundsOutFindings = (from: ReviewSeverity) => `the review of the whole Feature still leaves ${findingsFrom(2, from)} open`;
+
 /** What the Feature is told when `factory:auto` starts a fix or an address round on its pull request by itself. */
-export function autoRoundComment(name: string, input: { stage: 'fix' | 'address'; round: number; allowedRounds: number; pullRequestId: number }): string {
-  const why = input.stage === 'fix' ? "the pipeline run of the Feature's pull request failed" : 'the review of the whole Feature found high-severity problems';
+export function autoRoundComment(name: string, input: { stage: 'fix' | 'address'; round: number; allowedRounds: number; pullRequestId: number; from?: ReviewSeverity }): string {
+  const why = input.stage === 'fix' ? "the pipeline run of the Feature's pull request failed" : `the review of the whole Feature left ${findingsFrom(2, input.from ?? 'high')} open`;
   return `${literalText(name)} started **${input.stage}** on pull request ${input.pullRequestId} by itself, because ${why} and this Feature carries \`factory:auto\`: round ${input.round} of ${input.allowedRounds}. The Feature is reviewed again once it is done. Completing the pull request is left to a person.`;
 }
 
 /** What the Feature is told when `factory:auto` stops because the address job on its pull request changed no file: what it left for a person, and what a person can do. */
 export function addressLeftComment(name: string, input: { pullRequestId: number; pullRequestUrl: string; left: readonly { threadId: number; text: string }[] }): string {
   return [
-    `${literalText(name)} stopped the run of this Feature: on pull request ${input.pullRequestId}, the address job changed no file and left the review's high-severity findings for a person. A review of the same commit would find the same, so no further review or address round was run.`,
+    `${literalText(name)} stopped the run of this Feature: on pull request ${input.pullRequestId}, the address job changed no file and left the review's findings for a person. A review of the same commit would find the same, so no further review or address round was run.`,
     '',
     leftForPersonSaid(input),
     '',
@@ -221,8 +234,8 @@ export function addressLeftComment(name: string, input: { pullRequestId: number;
 }
 
 /** What the Feature is told when the fix and address rounds ran out with a problem left on its pull request: the run stops, and what a person can do. */
-export function roundsOutComment(name: string, input: { problem: 'failed-run' | 'findings'; rounds: number; pullRequestId: number }): string {
-  const left = input.problem === 'failed-run' ? 'its pipeline run still fails' : 'the review of the whole Feature still finds high-severity problems';
+export function roundsOutComment(name: string, input: { problem: 'failed-run' | 'findings'; rounds: number; pullRequestId: number; from?: ReviewSeverity }): string {
+  const left = input.problem === 'failed-run' ? 'its pipeline run still fails' : roundsOutFindings(input.from ?? 'high');
   const used = input.rounds === 0 ? 'The fix and address rounds are set to 0 for this repo, so none was started' : `${input.rounds} fix and address ${roundsWord(input.rounds)} did not settle it`;
   return [
     `${literalText(name)} stopped the run of this Feature: on pull request ${input.pullRequestId}, ${left}. ${used}.`,

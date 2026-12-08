@@ -23,6 +23,8 @@ import {
   type LogoTheme,
   type Overview,
   RETENTION_MINIMUM_DAYS,
+  REVIEW_SEVERITIES,
+  type ReviewSeverity,
   type RetentionPeriods,
   type RetentionRun,
   type RetentionView,
@@ -130,12 +132,19 @@ export function jobDetailView(job: JobRow, organizationUrl: string | null, maxCo
     rerun: job.feedbackComments === null ? null : { feedbackComments: job.feedbackComments, previousJobId: previousJobKept ? job.previousJobId : null },
     told: agentToldView(job, texts),
     safetyCritical: ranSafetyCritical(job),
+    reviewPostSeverity: ranReviewPostSeverity(job),
     holdoutOutputKept: job.holdoutOutput !== null,
   };
 }
 
 /** Whether the settings a job started with, as kept with it, had its repo safety-critical. A job with none kept was not. */
 const ranSafetyCritical = (job: Pick<JobRow, 'settings'>) => (job.settings?.values as { safetyCritical?: unknown } | undefined)?.safetyCritical === true;
+
+/** The lowest severity a review posts, by the settings a job started with, as kept with it: High for a job with none kept, or kept from before the setting. */
+const ranReviewPostSeverity = (job: Pick<JobRow, 'settings'>): ReviewSeverity => {
+  const from = (job.settings?.values as { reviewPostSeverity?: unknown } | undefined)?.reviewPostSeverity;
+  return REVIEW_SEVERITIES.includes(from as ReviewSeverity) ? (from as ReviewSeverity) : 'high';
+};
 
 export const jobEventView = (event: JobEventRow): JobEventView => ({ seq: event.seq, type: event.type, payload: event.payload, createdAt: event.createdAt });
 

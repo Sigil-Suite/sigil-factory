@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { addressLeftComment, afterFeatureJob, autoRoundComment, commentBody, featureAutoNext, featureTagsAfter, refineChangedSection, takesWrittenPlan, roundsOutComment, withRefineChanged, writtenPlanUnreadableComment } from './feature-auto.js';
+import { addressLeftComment, afterFeatureJob, autoRoundComment, commentBody, featureAutoNext, featureTagsAfter, refineChangedSection, reviewBar, takesWrittenPlan, roundsOutComment, roundsOutFindings, withRefineChanged, writtenPlanUnreadableComment } from './feature-auto.js';
 import { readBuildOrder } from './feature-plan.js';
 import { FEATURE_PHASES } from './feature-runs.js';
 
@@ -171,6 +171,16 @@ describe('afterFeatureJob', () => {
     expect(afterFeatureJob({ phase: 'review', auto: true, review: high, rounds: 0, allowedRounds: 0 })).toEqual({ action: 'stop', problem: 'findings', rounds: 0 });
   });
 
+  it('sends the pull request back for the findings at or above the severity the review posted from, High when it did not say (story 731)', () => {
+    expect(reviewBar(undefined)).toBe('high');
+    expect(reviewBar({})).toBe('high');
+    expect(reviewBar({ postFrom: 'low' })).toBe('low');
+    expect(after('review', { ...clean, postFrom: 'medium' })).toEqual({ action: 'queue', stage: 'address', round: true });
+    expect(after('review', { ...clean, postFrom: 'high' })).toEqual({ action: 'wait' });
+    expect(after('review', { findings: [{ severity: 'low' }], pipeline: 'passed', postFrom: 'medium' })).toEqual({ action: 'wait' });
+    expect(after('review', { findings: [{ severity: 'low' }], pipeline: 'passed', postFrom: 'low' }, 2)).toEqual({ action: 'stop', problem: 'findings', rounds: 2 });
+  });
+
   it('leaves the pull request to a person when the review found nothing to fix, could not be read, or did not say, after release notes, and always without factory:auto', () => {
     expect(after('review', clean)).toEqual({ action: 'wait' });
     expect(after('review', { findings: null, pipeline: 'unknown' })).toEqual({ action: 'wait' });
@@ -187,13 +197,14 @@ describe('what factory:auto says on the Feature about its pull request', () => {
     expect(autoRoundComment('Sigil Factory', { stage: 'fix', round: 1, allowedRounds: 4, pullRequestId: 501 })).toBe(
       "Sigil Factory started **fix** on pull request 501 by itself, because the pipeline run of the Feature's pull request failed and this Feature carries `factory:auto`: round 1 of 4. The Feature is reviewed again once it is done. Completing the pull request is left to a person.",
     );
-    expect(autoRoundComment('Sigil Factory', { stage: 'address', round: 2, allowedRounds: 4, pullRequestId: 501 })).toContain('because the review of the whole Feature found high-severity problems');
+    expect(autoRoundComment('Sigil Factory', { stage: 'address', round: 2, allowedRounds: 4, pullRequestId: 501 })).toContain('because the review of the whole Feature left high-severity findings open');
+    expect(autoRoundComment('Sigil Factory', { stage: 'address', round: 2, allowedRounds: 4, pullRequestId: 501, from: 'medium' })).toContain('because the review of the whole Feature left findings of medium severity or higher open');
   });
 
   it('says the run stopped because the address job left the findings for a person, with what it said', () => {
     expect(addressLeftComment('Sigil Factory', { pullRequestId: 501, pullRequestUrl: 'https://example/pr/501', left: [{ threadId: 9, text: 'Add the fonts by hand.' }] })).toBe(
       [
-        "Sigil Factory stopped the run of this Feature: on pull request 501, the address job changed no file and left the review's high-severity findings for a person. A review of the same commit would find the same, so no further review or address round was run.",
+        "Sigil Factory stopped the run of this Feature: on pull request 501, the address job changed no file and left the review's findings for a person. A review of the same commit would find the same, so no further review or address round was run.",
         '',
         'What the address job said a person has to do, in its replies on pull request [501](https://example/pr/501):',
         '',
@@ -213,7 +224,9 @@ describe('what factory:auto says on the Feature about its pull request', () => {
       ].join('\n'),
     );
     expect(roundsOutComment('Sigil Factory', { problem: 'findings', rounds: 0, pullRequestId: 501 })).toContain(
-      'the review of the whole Feature still finds high-severity problems. The fix and address rounds are set to 0 for this repo, so none was started.',
+      'the review of the whole Feature still leaves high-severity findings open. The fix and address rounds are set to 0 for this repo, so none was started.',
     );
+    expect(roundsOutComment('Sigil Factory', { problem: 'findings', rounds: 2, pullRequestId: 501, from: 'low' })).toContain('the review of the whole Feature still leaves findings open. 2 fix and address rounds did not settle it.');
+    expect(roundsOutFindings('medium')).toBe('the review of the whole Feature still leaves findings of medium severity or higher open');
   });
 });

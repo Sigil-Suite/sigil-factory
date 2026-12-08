@@ -59,6 +59,19 @@ export async function backupDatabase(db: Db, file: string): Promise<{ file: stri
  */
 export const BUSY_TIMEOUT_MS = 5000;
 
+/** The most connections the client's pool opens to the file (libsql's own default, given so that each can be set up). */
+export const POOL_CONNECTIONS = 20;
+
+/**
+ * SQLite's `synchronous` on every connection: NORMAL, under WAL. A commit then writes the
+ * WAL without waiting for the disk to confirm it (`fsync`); the WAL is synced at each
+ * checkpoint. With FULL, libsql's default, every commit waited for the disk on the event
+ * loop, behind whatever a job's build had queued, and the service stopped answering (bug
+ * 699). The database stays consistent either way; what NORMAL gives up is the last commits
+ * before a power cut or a crash of the machine itself, not of the service (docs/internals.md).
+ */
+export const SYNCHRONOUS = 'NORMAL';
+
 /** Opens (creating if needed) the SQLite database file and applies pending migrations. */
 export async function openDatabase(databasePath: string): Promise<DbHandle> {
   fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -67,9 +80,13 @@ export async function openDatabase(databasePath: string): Promise<DbHandle> {
   // the connection that ran it, so the busy timeout is given here, where every connection
   // gets it. Without it a pooled connection fails at once when another process (the admin
   // command, say) holds the write lock, instead of waiting.
-  const client = createClient({ url: pathToFileURL(databasePath).href, timeout: BUSY_TIMEOUT_MS });
+  const client = createClient({ url: pathToFileURL(databasePath).href, timeout: BUSY_TIMEOUT_MS, concurrency: POOL_CONNECTIONS });
   // Kept in the file itself, so one statement is enough.
   await client.execute('PRAGMA journal_mode = WAL');
+  // `synchronous` is not kept in the file, and no client option sets it, so it is set on every
+  // connection the pool will have: statements started together each borrow a connection of
+  // their own, opening one where none is idle, and the pool keeps them all for later use.
+  await Promise.all(Array.from({ length: POOL_CONNECTIONS }, () => client.execute(`PRAGMA synchronous = ${SYNCHRONOUS}`)));
   // libsql switches foreign keys on for every connection it opens; this says so for the
   // first one in case that default ever changes. `client.integration.test.ts` checks them all.
   await client.execute('PRAGMA foreign_keys = ON');

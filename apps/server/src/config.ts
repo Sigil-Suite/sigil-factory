@@ -22,6 +22,11 @@ const schema = z.object({
   masterKeyFile: z.string().min(1).optional(),
   /** Folder holding the built dashboard. Defaults to `apps/web/dist` beside the server. */
   webDir: z.string().min(1).optional(),
+  /**
+   * `delegated` where the unit delegates the service's cgroup to it (`Delegate=yes`), so that it
+   * makes a cgroup of their own for job processes (`workspace/job-cgroup.ts`). Set by the unit.
+   */
+  jobCgroup: z.enum(['off', 'delegated']).default('off'),
 });
 
 export type Config = Omit<z.infer<typeof schema>, 'workDir'> & {
@@ -53,6 +58,7 @@ const ENV_KEYS = {
   logLevel: 'SIGIL_FACTORY_LOG_LEVEL',
   masterKeyFile: 'SIGIL_FACTORY_MASTER_KEY_FILE',
   webDir: 'SIGIL_FACTORY_WEB_DIR',
+  jobCgroup: 'SIGIL_FACTORY_JOB_CGROUP',
 } as const;
 
 /** `platform` says whose path rules apply; it is the running one's, except in a test of another's. */

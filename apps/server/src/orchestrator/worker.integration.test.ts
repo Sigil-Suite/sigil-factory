@@ -10,7 +10,7 @@ import type { JobRow } from '../db/schema.js';
 import { openTestDatabase } from '../db/testing.js';
 import { createLogger } from '../logger.js';
 import { auditedJobs } from './audited.js';
-import { SAFETY_CRITICAL_REVIEW_QUEUED_NOTE } from './automatic-review.js';
+import { automaticReviewQueuedNote } from './automatic-review.js';
 import { FakeWorkItemGateway } from './fakes.js';
 import type { StageOutcome, StageRunner } from './ports.js';
 import { signedWorkItems } from './signed.js';
@@ -692,7 +692,7 @@ describe('Worker', () => {
       await run(w);
 
       expect(gateway.comments).toHaveLength(1);
-      expect(gateway.comments[0]!.markdown).toContain(`Opened the pull request.\n\n${SAFETY_CRITICAL_REVIEW_QUEUED_NOTE}`);
+      expect(gateway.comments[0]!.markdown).toContain(`Opened the pull request.\n\n${automaticReviewQueuedNote('high', true)}`);
       expect(gateway.comments[0]!.markdown).not.toContain('only high-severity');
     });
 

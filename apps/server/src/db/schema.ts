@@ -36,8 +36,8 @@ export const jobs = sqliteTable(
     triggerTag: text('trigger_tag').notNull(),
     triggeredAt: integer('triggered_at').notNull(),
     /**
-     * True for a job the factory queued by itself: a review after implement, which reports only
-     * high-severity findings, or an address job after a reviewer voted "Waiting for author".
+     * True for a job the factory queued by itself: a review after implement, which never posts a
+     * whole review, or an address job after a reviewer voted "Waiting for author".
      */
     automatic: integer('automatic', { mode: 'boolean' }).notNull().default(false),
     promptVersion: text('prompt_version'),
@@ -426,9 +426,9 @@ export const featureRunStories = sqliteTable(
     verification: text('verification').$type<'passed' | 'none'>(),
     /** Whether the last review found every acceptance criterion met; null before one. */
     criteriaMet: integer('criteria_met', { mode: 'boolean' }),
-    /** The high-severity findings of the last review. */
+    /** The findings of the last review at or above the severity it posted from (`reviewPostSeverity`), which send the story back. Named for the default, High. */
     highFindings: integer('high_findings').notNull().default(0),
-    /** The findings below high severity of the last review, which do not block: kept for the review of the whole Feature. */
+    /** The findings of the last review below the severity it posted from, which do not block: kept for the review of the whole Feature. */
     lowerFindings: text('lower_findings', { mode: 'json' }).$type<StoryFinding[]>().notNull().default([]),
     /** Why the story cannot go on, while the run is stopped on it; null otherwise. */
     stuck: text('stuck', { mode: 'json' }).$type<StuckReason>(),

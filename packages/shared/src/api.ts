@@ -5,6 +5,7 @@ import type { BrandingSettingsView } from './branding.js';
 import type { MachineCapacityView } from './capacity.js';
 import type { DrainState } from './drain.js';
 import type { ReferenceFields } from './reference-suite.js';
+import type { ReviewSeverity } from './review-severity.js';
 import type { ScopeOverrides, ScopeValues } from './scopes.js';
 import type { WarmUp } from './warm-up.js';
 import type { AdoCredentialChoice, ClaudeChoice, JobStatus, NotifyChannel, RepoGuidance, Stage, UserRole } from './index.js';
@@ -241,10 +242,15 @@ export interface JobDetailView extends JobView {
   told: AgentTold;
   /**
    * Whether the job ran with its repo safety-critical, by the settings it started with: its
-   * plan or review was asked for a Safety impact section, and an automatic review posts every
-   * finding. False for a job whose settings were not kept.
+   * plan or review was asked for a Safety impact section, and a review posts every finding.
+   * False for a job whose settings were not kept.
    */
   safetyCritical: boolean;
+  /**
+   * The lowest severity a review posts as threads, by the settings the job started with
+   * (`reviewPostSeverity`). High for a job whose settings were not kept, or kept from before it was a setting.
+   */
+  reviewPostSeverity: ReviewSeverity;
   /**
    * Whether the factory keeps the output of the repo's holdout suite for the job: it failed
    * the job's change. The output itself is only for operators and administrators, at

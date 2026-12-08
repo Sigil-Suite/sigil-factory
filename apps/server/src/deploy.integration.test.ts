@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -54,15 +54,51 @@ describe('deployment files', () => {
     expect(deploy('Caddyfile')).toContain(`reverse_proxy ${env.SIGIL_FACTORY_HOST}:${env.SIGIL_FACTORY_PORT}`);
   });
 
+  it('installs the PDF tools on every run, so that an upgrade adds them too, and says which it installed', () => {
+    const install = deploy('install.sh').replace(/\r\n/g, '\n');
+    const lines = install.split('\n');
+    const at = (start: string) => lines.findIndex((line) => line.startsWith(start));
+
+    // At the top level, beside the sandbox's tools, and not in a branch only a fresh install takes.
+    expect(at('pdf_packages=(python3 poppler-utils qpdf)')).toBeGreaterThan(at('apt-get install -y -qq ca-certificates curl git gnupg rsync bubblewrap socat ripgrep'));
+    expect(at('apt-get install -y -qq "${pdf_packages[@]}" >/dev/null')).toBeGreaterThan(at('pdf_packages=('));
+    // pypdf where the release has it, and a warning where it does not.
+    expect(install).toMatch(/^if apt-cache show python3-pypdf >\/dev\/null 2>&1; then\n {2}pdf_packages\+=\(python3-pypdf\)\nfi$/m);
+    expect(install).toContain('(pdftotext, pdfinfo) and qpdf $(package_version qpdf) for reading PDF reference files"');
+    expect(install).toContain('echo "WARNING: python3-pypdf is not in this release\'s packages');
+  });
+
+  it("sets the kernel's writeback and swap settings in a file of its own, which the playbook's removal takes away (bug 699)", () => {
+    const install = deploy('install.sh');
+    const playbook = readFileSync(path.join(repo, 'docs', 'playbooks', 'linux.md'), 'utf8');
+
+    expect(install).toContain('SYSCTL_FILE=/etc/sysctl.d/60-sigil-factory.conf');
+    for (const setting of ['vm.swappiness = 10', 'vm.dirty_background_bytes = 67108864', 'vm.dirty_bytes = 268435456']) {
+      expect(install).toMatch(new RegExp(`^${setting.replace(/\./g, '\\.')}$`, 'm'));
+    }
+    expect(install).toContain('sysctl -q -p "$SYSCTL_FILE"');
+    expect(playbook.slice(playbook.indexOf('\n## Remove'))).toContain('sudo rm -f /etc/sysctl.d/60-sigil-factory.conf');
+  });
+
   it("sets none of the settings under which the sandbox cannot mount a fresh /proc, and keeps the rest of the hardening", () => {
     const unit = deploy('sigil-factory.service');
     // Each made bubblewrap fail with "Can't mount proc on /newroot/proc" on an Azure VM with Ubuntu 24.04 (see the Linux playbook).
     for (const setting of ['ProtectKernelTunables', 'ProtectKernelLogs', 'ProtectHostname']) {
       expect(unit).not.toMatch(new RegExp(`^${setting}=`, 'm'));
     }
-    for (const setting of ['NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes', 'PrivateDevices=yes', 'ProtectKernelModules=yes', 'ProtectControlGroups=yes', 'CapabilityBoundingSet=']) {
+    for (const setting of ['NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes', 'PrivateDevices=yes', 'ProtectKernelModules=yes', 'CapabilityBoundingSet=']) {
       expect(unit).toMatch(new RegExp(`^${setting}$`, 'm'));
     }
+  });
+
+  it("delegates its cgroup to the service, which then keeps a job's processes in one of their own (bug 699)", () => {
+    const unit = deploy('sigil-factory.service');
+    const env = parseEnvFile(unit.split('\n').filter((line) => line.startsWith('Environment=')).map((line) => line.slice('Environment='.length)).join('\n'));
+
+    expect(unit).toMatch(/^Delegate=yes$/m);
+    expect(loadConfig({ ...parseEnvFile(deploy('factory.env.example')), ...env })).toMatchObject({ jobCgroup: 'delegated' });
+    // With it, /sys/fs/cgroup is read-only to the service, and the cgroup delegated to it cannot be changed (systemd 255).
+    expect(unit).not.toMatch(/^ProtectControlGroups=/m);
   });
 
   it('agrees on paths across the macOS installer, service, run script and admin command', () => {
@@ -195,6 +231,88 @@ function functionOf(script: string, opening: RegExp): string {
   expect(end, String(opening)).not.toBeNull();
   return script.slice(start, start + end!.index + end![0].length);
 }
+
+describe("the disks' I/O scheduler (bug 699)", () => {
+  // The installer's set_io_scheduler is run on its own, with findmnt, lsblk and udevadm replaced by stand-ins
+  // for a data folder on the first partition of sda and a work folder on a btrfs subvolume of sdb.
+  let work: string;
+  beforeAll(() => {
+    work = mkdtempSync(path.join(os.tmpdir(), 'sigil-factory-io-'));
+  });
+  afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+  const posix = (file: string) => file.split(path.sep).join('/');
+  const runWithBash = (name: string, disks: Record<string, string>, serials: Record<string, string>, folders = ['/var/lib/sigil-factory', '/var/lib/sigil-factory-work']) => {
+    const root = path.join(work, name);
+    for (const [disk, schedulers] of Object.entries(disks)) {
+      mkdirSync(path.join(root, 'block', disk, 'queue'), { recursive: true });
+      writeFileSync(path.join(root, 'block', disk, 'queue', 'scheduler'), `${schedulers}\n`);
+    }
+    const rules = posix(path.join(root, 'rules.d', '60-sigil-factory-io.rules'));
+    const script = [
+      'set -euo pipefail',
+      `findmnt() { case "$*" in *sigil-factory-work*) echo '/dev/sdb[/@]' ;; *sigil-factory*) echo /dev/sda1 ;; esac; }`,
+      `lsblk() { case "$*" in *sda1*) printf 'sda1 part\\nsda disk\\n' ;; *sdb*) printf 'sdb disk\\n' ;; *sda*) printf 'sda disk\\n' ;; esac; }`,
+      `udevadm() { case "$*" in ${Object.entries(serials).map(([disk, serial]) => `*/dev/${disk}*) printf 'DEVNAME=/dev/${disk}\\nID_SERIAL=%s\\n' '${serial}' ;;`).join(' ')} esac; }`,
+      functionOf(deploy('install.sh'), /^set_io_scheduler\(\) \{$/m),
+      `SYS_BLOCK='${posix(path.join(root, 'block'))}' IO_RULES_FILE='${rules}'`,
+      `set_io_scheduler ${folders.map((folder) => `'${folder}'`).join(' ')}`,
+    ].join('\n');
+    const ran = spawnSync(BASH!, ['-c', script], { encoding: 'utf8' });
+    expect(ran.status, ran.stderr).toBe(0);
+    const scheduler = (disk: string) => readFileSync(path.join(root, 'block', disk, 'queue', 'scheduler'), 'utf8').trim();
+    return { stdout: ran.stdout, rules: existsSync(rules) ? readFileSync(rules, 'utf8') : null, scheduler, rulesFile: rules };
+  };
+  const rule = (match: string) => `ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ${match}, ATTR{queue/scheduler}=="*none]*", ATTR{queue/scheduler}="mq-deadline"`;
+
+  it.skipIf(!BASH)('chooses mq-deadline for each disk at none under the folders, now and by a rule for every boot', () => {
+    const { stdout, rules, scheduler } = runWithBash('none', { sda: '[none] mq-deadline', sdb: '[none] mq-deadline kyber' }, { sda: '3600224800c0ffee0001', sdb: '3600224800c0ffee0002' });
+
+    // The stand-in is a plain file, so it holds what was written; the kernel's would show "[mq-deadline] none".
+    expect(scheduler('sda')).toBe('mq-deadline');
+    expect(scheduler('sdb')).toBe('mq-deadline');
+    expect(rules!.split('\n').filter((line) => !line.startsWith('#'))).toEqual([rule('ENV{ID_SERIAL}=="3600224800c0ffee0001"'), rule('ENV{ID_SERIAL}=="3600224800c0ffee0002"'), '']);
+    expect(stdout).toContain('Set the I/O scheduler of the disk sda to mq-deadline');
+  });
+
+  it.skipIf(!BASH)('names a disk once, by its kernel name where its serial number has a character a rule would misread', () => {
+    const { rules } = runWithBash('once', { sda: '[none] mq-deadline' }, { sda: 'Msft Virtual*Disk' }, ['/var/lib/sigil-factory', '/var/lib/sigil-factory']);
+
+    expect(rules!.split('\n').filter((line) => !line.startsWith('#'))).toEqual([rule('KERNEL=="sda"'), '']);
+  });
+
+  it.skipIf(!BASH)('leaves a disk at another scheduler as it is, and keeps its rule for the next boot, so that a second run writes the same', () => {
+    const first = runWithBash('again', { sda: '[mq-deadline] none', sdb: 'mq-deadline [bfq] none' }, { sda: 'A1', sdb: 'B2' });
+    const second = runWithBash('again', { sda: '[mq-deadline] none', sdb: 'mq-deadline [bfq] none' }, { sda: 'A1', sdb: 'B2' });
+
+    expect(first.scheduler('sdb')).toBe('mq-deadline [bfq] none');
+    expect(first.stdout).toContain('The disk sdb keeps its I/O scheduler: mq-deadline [bfq] none');
+    expect(second.rules).toBe(first.rules);
+    expect(first.rules).toContain(rule('ENV{ID_SERIAL}=="A1"'));
+  });
+
+  it.skipIf(!BASH)('writes no rule for a disk without mq-deadline, says so, and takes away the rule an earlier run wrote', () => {
+    const earlier = runWithBash('without', { sda: '[none] mq-deadline', sdb: '[none] mq-deadline' }, { sda: 'A1', sdb: 'B2' });
+    expect(earlier.rules).toContain(rule('ENV{ID_SERIAL}=="A1"'));
+
+    // The same machine, its disks now offering only none: a rule for a scheduler the disk has not got would fail at each boot.
+    const { stdout, rules, scheduler } = runWithBash('without', { sda: '[none]', sdb: '[none]' }, {});
+
+    expect(rules).toBeNull();
+    expect(scheduler('sda')).toBe('[none]');
+    expect(stdout).toContain('the disk sda offers no mq-deadline I/O scheduler ([none])');
+  });
+
+  it("is called with the data folder and the work folder, and the playbook's removal takes its rules away", () => {
+    const install = deploy('install.sh');
+    const playbook = readFileSync(path.join(repo, 'docs', 'playbooks', 'linux.md'), 'utf8');
+
+    expect(install).toMatch(/^set_io_scheduler "\$\{DATA_IN_ENV:-\$DATA_DIR\}" "\$\{WORK_IN_ENV:-\$WORK_DIR\}"$/m);
+    expect(install).toContain('IO_RULES_FILE=/etc/udev/rules.d/60-sigil-factory-io.rules');
+    expect(install.search(/^set_io_scheduler "/m)).toBeLessThan(install.search(/^systemctl restart sigil-factory.service$/m));
+    expect(playbook.slice(playbook.indexOf('\n## Remove'))).toContain('sudo rm -f /etc/udev/rules.d/60-sigil-factory-io.rules');
+  });
+});
 
 describe('the drain before an upgrade', () => {
   // Each installer's stop is run on its own, with the service manager and the installed admin
@@ -441,7 +559,8 @@ describe('the install package', () => {
     // Loading each module, from the package's own node_modules, proves its packages are there and load
     // on this platform. index.js is left out: loading it starts the service.
     const urls = modules.filter((file) => file !== 'index.js').map((file) => pathToFileURL(path.join(dist, file)).href);
-    const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', `for (const url of ${JSON.stringify(urls)}) await import(url);`], { cwd: out, encoding: 'utf8' });
+    // On standard input, not the command line: Windows ends a command line at 32,767 characters, and the list is longer.
+    const loaded = spawnSync(process.execPath, ['--input-type=module'], { cwd: out, encoding: 'utf8', input: `for (const url of ${JSON.stringify(urls)}) await import(url);` });
     expect(loaded.status, loaded.stderr).toBe(0);
   });
 
