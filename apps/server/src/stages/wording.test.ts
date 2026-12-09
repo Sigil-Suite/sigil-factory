@@ -21,7 +21,7 @@ describe("the deployment's name in what the factory writes", () => {
   it('is in the footer of a result, written so that it cannot end the italics it sits in', () => {
     expect(stageFooter('plan', 'v3-1a2b', '0123456789abcdef', ACME)).toBe(`_${WRITTEN}, plan stage. Prompt v3-1a2b, repo at 01234567._`);
     // Without a name the footer is what it has always been.
-    expect(stageFooter('plan', 'v3-1a2b', '0123456789abcdef')).toBe(stageFooter('plan', 'v3-1a2b', '0123456789abcdef', 'Sigil Factory'));
+    expect(stageFooter('plan', 'v3-1a2b', '0123456789abcdef')).toBe('_Sigil Factory, plan stage. Prompt v3-1a2b, repo at 01234567._');
   });
 
   it('is in the description of a pull request, by way of the footer', () => {

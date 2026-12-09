@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, generateKeyPairSync, X509Certificate } from 'node:crypto';
+import { generateKeyPairSync, X509Certificate } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   certificateThumbprint,
@@ -55,8 +55,9 @@ describe('reading a certificate and its private key', () => {
       const read = readCertificatePem(text, NOW);
       expect(problemOf(read)).toBeNull();
       const { certificate } = read as { certificate: X509Certificate };
-      expect(certificateThumbprint(certificate)).toBe(createHash('sha1').update(certificate.raw).digest('hex').toUpperCase());
+      // Node's own SHA-1 fingerprint, written as Entra writes a thumbprint: upper-case hex without colons.
       expect(certificateThumbprint(certificate)).toBe(certificate.fingerprint.replace(/:/g, ''));
+      expect(certificateThumbprint(certificate)).toMatch(/^[0-9A-F]{40}$/);
     }
   });
 

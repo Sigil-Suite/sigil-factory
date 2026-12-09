@@ -14,7 +14,6 @@ import {
   drainStartLines,
   drainStatusLine,
   finishedLine,
-  HOLD_LOG,
   jobLine,
   joinedLine,
   parseDrainArguments,
@@ -67,14 +66,6 @@ describe('whether the worker takes a job', () => {
     // A drain and a pause hold the place a waiting job left, as they hold any.
     expect(takeDecision({ running: placesTaken({ running: 2, released: 1, warming: 0 }), limit: 2, hold: { paused: false, drain: DRAIN } })).toBe('draining');
     expect(takeDecision({ running: placesTaken({ running: 2, released: 1, warming: 0 }), limit: 2, hold: { paused: true, drain: null } })).toBe('paused');
-  });
-
-  it('logs each change in words', () => {
-    expect(HOLD_LOG).toEqual({
-      take: 'the worker is taking jobs again',
-      draining: 'the worker is holding queued jobs for a drain before a stop',
-      paused: 'the worker is holding queued jobs while the queue is paused',
-    });
   });
 });
 

@@ -77,6 +77,10 @@ describe('runVerification', () => {
     expect(describeFailure(result)).toContain('`npm test` did not finish within 30 seconds and was stopped. A repo whose commands need longer can be given it with "Longest a setup or verification command may run".');
     expect(result.timeoutMs).toBe(30_000);
     expect(describeFailure(result)).toContain('(no output)');
+    // Stopped as its shell happened to exit with 0: still not a pass.
+    const late = scripted({ 'npm test': { exitCode: 0, timedOut: true } });
+    expect((await runVerification(['npm test', 'npm run lint'], { ...options, run: late.run })).passed).toBe(false);
+    expect(late.ran).toEqual(['npm test']);
   });
 
   it('says when a process of a failed command was killed, and how to tell whether memory ran out', async () => {
@@ -138,7 +142,7 @@ describe('runVerification', () => {
   });
 
   it('passes trivially with no commands', async () => {
-    expect(await runVerification([], options)).toEqual({ passed: true, timeoutMs: 30_000, steps: [] });
+    expect(await runVerification([], { ...options, run: scripted({}).run })).toEqual({ passed: true, timeoutMs: 30_000, steps: [] });
   });
 });
 

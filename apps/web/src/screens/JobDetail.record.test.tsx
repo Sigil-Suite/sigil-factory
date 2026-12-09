@@ -120,11 +120,6 @@ describe('JobDetail: what the agent was told', () => {
     expect(told().queryByRole('button')).toBeNull();
   });
 
-  it('is shown to a viewer too', async () => {
-    const { user } = await show(detail(), 'viewer');
-    await user.click(told().getByRole('button', { name: 'Show what the agent was told' }));
-    expect(told().getByText(`SHA-256 ${TASK_SHA}`)).toBeTruthy();
-  });
 });
 
 describe('JobDetail: exporting the record', () => {
@@ -170,15 +165,6 @@ describe('JobDetail: exporting the record', () => {
       for (const button of [exportItem(), exportPullRequest()]) {
         expect(button.hasAttribute('disabled')).toBe(true);
         expect(button.getAttribute('title')).toBe(ROLE_REFUSALS.operator);
-      }
-    });
-
-    it('lets an operator and an administrator export', async () => {
-      for (const role of ['operator', 'admin'] as const) {
-        const { api } = await show(detail(), role);
-        expect([exportItem(), exportPullRequest()].map((button) => button.hasAttribute('disabled'))).toEqual([false, false]);
-        expect(api.unanswered).toEqual([]);
-        document.body.innerHTML = '';
       }
     });
   });

@@ -4,6 +4,7 @@ import { ALL_TYPES, fieldsAnswer, stateRefusal, statesTaken, typeAnswer } from '
 import { typeStatesOf } from '../ado/type-states.js';
 import { chooseRelated, DEFAULT_RELATED, fieldInfoOf, relatedContent, typeInfoOf } from '../ado/related-items.js';
 import { markFactoryComment } from '../stages/feedback.js';
+import { stepCommand } from '../ado/step-command.js';
 import {
   RevisionConflictError,
   type BuildGateway,
@@ -803,7 +804,14 @@ export class FakeBuildGateway implements Pick<BuildGateway, 'failedSteps'> {
     const failed = (this.runs.get(buildId) ?? []).flatMap((job) => job.steps.filter((step) => step.result === 'failed').map((step) => ({ job: job.name, step })));
     return {
       total: failed.length,
-      steps: failed.slice(0, limits.steps).map(({ job, step }) => ({ step: step.name, job, errors: step.errors ?? [], logTail: (step.log ?? []).slice(-limits.lines), logLines: step.log?.length ?? 0 })),
+      steps: failed.slice(0, limits.steps).map(({ job, step }) => ({
+        step: step.name,
+        job,
+        errors: step.errors ?? [],
+        logTail: (step.log ?? []).slice(-limits.lines),
+        logLines: step.log?.length ?? 0,
+        command: stepCommand(step.log ?? []),
+      })),
     };
   }
 }

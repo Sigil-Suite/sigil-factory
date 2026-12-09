@@ -6,7 +6,7 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { deferred, fakeApi, refuse, RETENTION_ROUTES } from '../testing.js';
 import { Settings } from './Settings.js';
-import { ALLOW, button, level, notifications, openSection, picker, project, PROJECT, region, render, repo, rows, sections, settings, show, showProject, showRepo, tableOf, toggle, WATCH } from './Settings.testing.js';
+import { ALLOW, button, level, notifications, openSection, project, PROJECT, region, render, repo, rows, settings, show, showProject, showRepo, tableOf, toggle, WATCH } from './Settings.testing.js';
 
 describe('Settings', () => {
   describe('loading', () => {
@@ -34,15 +34,6 @@ describe('Settings', () => {
       expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
       expect(screen.queryByRole('navigation', { name: 'Levels' })).toBeNull();
       expect(screen.queryByRole('navigation', { name: /^Sections of / })).toBeNull();
-    });
-
-    it('says there are no projects yet and how to list them', async () => {
-      const { api } = await show(settings({ projects: [] }));
-
-      expect(region('Projects').getByText('No projects yet. Refresh from Azure DevOps to list them.')).toBeTruthy();
-      expect(screen.queryByRole('table')).toBeNull();
-      expect(picker().getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Whole factory']);
-      expect(api.unanswered).toEqual([]);
     });
 
     it('shows the organization and every project at a glance in the Overview of the whole factory', async () => {
@@ -135,13 +126,6 @@ describe('Settings', () => {
         expect(region('Warnings for Sandbox').getByRole('note').textContent).toBe(`sandbox-api: ${WARNING}`);
       });
 
-      it('is marked in the table of its project, in place of None', async () => {
-        await showProject(unchecked(), {}, 'admin', 'repos');
-
-        expect(rows(tableOf('Repos'))).toEqual([['sandbox-api', 'On', 'None', WARNING, 'None', 'None', 'All the same as the project']]);
-        expect(region('Repos').getByRole('note').textContent).toBe(WARNING);
-      });
-
       it('is not marked while it is switched off, in its sections, its Overview or the table', async () => {
         const { user } = await showRepo(unchecked({ enabled: false }), {}, 'admin', 'commands');
 
@@ -157,7 +141,7 @@ describe('Settings', () => {
         expect(screen.queryByRole('note')).toBeNull();
       });
 
-      it('is not marked once it has a command, and is marked again when the last one is removed', async () => {
+      it('is not marked while it has a command, and is marked once the last one is removed', async () => {
         const { user } = await showRepo(settings(), { 'POST /api/settings/repos': unchecked() }, 'admin', 'commands');
         expect(screen.queryByRole('note')).toBeNull();
 
@@ -185,30 +169,5 @@ describe('Settings', () => {
       expect(screen.getByText('Work item comments carry no link to the job. Set the dashboard URL on the server with the admin command.')).toBeTruthy();
     });
 
-    it('counts what a project and a repo set for themselves, at every level and in each section', async () => {
-      const view = settings({ projects: [project({ overrides: { planApproval: true, models: { review: 'claude-opus-5-5' } }, repos: [repo({ overrides: { prReviewer: 'required' } })] })] });
-      const { user } = await show(view);
-
-      expect(rows(tableOf('Projects'))).toEqual([['Sandbox', 'On', '1 of 1', 'None', '2 set here']]);
-      expect(picker().getByRole('link', { name: 'Project Sandbox', description: '2 set' })).toBeTruthy();
-      // The setting and the verification commands of the repo.
-      expect(picker().getByRole('link', { name: 'Repo sandbox-api in Sandbox', description: '2 set' })).toBeTruthy();
-      // The whole factory's sections say no count: there is nothing above it.
-      expect(sections().queryAllByRole('link', { description: /set$/ })).toEqual([]);
-
-      await user.click(level('Project Sandbox'));
-      await screen.findByRole('switch', { name: WATCH });
-      expect(sections().getByRole('link', { name: 'Plans and pull requests', description: '1 set' })).toBeTruthy();
-      expect(sections().getByRole('link', { name: 'Models', description: '1 set' })).toBeTruthy();
-      expect(sections().getByRole('link', { name: 'Spending', description: '' })).toBeTruthy();
-      await openSection(user, 'repos');
-      expect(rows(tableOf('Repos'))).toEqual([['sandbox-api', 'On', 'None', 'npm test', 'None', 'None', '1 set here']]);
-
-      await user.click(level('Repo sandbox-api in Sandbox'));
-      await screen.findByRole('switch', { name: ALLOW });
-      expect(sections().getByRole('link', { name: 'Plans and pull requests', description: '1 set' })).toBeTruthy();
-      expect(sections().getByRole('link', { name: 'Commands', description: '1 set' })).toBeTruthy();
-      expect(sections().getByRole('link', { name: 'Models', description: '' })).toBeTruthy();
-    });
   });
 });

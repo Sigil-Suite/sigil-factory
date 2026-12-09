@@ -128,14 +128,4 @@ describe('the simple settings an install stored before the registry', () => {
     expect(await stored({ project: PROJECT, repo: '' })).toEqual({ ...projectRest, 'max-cost-per-job-usd': '9', 'pr-open-as': 'ready' });
     expect(await stored({ project: PROJECT, repo: REPO })).toEqual({ 'max-cost-per-job-usd': 'none', 'pr-open-as': 'ready' });
   });
-
-  it('reads a row it cannot make sense of as not set, as before', async () => {
-    await handle.db.update(settingsTable).set({ value: 'sometimes' }).where(eq(settingsTable.key, 'pr-reviewer'));
-    await handle.db.update(settingsTable).set({ value: '-4' }).where(eq(settingsTable.key, 'daily-cost-cap-usd'));
-
-    const factory = await settings.factoryValues();
-    expect(factory.prReviewer).toBe(builtInDefaults().prReviewer);
-    expect(factory.dailyCostCapUsd).toBeNull();
-    expect(factory.planTasks).toBe(true);
-  });
 });

@@ -84,6 +84,27 @@ describe('the Socket Mode client', () => {
     expect(made.state.phase).toBe('connected');
   });
 
+  it('remembers the last 200 envelopes it handed on, and no more', async () => {
+    const { made, sockets, presses } = client();
+    made.start();
+    await settle();
+    const socket = sockets[0]!;
+    socket.hello();
+
+    for (let index = 0; index <= 200; index += 1) {
+      socket.frame(envelope(`e${index}`));
+    }
+    await settle();
+    expect(presses).toHaveLength(201);
+
+    // e200 is among the last 200, so a resend of it is not acted on; e0 has been forgotten, so its is.
+    socket.frame({ ...envelope('e200'), retry_attempt: 1, retry_reason: 'timeout' });
+    socket.frame({ ...envelope('e1'), retry_attempt: 1, retry_reason: 'timeout' });
+    socket.frame({ ...envelope('e0'), retry_attempt: 1, retry_reason: 'timeout' });
+    await settle();
+    expect(presses.slice(201)).toEqual([{ type: 'block_actions', n: 'e0' }]);
+  });
+
   it('reads a frame that comes as bytes, and ignores one that is neither', async () => {
     const { made, sockets, presses } = client();
     made.start();

@@ -17,10 +17,6 @@ describe('the reference cases', () => {
     expect(REFERENCE_CASES.length).toBeGreaterThanOrEqual(3);
     expect(REFERENCE_CASES.length).toBeLessThanOrEqual(5);
     expect(casesProblems(REFERENCE_CASES, NOT_COVERED)).toEqual([]);
-    const run = REFERENCE_CASES.flatMap(caseStages);
-    for (const stage of STAGES) {
-      expect(run.includes(stage) || NOT_COVERED.some((entry) => entry.stage === stage), stage).toBe(true);
-    }
     expect(NOT_COVERED.every((entry) => entry.reason.length > 20)).toBe(true);
   });
 
@@ -34,7 +30,7 @@ describe('the reference cases', () => {
     }
   });
 
-  it('name the repo in a description of their own, and start the first case with factory:auto', () => {
+  it('start the first case with factory:auto, and make one requirement and one bug of their own', () => {
     expect(REFERENCE_CASES[0]!.steps[0]!.addTags).toEqual(['factory:refine', 'factory:auto']);
     const own = REFERENCE_CASES.filter((each) => 'kind' in each.workItem);
     expect(own.map((each) => ('kind' in each.workItem ? each.workItem.kind : null))).toEqual(['requirement', 'bug']);

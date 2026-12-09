@@ -5,7 +5,6 @@ import type { JobRow } from '../db/schema.js';
 import {
   directMessageText,
   lookableEmail,
-  MAX_RETRY_WAIT_MS,
   mentionsOwner,
   noticeForFeatureRun,
   noticeForJob,
@@ -38,11 +37,24 @@ describe('webhook addresses', () => {
     expect(webhookUrlProblem('slack', SLACK)).toBeNull();
     expect(webhookUrlProblem('teams', TEAMS)).toBeNull();
     expect(webhookUrlProblem('teams', 'https://example.webhook.office.com/webhookb2/abc')).toBeNull();
-    for (const url of ['http://hooks.slack.com/services/x', 'https://hooks.slack.com.evil.example/x', 'https://127.0.0.1/x', 'https://user:pw@hooks.slack.com/x', 'hooks.slack.com/x', '']) {
-      expect(webhookUrlProblem('slack', url), url).not.toBeNull();
+    expect(webhookUrlProblem('teams', 'https://prod-01.westus.logic.azure.com/workflows/abc')).toBeNull();
+    expect(webhookUrlProblem('teams', 'https://default1234.environment.api.powerplatform.com/powerautomate/abc')).toBeNull();
+  });
+
+  it('refuses an address that is not https, carries a user, or is not an address at all', () => {
+    for (const url of ['http://hooks.slack.com/services/x', 'https://user:pw@hooks.slack.com/x', 'https://user@hooks.slack.com/x', 'hooks.slack.com/x', '']) {
+      expect(webhookUrlProblem('slack', url), url).toBe('Give the full https address of the webhook.');
     }
-    expect(webhookUrlProblem('teams', 'https://evil-logic.azure.com.example/x')).not.toBeNull();
-    expect(webhookUrlProblem('teams', SLACK)).not.toBeNull();
+    expect(webhookUrlProblem('teams', 'http://example.webhook.office.com/webhookb2/abc')).toBe('Give the full https address of the webhook.');
+  });
+
+  it('refuses another host, one that only ends or starts like a real one included', () => {
+    for (const url of ['https://hooks.slack.com.evil.example/x', 'https://evilhooks.slack.com/x', 'https://a.hooks.slack.com/x', 'https://127.0.0.1/x']) {
+      expect(webhookUrlProblem('slack', url), url).toBe('A Slack incoming webhook address starts with https://hooks.slack.com/.');
+    }
+    for (const url of ['https://evil-logic.azure.com.example/x', 'https://evilwebhook.office.com/x', 'https://notpowerplatform.com/x', SLACK]) {
+      expect(webhookUrlProblem('teams', url), url).toBe('A Teams webhook address is on webhook.office.com, logic.azure.com or powerplatform.com.');
+    }
   });
 });
 
@@ -279,7 +291,9 @@ describe("how the notifier reads Slack's answers", () => {
   it("waits once for Slack's rate limit when the wait is short, and otherwise gives up", () => {
     expect(retryWait('3', 0)).toBe(3000);
     expect(retryWait('0.5', 0)).toBe(500);
-    expect(retryWait(String(MAX_RETRY_WAIT_MS / 1000), 0)).toBe(MAX_RETRY_WAIT_MS);
+    // Ten seconds is the longest it waits.
+    expect(retryWait('10', 0)).toBe(10_000);
+    expect(retryWait('10.001', 0)).toBeNull();
     expect(retryWait('30', 0)).toBeNull();
     expect(retryWait('1', 1)).toBeNull();
     // No wait given, or one that cannot be read: a second.

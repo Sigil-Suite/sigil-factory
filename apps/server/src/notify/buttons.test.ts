@@ -176,7 +176,8 @@ describe('who pressed', () => {
     expect(slackPerson(workspace, { ...user, emailConfirmed: false })).toEqual({
       problem: 'Slack did not give the factory a confirmed email address for your account (it says the address is not confirmed), so it cannot tell whether you may do this. Nothing was done.',
     });
-    expect(slackPerson(workspace, { ...user, emailConfirmed: null })).toHaveProperty('problem');
+    // Slack saying nothing of the address is no confirmation either.
+    expect(slackPerson(workspace, { ...user, emailConfirmed: null })).toEqual({ problem: expect.stringMatching(/^Slack did not give the factory a confirmed email address for your account.*Nothing was done\.$/) });
     expect(slackPerson(workspace, { ...user, isBot: true })).toEqual({ problem: 'A press by a bot is not acted on. Nothing was done.' });
     expect(slackPerson(workspace, { ...user, deleted: true })).toEqual({ problem: 'A press by a deactivated account is not acted on. Nothing was done.' });
   });

@@ -405,13 +405,6 @@ describe('JobRepository', () => {
     expect((await repo.listEvents(other.id)).map((e) => e.seq)).toEqual([1]);
   });
 
-  it('deletes a job\'s events with the job', async () => {
-    const job = await repo.create(sample);
-    await repo.appendEvent(job.id, 'assistant', { text: 'hello' });
-    await handle.db.run(`delete from jobs where id = '${job.id}'`);
-    expect(await repo.listEvents(job.id)).toEqual([]);
-  });
-
   it('knows the last pull request the factory worked on for a work item', async () => {
     expect(await repo.lastPullRequest(sample.project, sample.workItemId)).toBeNull();
     const finished = async (input: NewJob, pullRequestId?: number) => {

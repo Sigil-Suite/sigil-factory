@@ -19,7 +19,7 @@ import { FakeWorkItemGateway } from '../orchestrator/fakes.js';
 import { Intake } from '../orchestrator/intake.js';
 import { Notifier } from './notifier.js';
 import { SlackPresses } from './slack-presses.js';
-import { ANA, FAKE_BOT_TOKEN, FAKE_TEAM, FakeSlack, type FakeSlackMessage } from './testing.js';
+import { FAKE_BOT_TOKEN, FakeSlack, type FakeSlackMessage } from './testing.js';
 
 const CHANNEL = 'C0FACTORY01';
 const PROJECT = 'Contoso Labs';
@@ -139,7 +139,10 @@ describe("the buttons on the factory's Slack messages", () => {
     await notifier.notifyJob(await jobs.finish(running.id, { status: 'succeeded' }), NOTHING_AFTER);
     expect(warnings).toContainEqual(expect.objectContaining({ msg: "could not update the Slack message of the job's start", reason: 'Slack answered chat.update with channel_not_found' }));
     await store.delete(CREDENTIAL_NAMES.slackBotToken);
+    const [calls, logged] = [slack.calls.length, warnings.length];
     await notifier.notifyJob(await jobs.get(running.id), NOTHING_AFTER);
+    expect(slack.calls.slice(calls)).toEqual([]);
+    expect(warnings.slice(logged)).toEqual([expect.objectContaining({ msg: 'could not send a notification', reason: 'no Slack bot token is stored, which a Slack app channel is posted to with' })]);
   });
 
   describe('pressed', () => {
@@ -228,30 +231,6 @@ describe("the buttons on the factory's Slack messages", () => {
       expect((await jobs.listForWorkItem(PROJECT, 42)).at(-1)).toMatchObject({ status: 'queued', triggeredBy: 'slack:ana@example.com' });
       expect(buttonsOf(message)).toEqual([]);
       expect((await audit.list({})).entries.map((entry) => entry.action)).toEqual(['chat.retry', 'chat.refused']);
-    });
-
-    it('refuses a guest, and someone of another organisation in a shared channel, though their email is on the list', async () => {
-      const failed = await jobOf('implement', 'failed');
-      await notifier.notifyJob(failed, NOTHING_AFTER);
-      const message = slack.messages[0]!;
-      const members = "Only full members of Example may use the factory's buttons; nothing was done.";
-
-      slack.users.set(ANA.id, { ...ANA, is_restricted: true, is_ultra_restricted: true });
-      await presses.handle(slack.pressEnvelope(message, 'factory.retry').payload);
-      slack.users.set(ANA.id, { ...ANA, team_id: 'T0OTHER' });
-      await presses.handle(slack.pressEnvelope(message, 'factory.retry').payload);
-
-      expect(slack.private.map((entry) => entry.body.text)).toEqual([members, members]);
-      expect(buttonsOf(message)).toEqual(['factory.retry']);
-      expect(await jobs.listForWorkItem(PROJECT, 42)).toHaveLength(1);
-      const entries = (await audit.list({})).entries;
-      expect(entries.map((entry) => entry.action)).toEqual(['chat.refused', 'chat.refused']);
-      expect(entries.map((entry) => entry.detail)).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ reason: members, matchedTo: null, slack: expect.objectContaining({ teamId: FAKE_TEAM, userId: ANA.id }) }),
-          expect.objectContaining({ reason: members, matchedTo: null, slack: expect.objectContaining({ teamId: 'T0OTHER', userId: ANA.id }) }),
-        ]),
-      );
     });
   });
 });

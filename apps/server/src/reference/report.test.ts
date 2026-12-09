@@ -144,10 +144,13 @@ describe('changesSince', () => {
 
 describe('validatedVersionsOf and readReport', () => {
   it('records what the jobs reported running, and the bundled Claude Code only when none did', () => {
-    const report = buildReport(input());
+    // The SDK bundles another version than the jobs reported, so the two can be told apart.
+    const report = buildReport(input({ bundledClaudeCode: '2.1.300' }));
     expect(validatedVersionsOf(report)).toEqual({ factory: report.versions.factory, agentSdk: '0.3.330', claudeCode: '2.1.330', stages: report.versions.stages });
-    const silent = buildReport(input({ cases: [passedCase({ stages: [stage({ claudeCodeVersion: null })] })] }));
-    expect(validatedVersionsOf(silent).claudeCode).toBe('2.1.330');
+    const two = buildReport(input({ bundledClaudeCode: '2.1.300', cases: [passedCase({ stages: [stage(), stage({ stage: 'review', claudeCodeVersion: '2.1.331' })] })] }));
+    expect(validatedVersionsOf(two).claudeCode).toBe('2.1.330, 2.1.331');
+    const silent = buildReport(input({ bundledClaudeCode: '2.1.300', cases: [passedCase({ stages: [stage({ claudeCodeVersion: null })] })] }));
+    expect(validatedVersionsOf(silent).claudeCode).toBe('2.1.300');
   });
 
   it('reads back only a report this factory wrote', () => {
@@ -158,7 +161,7 @@ describe('validatedVersionsOf and readReport', () => {
     expect(reportJson(report).endsWith('}\n')).toBe(true);
   });
 
-  it('writes the JSON file again, byte for byte, from the report as the database stores and reads it back', () => {
+  it('writes the JSON file again, byte for byte, from the report once it has been through JSON, as the database column holds it', () => {
     // A report with what JSON could change: text outside ASCII, a quote and a line break, and fractions of a dollar.
     const report = buildReport(input({ ranBy: 'Zoë "olga" Müller', cases: [passedCase({ title: 'Ein Fall\nmit Umlauten', costUsd: 0.1 + 0.2 })] }));
     const stored = JSON.parse(JSON.stringify(report)) as unknown;
@@ -213,7 +216,9 @@ describe('reportMarkdown', () => {
     expect(markdown).toContain('Every stage was covered.');
     expect(markdown).toContain('Compared with run run-1, which finished 2026-11-26T10:00:00.000Z:\n\n- Factory version: 0.2.0 then, unknown now');
     expect(markdown).toContain('- LEFT BEHIND, remove by hand: the branch factory/wi-41 in Reference (HTTP 403)');
-    expect(markdown).not.toContain('Nothing else was left behind');
+    // Something was left behind, so neither all-clear is given.
+    expect(markdown).not.toContain('Nothing to remove.');
+    expect(markdown).not.toContain('Nothing was left behind.');
   });
 
   it('says what --keep left, and when there was nothing to remove', () => {

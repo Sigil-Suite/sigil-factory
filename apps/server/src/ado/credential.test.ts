@@ -77,7 +77,7 @@ describe('the Azure DevOps credential', () => {
 
 describe('the header git sends', () => {
   it('is Basic with an empty user name for a personal access token', () => {
-    expect(gitAuthHeader({ kind: 'pat', token: 'pat' })).toBe(`Authorization: Basic ${Buffer.from(':pat').toString('base64')}`);
+    expect(gitAuthHeader({ kind: 'pat', token: 'pat' })).toBe('Authorization: Basic OnBhdA==');
   });
 
   it('is Bearer for an Entra token', () => {

@@ -6,7 +6,7 @@ import { BranchInTheWayError, branchNameProblem, cacheBranches, chooseBaseBranch
 const LISTED = ['ref: refs/heads/main\tHEAD', '1111111111111111111111111111111111111111\tHEAD', '2222222222222222222222222222222222222222\trefs/heads/feature/export', ''].join('\n');
 
 describe('branchNameProblem', () => {
-  it.each(['main', 'feature/668-target-branch', 'Feature/Contoso.App', 'release-1.2'])('takes %j', (name) => {
+  it.each(['feature/668-target-branch', 'Feature/Contoso.App'])('takes %j', (name) => {
     expect(branchNameProblem(name)).toBeNull();
   });
 

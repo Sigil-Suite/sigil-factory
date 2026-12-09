@@ -82,7 +82,7 @@ export interface FactoryStageRunnerDependencies {
    * job's reference folder before the agent starts (`reference-fetch.ts`). Without it, none are.
    */
   references?: ReferenceFetcher;
-  workspaces: Pick<WorkspaceManager, 'prepare' | 'ensureBranch' | 'remove' | 'commitAll' | 'push' | 'changedFiles' | 'fileAt' | 'mergeBase' | 'mergeTarget' | 'stageAll' | 'unmergedPaths' | 'unstagedChanges' | 'workingText'>;
+  workspaces: Pick<WorkspaceManager, 'prepare' | 'ensureBranch' | 'remove' | 'commitAll' | 'push' | 'changedFiles' | 'fileAt' | 'mergeBase' | 'holdsCommit' | 'mergeTarget' | 'stageAll' | 'unmergedPaths' | 'unstagedChanges' | 'workingText'>;
   /** A stage opens, reads and comments on pull requests. It publishes and completes none: that is the Feature run's, once a story clears the bar. */
   pullRequests: Omit<PullRequestGateway, 'complete' | 'publish' | 'updateDescription'>;
   /**

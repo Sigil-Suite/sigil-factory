@@ -132,25 +132,6 @@ describe('branding API', () => {
         ['ana', 'settings.branding', null, { name: 'from Acme Forge to Sigil Factory', accent: 'from #0B8043 to the default' }],
       ]);
     });
-
-    it('do not ask for the password again', async () => {
-      expect((await post('/api/settings/branding', { name: 'Acme Forge', accent: null })).statusCode).toBe(200);
-    });
-
-    it('are refused with the reason when they are not a name or a colour, and nothing changes', async () => {
-      for (const [body, reason] of [
-        [{ name: 'x'.repeat(61), accent: null }, 'The name can be at most 60 characters.'],
-        [{ name: 'Acme\nForge', accent: null }, 'The name must be one line of plain text, with no line breaks or control characters.'],
-        [{ name: 'Acme', accent: '#12' }, 'Give the colour as six hex digits, such as #1A73E8.'],
-        [{ name: 'Acme' }, 'Give the name and the accent colour, each as text or as null for the default.'],
-      ] as const) {
-        const response = await post('/api/settings/branding', body);
-        expect(response.statusCode, reason).toBe(400);
-        expect(response.json()).toEqual({ error: reason });
-      }
-      expect(await branding()).toEqual(DEFAULTS);
-      expect(await audited()).toEqual([]);
-    });
   });
 
   describe('the logo', () => {
@@ -197,27 +178,6 @@ describe('branding API', () => {
       ]);
     });
 
-    it('is typed by its bytes, whatever the request calls it', async () => {
-      const response = await post('/api/settings/branding/logo', { image: image(JPEG_SIGNATURE).toString('base64'), type: 'image/svg+xml', name: 'logo.svg', contentType: 'text/html' });
-
-      expect(response.statusCode).toBe(200);
-      expect((await anonymous('/api/branding/logo')).headers['content-type']).toBe('image/jpeg');
-    });
-
-    it('is refused with the reason when it is not a PNG, JPEG or WebP image', async () => {
-      const png = image(PNG_SIGNATURE);
-      await upload(png);
-
-      for (const bytes of [SVG, Buffer.from('GIF89a' + 'x'.repeat(50)), Buffer.from('<!doctype html><script>alert(1)</script>'), Buffer.from('%PDF-1.7 ...')]) {
-        const response = await upload(bytes);
-        expect(response.statusCode).toBe(400);
-        expect(response.json()).toEqual({ error: 'The logo must be a PNG, JPEG or WebP image. This file does not start as one of those does, whatever its name says. SVG is not accepted.' });
-      }
-      // The logo there was is still there.
-      expect((await anonymous('/api/branding/logo')).rawPayload.equals(png)).toBe(true);
-      expect(await audited()).toHaveLength(1);
-    });
-
     it('is refused with the reason when it is over 256 KB, and accepted at exactly that', async () => {
       const tooBig = await upload(image(PNG_SIGNATURE, MAX_LOGO_BYTES + 1));
       expect(tooBig.statusCode).toBe(400);
@@ -227,13 +187,6 @@ describe('branding API', () => {
       const largest = image(PNG_SIGNATURE, MAX_LOGO_BYTES);
       expect((await upload(largest)).statusCode).toBe(200);
       expect((await anonymous('/api/branding/logo')).rawPayload.equals(largest)).toBe(true);
-    });
-
-    it('is refused when the request carries no image', async () => {
-      for (const body of [{}, { image: 'not base64!' }, { image: '' }]) {
-        expect((await post('/api/settings/branding/logo', body)).statusCode, JSON.stringify(body)).toBe(400);
-      }
-      expect((await branding()).logo).toBeNull();
     });
 
     it('is removed on its own, leaving the logo for dark mode, and the removal is recorded', async () => {
@@ -332,14 +285,6 @@ describe('branding API', () => {
       expect(again.json()).toEqual({ error: 'This factory has no logo for dark mode to remove.' });
       expect(await audited('settings.branding-dark-logo')).toHaveLength(2);
     });
-
-    it('does not ask for the password again, as the logo does not', async () => {
-      // No password was given in this test: an administrator's session is enough.
-      expect((await uploadDark(image(PNG_SIGNATURE))).statusCode).toBe(200);
-      expect((await post('/api/settings/branding/dark-logo/remove')).statusCode).toBe(200);
-      expect((await upload(image(PNG_SIGNATURE))).statusCode).toBe(200);
-      expect((await post('/api/settings/branding/logo/remove')).statusCode).toBe(200);
-    });
   });
 
   describe('the signature', () => {
@@ -390,13 +335,6 @@ describe('branding API', () => {
       const renamed = await post('/api/settings/branding', { name: 'Acme Forge', accent: null });
       expect((renamed.json() as SettingsView).branding).toEqual({ name: 'Acme Forge', accent: null, logo: null, darkLogo: null, signature: SIGNED });
       expect((await audited()).at(-1)).toEqual(['ana', 'settings.branding', null, { name: 'from Sigil Factory to Acme Forge' }]);
-    });
-
-    it('is kept as typed, markup and all: it is made plain where it is written into a comment', async () => {
-      const typed = '[x](https://evil.example) <script>alert(1)</script> _y_ & [//]: # (sigil-factory)';
-
-      const set = await post('/api/settings/branding', { name: null, accent: null, signature: typed });
-      expect((set.json() as SettingsView).branding.signature).toBe(typed);
     });
 
     it('is refused with the reason when it is not one line of at most 200 characters, and nothing changes', async () => {

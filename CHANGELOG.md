@@ -1,40 +1,53 @@
 # Changelog
 
+## 1.1.1
+
+A bug-fix release.
+
+### Bug Fixes
+
+- **A review after a fix or address round checks only what the round changed.** It no longer
+  reviews the whole pull request again, and says which kind of review it ran.
+- **Fix and address run the failed pipeline step before they push.** They are given the
+  step's command, and say on the pull request whether they ran it.
+- **The Linux installer adds the system libraries a headless browser needs**, so a repo's
+  browser tests can run in a job.
+
+### Known Limitations
+
+- Browser tests still need setup by each repo: a setup command that downloads the browser,
+  and the hosts it comes from allowed. This has not yet been tried on an installed factory.
+  See [Checks that need a headless browser](docs/using-the-factory.md#checks-that-need-a-headless-browser).
+
 ## 1.1.0
 
-- **The service keeps answering while large builds run** (the known limit of 1.0.0). On
-  Linux a job's processes start at CPU niceness 10 and the idle I/O class, in a cgroup of
-  their own whose memory and disk writes give way to the service's (the unit now has
-  `Delegate=yes`, and no longer `ProtectControlGroups=yes`). `deploy/install.sh` gives each
-  disk under the data and work folders an I/O scheduler that honours those classes, by a udev
-  rule, and sets the kernel to write a build's output in small steps and to keep the
-  service's memory out of swap. The database commits without waiting for the disk each time,
-  which under WAL can lose the last moments of work to a power cut but never corrupts it. See
-  [the Linux playbook](docs/playbooks/linux.md#the-kernels-writeback-and-swap-settings).
-- **A job's warm cache is cloned where the disk can.** The copy of a repo's cache and build
-  output into a job's workspace runs as a job's processes do, at low priority, instead of
-  inside the service, and on XFS (made with `reflink=1`) or btrfs each file is a clone, made
-  at once. On ext4 every byte is still copied. The job's page says which, and how long it
-  took; [Disk for large builds](docs/installing.md#disk-for-large-builds) says how to give
-  the work folder a file system that clones.
-- **A job that reaches its turn limit says so.** It failed as "The agent stopped
-  unexpectedly"; it now says it reached the limit, with the turns it took against the stage's
-  limit, and asks for the work item to be split or narrowed before a retry.
-- **Reviews post findings from a severity you choose.** The setting Reviews post findings
-  from (`review-post-severity`: high, medium or low, high by default) applies to every
-  review, for the factory, a project or a repo. The findings below it are listed in the
-  review's summary. A safety-critical repo still posts every finding.
-- **PDF tools for the agents.** The installer adds poppler-utils, qpdf and pypdf, and the
-  agents read a PDF attached to a work item a page at a time. poppler-utils is under the
-  GPL, installed from the distribution as a separate program and run as a command, as
-  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says.
-- **A wiki on GitHub**, generated from the guides, with light and dark screenshots.
+A release with new features and bug fixes.
 
-**Known limit:** whether the service now keeps answering while one or two Rust jobs build on
-a small server with one slow disk has not yet been seen on a server. Until it has, the advice
-in [Disk for large builds](docs/installing.md#disk-for-large-builds) stands: a fast disk of
-its own for the work folder, with a file system that clones, and fewer jobs at once until the
-disk keeps up.
+### Features
+
+- **Choose which review findings are posted.** The setting `review-post-severity` (high,
+  medium or low; high by default) sets the lowest severity posted. Lower findings are listed
+  in the review's summary.
+- **PDF tools for the agents.** The installer adds poppler-utils, qpdf and pypdf, so agents
+  can read PDFs attached to work items.
+- **A wiki on GitHub**, made from the guides.
+
+### Bug Fixes
+
+- **The service keeps responding while large builds run.** On Linux, jobs now run at low CPU
+  and disk priority, and the installer sets up the disk so the service comes first. See
+  [the Linux playbook](docs/playbooks/linux.md#the-kernels-writeback-and-swap-settings).
+- **Starting a job no longer copies the whole build cache byte by byte.** On XFS or btrfs
+  each file is cloned at once; on ext4 it is still copied, at low priority. The job's page
+  says which.
+- **A job that runs out of turns says so**, and shows the turns used against the limit,
+  instead of "The agent stopped unexpectedly".
+
+### Known Limitations
+
+- It hasn't yet been seen on a real server whether the service keeps responding while Rust
+  builds run on a small server with one slow disk. Until it has, give the work folder a fast
+  disk of its own; see [Disk for large builds](docs/installing.md#disk-for-large-builds).
 
 ## 1.0.1
 

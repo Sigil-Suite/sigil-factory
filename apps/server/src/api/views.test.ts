@@ -149,7 +149,8 @@ describe('jobs', () => {
       workItemUrl: 'https://dev.azure.com/example/Contoso%20Labs/_workitems/edit/42',
       pullRequestUrl: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7',
     });
-    expect(jobDetailView(job(), ORG, 5).maxTurns).toBeGreaterThan(0);
+    // The implement stage's own limit.
+    expect(jobDetailView(job(), ORG, 5).maxTurns).toBe(200);
   });
 
   it('gives no links while the organization is unknown, no pull request link without one, and no turn limit for a stage it does not know', () => {

@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { BUILD_OUTPUT_FOLDER, buildCommandsOf, buildOutputsOf, buildsOutput, cachePathLine, cacheSizeText, hasWarmUp, MAX_WARM_UP_CHARS, MAX_WARM_UP_ENTRIES, NO_WARM_UP, parseCachePath, relativePathProblem, tidyWarmUp, type WarmUpLines } from './warm-up.js';
+import { buildCommandsOf, buildOutputsOf, buildsOutput, cachePathLine, cacheSizeText, hasWarmUp, NO_WARM_UP, parseCachePath, relativePathProblem, tidyWarmUp, type WarmUpLines } from './warm-up.js';
 
 /** A Rust repo's warm-up, as the docs give it. */
 const CARGO: WarmUpLines = {
@@ -27,7 +27,7 @@ describe('relativePathProblem', () => {
       expect(relativePathProblem(path, 'The cache path'), path).toBe(`The cache path "${path}" may not hold "..", "." or an empty folder name.`);
     }
     expect(relativePathProblem('a\nb', 'The key file')).toMatch(/holds a line break/);
-    expect(relativePathProblem('x'.repeat(MAX_WARM_UP_CHARS + 1), 'The key file')).toMatch(new RegExp(`longer than ${MAX_WARM_UP_CHARS} characters`));
+    expect(relativePathProblem('x'.repeat(1001), 'The key file')).toMatch(/longer than 1000 characters/);
   });
 });
 
@@ -79,8 +79,8 @@ describe('tidyWarmUp', () => {
   });
 
   it('gives every problem, in order', () => {
-    expect(tidyWarmUp({ commands: ['cargo fetch', `echo ${'x'.repeat(MAX_WARM_UP_CHARS)}`], keyFiles: ['../Cargo.lock'], probe: 'a\0b', paths: ['write cargo'] }).problems).toEqual([
-      `The command "echo ${'x'.repeat(35)}…" is longer than ${MAX_WARM_UP_CHARS} characters.`,
+    expect(tidyWarmUp({ commands: ['cargo fetch', `echo ${'x'.repeat(1000)}`], keyFiles: ['../Cargo.lock'], probe: 'a\0b', paths: ['write cargo'] }).problems).toEqual([
+      `The command "echo ${'x'.repeat(35)}…" is longer than 1000 characters.`,
       'The command "a\0b" holds a line break or a NUL character.',
       'The key file "../Cargo.lock" may not hold "..", "." or an empty folder name.',
       '"write cargo" is not "read <path>", "copy <path> to home" or "copy <path> to workspace".',
@@ -88,15 +88,15 @@ describe('tidyWarmUp', () => {
   });
 
   it('refuses more entries than a repo may set', () => {
-    const many = (make: (index: number) => string) => Array.from({ length: MAX_WARM_UP_ENTRIES + 1 }, (_, index) => make(index));
+    const many = (make: (index: number) => string) => Array.from({ length: 21 }, (_, index) => make(index));
     expect(tidyWarmUp({ commands: many((index) => `step ${index}`), keyFiles: many((index) => `f${index}`), probe: null, paths: many((index) => `read p${index}`) }).problems).toEqual([
-      `A repo may set at most ${MAX_WARM_UP_ENTRIES} warm-up commands.`,
-      `A repo may set at most ${MAX_WARM_UP_ENTRIES} key files.`,
-      `A repo may set at most ${MAX_WARM_UP_ENTRIES} cache paths.`,
+      'A repo may set at most 20 warm-up commands.',
+      'A repo may set at most 20 key files.',
+      'A repo may set at most 20 cache paths.',
     ]);
     expect(tidyWarmUp({ ...CARGO, build: many((index) => `build ${index}`), outputs: many((index) => `out${index}`) }).problems).toEqual([
-      `A repo may set at most ${MAX_WARM_UP_ENTRIES} build commands.`,
-      `A repo may set at most ${MAX_WARM_UP_ENTRIES} build output folders.`,
+      'A repo may set at most 20 build commands.',
+      'A repo may set at most 20 build output folders.',
     ]);
   });
 });
@@ -129,7 +129,7 @@ describe("a warm-up's build (story 653)", () => {
   });
 
   it('keeps the cache paths out of the folder that holds the build output', () => {
-    expect(tidyWarmUp({ ...BUILD, paths: [`read ${BUILD_OUTPUT_FOLDER}/target`] }).problems).toEqual([`The cache path ${BUILD_OUTPUT_FOLDER}/target is in ${BUILD_OUTPUT_FOLDER}, which holds the build output.`]);
+    expect(tidyWarmUp({ ...BUILD, paths: ['read .build-output/target'] }).problems).toEqual(['The cache path .build-output/target is in .build-output, which holds the build output.']);
   });
 
   it('checks the build commands as it checks the others', () => {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { OpenReviewThread } from '../orchestrator/ports.js';
-import { earlierFindings, earlierFindingsTask, MAX_EARLIER_FINDING_CHARS, MAX_EARLIER_FINDINGS, markRepeats, repeatedNote, type EarlierFinding } from './earlier-findings.js';
+import { earlierFindings, earlierFindingsTask, markRepeats, repeatedNote, type EarlierFinding } from './earlier-findings.js';
 import { signComment } from './feedback.js';
 import { findingComment, type Finding } from './findings.js';
 import { findingPlace } from './review.js';
@@ -73,12 +73,13 @@ describe('earlierFindingsTask', () => {
   });
 
   it('caps how many it lists and how much of each', () => {
-    const many = Array.from({ length: MAX_EARLIER_FINDINGS + 2 }, (_, index): EarlierFinding => ({ threadId: index + 1, severity: 'medium', comment: index === 0 ? 'x'.repeat(MAX_EARLIER_FINDING_CHARS + 5) : 'y' }));
+    const many = Array.from({ length: 42 }, (_, index): EarlierFinding => ({ threadId: index + 1, severity: 'medium', comment: index === 0 ? 'x'.repeat(2_005) : 'y' }));
     const task = earlierFindingsTask(many);
 
-    expect(task).toContain(`left ${MAX_EARLIER_FINDINGS + 2} findings whose threads are still open, in the <earlier_findings> block (the first ${MAX_EARLIER_FINDINGS})`);
-    expect(task).toContain(`${'x'.repeat(MAX_EARLIER_FINDING_CHARS)} (shortened)`);
-    expect(task).not.toContain(`Thread ${MAX_EARLIER_FINDINGS + 1},`);
+    expect(task).toContain('left 42 findings whose threads are still open, in the <earlier_findings> block (the first 40)');
+    expect(task).toContain(`\n${'x'.repeat(2_000)} (shortened)`);
+    expect(task).toContain('Thread 40,');
+    expect(task).not.toContain('Thread 41,');
   });
 });
 

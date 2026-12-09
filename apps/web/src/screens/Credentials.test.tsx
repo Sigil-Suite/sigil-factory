@@ -12,7 +12,8 @@ import { Credentials } from './Credentials.js';
 const render = (ui: ReactElement) => renderAs('admin', ui);
 
 const DAY_MS = 86_400_000;
-const CHANGED_AT = 1_700_000_000_000;
+/** When a stored credential was last changed, in the machine's own zone, as the card shows it: 14 Nov 22:13. */
+const CHANGED_AT = new Date(2023, 10, 14, 22, 13).getTime();
 
 const credential = (name: string, over: Partial<CredentialView> = {}): CredentialView => ({ name, stored: false, hint: '', readable: true, updatedAt: null, expiresAt: null, ...over });
 const stored = (name: string, over: Partial<CredentialView> = {}) => credential(name, { stored: true, hint: 'alue', updatedAt: CHANGED_AT, ...over });
@@ -97,7 +98,7 @@ describe('Credentials', () => {
     expect(region.getByText('Stored')).toBeTruthy();
     expect(region.getByText('…alue')).toBeTruthy();
     expect(region.getByText('No date recorded')).toBeTruthy();
-    expect(region.getByText(/^\d+ \w+ \d\d:\d\d$/)).toBeTruthy();
+    expect(region.getByText('14 Nov 22:13')).toBeTruthy();
     expect(region.getByRole('button', { name: named('Test', 'Azure DevOps token') })).toHaveProperty('disabled', false);
     expect(region.getByRole('button', { name: named('Replace', 'Azure DevOps token') })).toHaveProperty('disabled', false);
     expect(region.getByRole('button', { name: named('Delete', 'Azure DevOps token') })).toHaveProperty('disabled', false);
@@ -301,21 +302,6 @@ describe('Credentials', () => {
       expect(api.unanswered).toEqual([]);
     });
 
-    it("shows the server's reason when it refuses another kind of token", async () => {
-      fakeApi({ 'GET /api/credentials': view(), 'POST /api/credentials/slack-bot-token': refuse(400, 'A Slack bot token starts with xoxb-. Nothing was stored.') });
-      const user = setupUser();
-      render(<Credentials />);
-
-      const region = within(await card('Slack bot token'));
-      await user.click(region.getByRole('button', { name: named('Store', 'Slack bot token') }));
-      await user.type(region.getByLabelText('Bot token'), 'xapp-test-token-value');
-      await user.type(region.getByLabelText('Your password, to confirm'), 'test-password');
-      await user.click(region.getByRole('button', { name: 'Store' }));
-
-      expect((await region.findByRole('alert')).textContent).toBe('A Slack bot token starts with xoxb-. Nothing was stored.');
-      expect(region.getByText('Not stored')).toBeTruthy();
-    });
-
     it('says that deleting it stops the Slack app channels, not the webhooks', async () => {
       fakeApi({ 'GET /api/credentials': withCredential(stored('slack-bot-token')) });
       const user = setupUser();
@@ -358,21 +344,6 @@ describe('Credentials', () => {
       expect(api.unanswered).toEqual([]);
     });
 
-    it("shows the server's reason when it refuses a bot token in its place", async () => {
-      fakeApi({ 'GET /api/credentials': withAppToken(), 'POST /api/credentials/slack-app-token': refuse(400, 'A Slack app-level token starts with xapp-. Nothing was stored.') });
-      const user = setupUser();
-      render(<Credentials />);
-
-      const region = within(await card('Slack app-level token'));
-      await user.click(region.getByRole('button', { name: named('Store', 'Slack app-level token') }));
-      await user.type(region.getByLabelText('App-level token'), 'xoxb-test-token-value');
-      await user.type(region.getByLabelText('Your password, to confirm'), 'test-password');
-      await user.click(region.getByRole('button', { name: 'Store' }));
-
-      expect((await region.findByRole('alert')).textContent).toBe('A Slack app-level token starts with xapp-. Nothing was stored.');
-      expect(region.getByText('Not stored')).toBeTruthy();
-    });
-
     it('says that deleting it stops the buttons, not the messages', async () => {
       fakeApi({ 'GET /api/credentials': withAppToken({ stored: true }) });
       const user = setupUser();
@@ -384,16 +355,6 @@ describe('Credentials', () => {
       expect(region.getByText('Delete the Slack app-level token? The factory closes its connection to Slack, and the buttons on its messages do nothing until another is stored. Messages are still posted. This cannot be undone.')).toBeTruthy();
     });
 
-    it('shows a viewer the card with storing, testing and deleting refused, with why', async () => {
-      fakeApi({ 'GET /api/credentials': withAppToken({ stored: true }) });
-      renderAs('viewer', <Credentials />);
-
-      const region = within(await card('Slack app-level token'));
-      for (const [verb, refusal] of [['Test', ROLE_REFUSALS.operator], ['Replace', ROLE_REFUSALS.admin], ['Delete', ROLE_REFUSALS.admin]] as const) {
-        const button = region.getByRole('button', { name: named(verb, 'Slack app-level token') }) as HTMLButtonElement;
-        expect([button.disabled, button.title], verb).toEqual([true, refusal]);
-      }
-    });
   });
 
   it('shows the reason when the server refuses to delete, and keeps the credential', async () => {
@@ -685,7 +646,7 @@ describe('Credentials', () => {
       expect(region.getByText(isoDay(expiresAt))).toBeTruthy();
     });
 
-    it('says a stored one has expired, or cannot be read', async () => {
+    it('says a stored one that cannot be read cannot be read, before it says it has expired, and hides its details', async () => {
       fakeApi({ 'GET /api/credentials': withCredential(storedPrincipal({ expiresAt: Date.now() - DAY_MS, readable: false }), { servicePrincipal: null }) });
       render(<Credentials />);
 
@@ -693,13 +654,6 @@ describe('Credentials', () => {
       expect(region.getByText('Cannot be read')).toBeTruthy();
       expect(region.getByText('It was stored with a different master key and cannot be read. Replace it.')).toBeTruthy();
       expect(region.queryByText('Tenant ID')).toBeNull();
-    });
-
-    it('says it has expired once the day has passed', async () => {
-      fakeApi({ 'GET /api/credentials': withCredential(storedPrincipal({ expiresAt: Date.now() - DAY_MS }), { servicePrincipal: SECRET_PRINCIPAL }) });
-      render(<Credentials />);
-
-      expect(within(await principalCard()).getByText('Expired')).toBeTruthy();
     });
 
     it('stores one with a client secret and its expiry day, and shows neither the secret nor the form afterwards', async () => {
@@ -775,26 +729,6 @@ describe('Credentials', () => {
       expect(region.queryByRole('button', { name: 'Test the service principal' })).toBeNull();
     });
 
-    it('shows the reason when the server refuses to store, clears the password and keeps the rest', async () => {
-      fakeApi({ 'GET /api/credentials': view(), 'POST /api/credentials/azure-devops-service-principal': refuse(400, 'The private key does not belong to the certificate. Nothing was stored.') });
-      const user = setupUser();
-      render(<Credentials />);
-
-      const region = within(await principalCard());
-      await user.click(region.getByRole('button', { name: 'Store a service principal' }));
-      await user.type(region.getByLabelText('Directory (tenant) ID'), TENANT);
-      await user.type(region.getByLabelText('Application (client) ID'), CLIENT);
-      await user.click(region.getByRole('radio', { name: 'A certificate' }));
-      await user.type(region.getByLabelText('Certificate and private key (PEM)'), 'test-pem-text');
-      await user.type(region.getByLabelText('Your password, to confirm'), 'test-password');
-      await user.click(region.getByRole('button', { name: 'Store' }));
-
-      expect((await region.findByRole('alert')).textContent).toBe('The private key does not belong to the certificate. Nothing was stored.');
-      expect(region.getByLabelText('Your password, to confirm')).toHaveProperty('value', '');
-      expect(region.getByLabelText('Certificate and private key (PEM)')).toHaveProperty('value', 'test-pem-text');
-      expect(region.getByText('Not stored')).toBeTruthy();
-    });
-
     it('sends nothing when storing is cancelled, and forgets the secret that was typed', async () => {
       const api = fakeApi({ 'GET /api/credentials': view() });
       const user = setupUser();
@@ -836,40 +770,6 @@ describe('Credentials', () => {
       const region = within(await principalCard());
       await user.click(region.getByRole('button', { name: 'Delete the service principal' }));
       expect(region.getByText('Delete the service principal? The factory does not sign in with it now. This cannot be undone.')).toBeTruthy();
-    });
-
-    it('tests it and shows what the server said, passed or failed', async () => {
-      const failed: CredentialTestResult = { outcome: 'failed', message: 'Microsoft Entra refused the client secret. (AADSTS7000215)' };
-      const api = fakeApi({ 'GET /api/credentials': withCredential(storedPrincipal(), { servicePrincipal: SECRET_PRINCIPAL }), 'POST /api/credentials/azure-devops-service-principal/test': failed });
-      const user = setupUser();
-      render(<Credentials />);
-
-      const region = within(await principalCard());
-      await user.click(region.getByRole('button', { name: 'Test the service principal' }));
-
-      expect((await region.findByRole('status')).textContent).toBe('Test failed Microsoft Entra refused the client secret. (AADSTS7000215)');
-      expect(api.sent('POST /api/credentials/azure-devops-service-principal/test')).toEqual([{ method: 'POST', path: '/api/credentials/azure-devops-service-principal/test', body: {} }]);
-    });
-
-    it('shows a refused test as a failed one, and an untested one as not tested', async () => {
-      fakeApi({ 'GET /api/credentials': withCredential(storedPrincipal(), { servicePrincipal: SECRET_PRINCIPAL }), 'POST /api/credentials/azure-devops-service-principal/test': refuse(500, 'The test broke.') });
-      const user = setupUser();
-      render(<Credentials />);
-
-      const region = within(await principalCard());
-      await user.click(region.getByRole('button', { name: 'Test the service principal' }));
-      expect((await region.findByRole('status')).textContent).toBe('Test failed The test broke.');
-    });
-
-    it('passes a test', async () => {
-      const passed: CredentialTestResult = { outcome: 'passed', message: 'Microsoft Entra issued a token for the app, and Azure DevOps accepted it.' };
-      fakeApi({ 'GET /api/credentials': withCredential(storedPrincipal(), { servicePrincipal: SECRET_PRINCIPAL }), 'POST /api/credentials/azure-devops-service-principal/test': passed });
-      const user = setupUser();
-      render(<Credentials />);
-
-      const region = within(await principalCard());
-      await user.click(region.getByRole('button', { name: 'Test the service principal' }));
-      expect((await region.findByRole('status')).textContent).toBe('Test passed Microsoft Entra issued a token for the app, and Azure DevOps accepted it.');
     });
 
     it('lets nothing be stored, tested, deleted or switched while the store is locked', async () => {

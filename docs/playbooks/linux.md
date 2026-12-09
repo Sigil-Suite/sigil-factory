@@ -70,7 +70,7 @@ sudo deploy/install.sh --package sigil-factory-linux-x64.tar.gz   # the pipeline
 ```
 
 The script installs Node.js 24 and git if they are missing (or Node.js is older than 24),
-installs bubblewrap, socat and ripgrep for the sandbox (see below) and the [PDF tools](#the-pdf-tools), creates the `sigil-factory` user, makes the package from the checkout and copies it into
+installs bubblewrap, socat and ripgrep for the sandbox (see below), the [PDF tools](#the-pdf-tools) and the [libraries for a headless browser](#libraries-for-a-headless-browser), creates the `sigil-factory` user, makes the package from the checkout and copies it into
 place (see [The package](../installing.md#the-package)), installs the systemd unit and the
 admin command, sets the kernel's writeback and swap settings (see
 [below](#the-kernels-writeback-and-swap-settings)), starts the service, and ends by checking
@@ -368,6 +368,20 @@ The factory does not depend on them: with any of them removed
 (`sudo apt-get remove poppler-utils qpdf python3-pypdf`), an agent falls back on the next way
 to read a PDF and in the end on the Read tool, and nothing else changes. The next run of the
 install script, an upgrade included, installs them again.
+
+## Libraries for a headless browser
+
+A repo whose checks drive a browser (Playwright, Lighthouse, ChromeDriver) downloads the
+browser in its own setup commands or warm-up, but the browser loads system libraries a job
+cannot install, since its commands run without root. From 1.1.1 the install script installs
+them with apt on every run, an upgrade included, without their recommended packages: the
+libraries Playwright lists for Chromium on Ubuntu (`BROWSER_LIBRARIES` in
+`deploy/install.sh`), each by the name the release has, the 64-bit time name
+(`libasound2t64`) first where Ubuntu 24.04 and Debian 13 renamed it. A library the release
+has under neither name is left out with a warning. It prints how many it installed. Their
+licences are in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md#system-tools). How a
+repo gets its browser, and the hosts it needs, is in
+[Checks that need a headless browser](../using-the-factory.md#checks-that-need-a-headless-browser).
 
 ## The kernel's writeback and swap settings
 

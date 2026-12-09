@@ -106,7 +106,7 @@ export interface KindRules {
 export const KIND_RULES: Record<StageKind, KindRules> = {
   read: { pullRequest: { use: 'none' }, checksOut: 'default-branch', changesCode: false, blocks: [] },
   write: { pullRequest: { use: 'checks' }, checksOut: 'item-branch', changesCode: true, blocks: [] },
-  review: { pullRequest: { use: 'required', wantedFor: 'to review' }, checksOut: 'item-branch', changesCode: false, blocks: ['watched_files', 'dependency_changes', 'earlier_findings'] },
+  review: { pullRequest: { use: 'required', wantedFor: 'to review' }, checksOut: 'item-branch', changesCode: false, blocks: ['watched_files', 'dependency_changes', 'earlier_findings', 'last_review'] },
   fix: { pullRequest: { use: 'required', wantedFor: 'whose build or conflicts could be fixed' }, checksOut: 'item-branch', changesCode: true, blocks: ['pipeline_output', 'conflicted_files'] },
   address: { pullRequest: { use: 'required', wantedFor: 'whose review comments could be addressed' }, checksOut: 'item-branch', changesCode: true, blocks: ['review_comments', 'failed_step_logs'] },
   test: { pullRequest: { use: 'required', wantedFor: 'to add tests to' }, checksOut: 'item-branch', changesCode: true, blocks: [] },

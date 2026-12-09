@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { retryWhileWaiting, startReporter, WAITING_RETRY_MS, type StartLog, type StartOutcome, type WaitingTimers } from './factory-waiting.js';
 
 /** Timers that fire only when told. */
@@ -145,8 +145,17 @@ describe('retryWhileWaiting', () => {
     expect(timers.callbacks.size).toBe(0);
   });
 
-  it('keeps the service from waiting on it with the real timers', () => {
-    const retry = retryWhileWaiting(new FakeHost(waiting('none stored'), [waiting('none stored')]), () => undefined, { intervalMs: 60_000 });
-    retry.stop();
+  it('does not keep the service alive by itself with the real timers', () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    try {
+      const retry = retryWhileWaiting(new FakeHost(waiting('none stored'), [waiting('none stored')]), () => undefined, { intervalMs: 60_000 });
+
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+      expect(setIntervalSpy.mock.calls[0]![1]).toBe(60_000);
+      expect((setIntervalSpy.mock.results[0]!.value as NodeJS.Timeout).hasRef()).toBe(false);
+      retry.stop();
+    } finally {
+      setIntervalSpy.mockRestore();
+    }
   });
 });

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditLog } from '../db/audit.js';
 import type { DbHandle } from '../db/client.js';
 import { openTestDatabase } from '../db/testing.js';
@@ -143,8 +143,31 @@ describe('the audit check and export schedule', () => {
     expect(errors).toEqual([]);
   });
 
-  it('uses real timers that do not keep the process alive', async () => {
-    schedule = scheduleAuditExport({ runScheduled: async () => undefined });
-    await schedule.stop();
+  it('runs on timers of its own a minute after start-up and then daily, which do not keep the process alive and end when it stops', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeout = vi.spyOn(globalThis, 'setTimeout');
+      const interval = vi.spyOn(globalThis, 'setInterval');
+      let runs = 0;
+      schedule = scheduleAuditExport({ runScheduled: async () => void (runs += 1) });
+
+      const timers = [...timeout.mock.results, ...interval.mock.results].map((result) => result.value as NodeJS.Timeout);
+      expect(timers.map((timer) => timer.hasRef())).toEqual([false, false]);
+
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(runs).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runs).toBe(1);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 - 60_000);
+      expect(runs).toBe(2);
+
+      await schedule.stop();
+      schedule = null;
+      await vi.advanceTimersByTimeAsync(3 * 24 * 60 * 60_000);
+      expect(runs).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });

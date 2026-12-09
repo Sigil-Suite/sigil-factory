@@ -39,7 +39,7 @@ describe('qualityOf', () => {
     ]);
 
     expect(quality).toMatchObject({ workItems: 7, implemented: 4, reworked: 3, reworkRate: 0.75, fixJobs: 2, addressJobs: 1 });
-    // Implement, fix and address jobs that finished: 8 succeeded, 2 failed; the cancelled one is left out.
+    // Implement, fix and address jobs that finished: 7 succeeded, 2 failed; the cancelled one is left out.
     expect(quality).toMatchObject({ codeJobs: 9, codeJobsSucceeded: 7 });
     // Items 1 to 4 have pull requests; their jobs cost 4 + 4 + 4 + 2.
     expect(quality).toMatchObject({ pullRequests: 4, costPerPullRequestUsd: 3.5, jobsPerWorkItem: 1.9 });

@@ -8,7 +8,8 @@ import { when } from '../format.js';
 import { deferred, fakeApi, INTEGRITY_ROUTES, NOT_CHECKED, refuse, setupUser, type ApiCall, type FakeApi } from '../testing.js';
 import { Audit } from './Audit.js';
 
-const AT = Date.UTC(2026, 5, 15, 12, 0, 0);
+/** Noon on 15 June 2026 in the machine's own zone, which the log's times are shown in. */
+const AT = new Date(2026, 5, 15, 12, 0, 0).getTime();
 
 const entries: AuditEntryView[] = [
   { id: 3, at: AT, actor: 'ana', action: 'job.cancel', target: 'abcdef1234567890', detail: { reason: 'stuck', note: null } },
@@ -83,7 +84,7 @@ describe('Audit', () => {
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['When', 'Who', 'What', 'Details']);
     const [, cancelled, pushed, created] = screen.getAllByRole('row').map((row) => within(row).queryAllByRole('cell').map((cell) => cell.textContent));
     expect(cancelled!.slice(1)).toEqual(['ana', 'Cancelled job-abcdef12', 'reason: stuck']);
-    expect(cancelled![0]).toContain('Jun 2026');
+    expect(cancelled![0]).toBe('15 Jun 2026, 12:00:00');
     expect(pushed!.slice(1)).toEqual(['factory', 'Pushed a branch to sandbox', 'branch: factory/42, commands: npm test && npm run lint, skipped: none']);
     expect(created!.slice(1)).toEqual(['setup', 'Created the first account ana', '']);
 

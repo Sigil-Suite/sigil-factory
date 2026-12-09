@@ -224,7 +224,7 @@ describe('SandboxedShell', () => {
     expect(await sandboxed.run('npm ci', options(config('a', []), controller.signal))).toEqual({ exitCode: null, output: 'The job was cancelled before the command started.', timedOut: false });
   });
 
-  it('adds what the sandbox refused to the output of a command that failed, and keeps the output of one that passed as it was', async () => {
+  it('adds what the sandbox refused to the output of a command that failed, and takes no sandbox failure from one that ran out of time', async () => {
     const sandboxed = shell();
     const failed = sandboxed.run('curl https://example.com', options(config('a', [])));
     await handed(1);

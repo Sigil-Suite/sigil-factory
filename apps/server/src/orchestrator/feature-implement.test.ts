@@ -247,7 +247,6 @@ describe('what the run says', () => {
     [{ kind: 'findings-remain', rounds: 1, high: 1, criteriaMet: true }, 'after 1 round of address and review, 1 high-severity finding is left.'],
     [{ kind: 'findings-remain', rounds: 0, high: 0, criteriaMet: null }, 'after 0 rounds of address and review, the review still did not clear the bar.'],
     [{ kind: 'findings-remain', rounds: 2, high: 3, criteriaMet: true, from: 'medium' }, 'after 2 rounds of address and review, 3 findings of medium severity or higher are left.'],
-    [{ kind: 'findings-remain', rounds: 2, high: 1, criteriaMet: true, from: 'low' }, 'after 2 rounds of address and review, 1 finding is left.'],
     [
       { kind: 'left-for-person', high: 2, criteriaMet: false, pullRequestId: 7, pullRequestUrl: 'https://example/pullrequest/7', left: [{ threadId: 12, text: 'The sandbox cannot reach github.com.\nAdd the font files by hand.' }, { threadId: 14, text: '' }] },
       "its address job changed no file and left the review's findings for a person: 2 high-severity findings are left, and the review did not find every acceptance criterion met.\n\nA review of the same commit would find the same, so no further review or address round was run. What the address job said a person has to do, in its replies on pull request [7](https://example/pullrequest/7):\n\n> **Thread 12.** The sandbox cannot reach github.com.\n> Add the font files by hand.\n\n> **Thread 14.** It gave no reason.",

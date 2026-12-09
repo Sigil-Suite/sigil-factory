@@ -386,7 +386,6 @@ describe('credentials API', () => {
   });
 
   it('says the store is locked when the server has no master key', async () => {
-    const locked = buildApp({ db: handle.db, logger: createLogger('silent'), credentials: null, accounts: null });
     const { registerCredentialRoutes } = await import('./credentials.js');
     const open = (await import('fastify')).default();
     open.addHook('onRequest', async (request) => {
@@ -397,7 +396,6 @@ describe('credentials API', () => {
     expect((await open.inject({ method: 'GET', url: '/api/credentials' })).json()).toMatchObject({ available: false });
     expect((await open.inject({ method: 'POST', url: '/api/credentials/azure-devops-pat', payload: { value: PAT, password: PASSWORD } })).statusCode).toBe(409);
     await open.close();
-    await locked.close();
   });
 });
 

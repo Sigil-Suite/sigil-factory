@@ -1186,7 +1186,7 @@ describe('AdoWorkItemGateway', () => {
             }
             return ok.respond(request, index);
           });
-          await expect(gateway.getContext(PROJECT, 42), String(failing)).rejects.toThrow();
+          await expect(gateway.getContext(PROJECT, 42), String(failing)).rejects.toThrow(new TypeError('fetch failed'));
         }
       });
     });

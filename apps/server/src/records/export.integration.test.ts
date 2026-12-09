@@ -11,6 +11,7 @@ import { JobRepository } from '../db/jobs.js';
 import { PullRequestRecords } from '../db/pull-requests.js';
 import { openTestDatabase } from '../db/testing.js';
 import { fakePerson, FakePullRequestGateway, FakeWorkItemGateway } from '../orchestrator/fakes.js';
+import { recordSource } from './azure-devops.js';
 import { prepareRecord, readFactoryVersion, storedSecrets, type RecordSources } from './export.js';
 
 const PRINCIPAL = JSON.stringify({ version: 1, tenantId: 'tenant', clientId: 'client', method: 'secret', secret: 'Abc8Q~principal-secret-value' });
@@ -89,7 +90,7 @@ describe('exporting a record', () => {
     }
 
     it("holds the plans of the project's type and the Tasks a plan fell back to, each with its history, and each pull request's reviewers and who closed it", async () => {
-      const { record, plan, fallback } = await exported((gateway, pullRequests) => ({ gateway: { childrenOfType: gateway.childrenOfType.bind(gateway), changes: gateway.changes.bind(gateway), getState: pullRequests.getState.bind(pullRequests) }, planType: () => 'Plan' }));
+      const { record, plan, fallback } = await exported((gateway, pullRequests) => ({ gateway: recordSource(gateway, pullRequests), planType: () => 'Plan' }));
 
       expect(record.azureDevOps).toMatchObject({
         read: true,
@@ -104,7 +105,7 @@ describe('exporting a record', () => {
     });
 
     it('reads the Tasks once where the plan type is Task itself', async () => {
-      const { record } = await exported((gateway, pullRequests) => ({ gateway: { childrenOfType: gateway.childrenOfType.bind(gateway), changes: gateway.changes.bind(gateway), getState: pullRequests.getState.bind(pullRequests) }, planType: () => 'task' }));
+      const { record } = await exported((gateway, pullRequests) => ({ gateway: recordSource(gateway, pullRequests), planType: () => 'task' }));
       expect(record.azureDevOps.plans.map((entry: { type: string; title: string }) => [entry.type, entry.title])).toEqual([
         ['Task', 'Plan: Add export'],
         ['Task', 'Write the docs'],
@@ -119,7 +120,7 @@ describe('exporting a record', () => {
 
       const failed = await exported((gateway, pullRequests) => {
         pullRequests.unreadable = true;
-        return { gateway: { childrenOfType: gateway.childrenOfType.bind(gateway), changes: gateway.changes.bind(gateway), getState: pullRequests.getState.bind(pullRequests) }, planType: () => 'Plan' };
+        return { gateway: recordSource(gateway, pullRequests), planType: () => 'Plan' };
       });
       expect(failed.record.azureDevOps).toEqual({ read: false, why: "Azure DevOps could not be read, so the plans' history and the pull requests' reviewers are not in the record: Pull request 7 could not be read" });
     });

@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import {
-  HOLDOUT_DIR_VARIABLE,
-  HOLDOUT_REPORT_VARIABLE,
   holdoutEnvironment,
   holdoutFailedError,
   holdoutFailure,
@@ -103,7 +101,7 @@ describe('holdoutPaths and holdoutEnvironment', () => {
   });
 
   it('adds the folder and the report to the commands’ environment', () => {
-    expect(holdoutEnvironment({ PATH: '/usr/bin' }, '/srv/holdout/api', '/h/junit.xml')).toEqual({ PATH: '/usr/bin', [HOLDOUT_DIR_VARIABLE]: '/srv/holdout/api', [HOLDOUT_REPORT_VARIABLE]: '/h/junit.xml' });
+    expect(holdoutEnvironment({ PATH: '/usr/bin' }, '/srv/holdout/api', '/h/junit.xml')).toEqual({ PATH: '/usr/bin', SIGIL_HOLDOUT_DIR: '/srv/holdout/api', SIGIL_HOLDOUT_REPORT: '/h/junit.xml' });
   });
 });
 
@@ -133,6 +131,8 @@ describe('parseHoldoutReport', () => {
 
   it('names none of a report where everything passed', () => {
     expect(parseHoldoutReport(report('<testcase name="a"/><testcase name="b"></testcase>'))).toEqual({ kind: 'read', failed: [] });
+    // Only a failure that is a child of its test case counts, not one deeper in what the case wrote.
+    expect(parseHoldoutReport(report('<testcase name="logs"><system-out><failure>quoted</failure></system-out></testcase>'))).toEqual({ kind: 'read', failed: [] });
   });
 
   it('puts a name on one line, without backticks, cut to its length, and calls a nameless case so', () => {

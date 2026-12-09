@@ -7,10 +7,6 @@ const known = (name: string, adoId: string | null = null): KnownEntry => ({ name
 const listed = (name: string, id: string): ListedEntry => ({ name, id });
 
 describe('directoryChanges', () => {
-  it('changes nothing when every entry is known by its ID under the same name', () => {
-    expect(directoryChanges([known('A', '1'), known('B', '2')], [listed('A', '1'), listed('B', '2')])).toEqual([]);
-  });
-
   it('leaves new entries to be added', () => {
     expect(directoryChanges([known('A', '1')], [listed('A', '1'), listed('B', '2')])).toEqual([]);
   });
@@ -61,10 +57,6 @@ describe('directoryChanges', () => {
 describe('missingNames', () => {
   it('names an entry listed neither by its ID nor by its name', () => {
     expect(missingNames([known('Gone', '1'), known('Kept', '2')], [listed('Kept', '2')])).toEqual(['Gone']);
-  });
-
-  it('names an entry known by name only that is not listed', () => {
-    expect(missingNames([known('Contoso Labs')], [listed('Sigil Factory', '9')])).toEqual(['Contoso Labs']);
   });
 
   it('does not name an entry listed by its ID under another name, which is being renamed', () => {

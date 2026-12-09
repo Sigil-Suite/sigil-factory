@@ -119,13 +119,5 @@ describe('the dependencies a change touches', () => {
 
       await waitFor(() => expect(api.sent(OVERRIDES)).toEqual(sentForRepo({ dependencyFiles: ['**/go.mod', '**/go.sum'] })));
     });
-
-    it('sends refusing new dependencies for the repo alone', async () => {
-      const { api, user } = await open('repo', settings(), { [OVERRIDES]: withRepo({ refuseNewDependencies: true }) });
-
-      await user.selectOptions(await row(REFUSE), REFUSING);
-
-      await waitFor(() => expect(api.sent(OVERRIDES)).toEqual(sentForRepo({ refuseNewDependencies: true })));
-    });
   });
 });

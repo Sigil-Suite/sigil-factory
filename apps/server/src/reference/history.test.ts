@@ -229,7 +229,8 @@ describe('runDetailView', () => {
     ]);
     expect(second).toMatchObject({ id: 'triage', status: 'not covered', reason: 'the project has no Bug type', workItem: null, pullRequestUrl: null, jobs: [] });
     expect(view.report).toMatchObject({ organizationUrl: ORG, fixtureVersion: '1', factory: { version: '0.2.0', commit: 'f7a7d63' }, agentSdk: '0.3.330', claudeCode: { bundled: '2.1.330', reported: ['2.1.330'] }, sinceLastRun: null });
-    expect(view.report!.notCovered).toEqual(report().notCovered);
+    // The suite's own list alone: the triage case ran no stage, so it adds none.
+    expect(view.report!.notCovered.map((entry) => entry.stage)).toEqual(['fix']);
   });
 
   it('says when the served report does not have the recorded hash, and gives no cases for a report it cannot read', () => {

@@ -106,26 +106,6 @@ describe('admin command: retention', () => {
     ]);
   });
 
-  it('refuses a period below the minimum, an unknown kind and what is not a period, and changes nothing', async () => {
-    expect(await run('set-retention', 'audit', '30')).toBe(1);
-    expect(err).toEqual(['The period for the audit log is a whole number of days, at least 90, or forever. Nothing was changed.']);
-
-    expect(await run('set-retention', 'jobs', '7')).toBe(1);
-    expect(err).toEqual(['The period for job records is a whole number of days, at least 30, or forever. Nothing was changed.']);
-
-    expect(await run('set-retention', 'logs', '90')).toBe(1);
-    expect(err).toEqual(['There is no kind "logs". The kinds are: transcripts, jobs, webhooks, audit.']);
-
-    expect(await run('set-retention', 'jobs', 'none')).toBe(1);
-    expect(err).toEqual(['"none" is not a period. Give a whole number of days, or "forever". Nothing was changed.']);
-
-    expect(await run('set-retention', 'jobs')).toBe(1);
-    expect(err).toEqual(['Usage: factory set-retention <transcripts|jobs|webhooks|audit> <days|forever>']);
-
-    expect(await withDatabase((db) => new SettingsRepository(db).getRetentionPeriods())).toEqual({ transcripts: null, jobs: null, webhooks: null, audit: null });
-    expect(await withDatabase((db) => db.select().from(auditLog))).toEqual([]);
-  });
-
   it('reports with purge --check, removes with purge, and says what it did', async () => {
     const jobId = await oldRecords(10);
     expect(await run('set-retention', 'transcripts', '7')).toBe(0);

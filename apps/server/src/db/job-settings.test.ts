@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { applyOverrides, builtInDefaults, exampleValues, simpleSettings } from '@sigil-factory/shared';
+import { builtInDefaults, exampleValues, simpleSettings } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
 import { dailyCapFrom, defaultJobSettings, jobSettingsFrom, valuesAt, type StoredJobSettings } from './job-settings.js';
 
@@ -12,8 +12,8 @@ const SCOPE = { project: PROJECT, repo: REPO };
 const stored = (overrides: Partial<StoredJobSettings> = {}): StoredJobSettings => ({ factoryRows: [], allowedUsers: [], overrideRows: [], project: undefined, repo: undefined, holdoutFolders: [], ...overrides });
 
 describe('jobSettingsFrom', () => {
-  it('gives the built-in defaults, no guidance, no commands and no cap in UTC when nothing is stored', () => {
-    expect(jobSettingsFrom(stored(), SCOPE)).toEqual({
+  it('gives the built-in defaults, no guidance, no commands and no cap in UTC when nothing is stored, as defaultJobSettings does', () => {
+    const nothing = {
       values: builtInDefaults(),
       guidance: { factory: {}, project: {}, repo: {} },
       setupCommands: [],
@@ -25,8 +25,9 @@ describe('jobSettingsFrom', () => {
       holdoutFolders: [],
       dailyCap: null,
       dayZone: 'UTC',
-    });
-    expect(defaultJobSettings()).toEqual(jobSettingsFrom(stored(), SCOPE));
+    };
+    expect(jobSettingsFrom(stored(), SCOPE)).toEqual(nothing);
+    expect(defaultJobSettings()).toEqual(nothing);
   });
 
   it("applies the factory's rows, then the project's, then the repo's, and leaves another repo's out", () => {
@@ -50,15 +51,9 @@ describe('jobSettingsFrom', () => {
       SCOPE,
     );
 
-    expect(settings.values).toEqual(
-      valuesAt([
-        { maxCostPerJobUsd: 5, prOpenAs: 'ready', models: { plan: 'claude-sonnet-5-5' }, allowedUsers: ['owner@example.com'] },
-        { maxCostPerJobUsd: 2, planApproval: false },
-        { prOpenAs: 'draft', models: { plan: null } },
-      ]),
-    );
-    expect(settings.values).toMatchObject({ maxCostPerJobUsd: 2, planApproval: false, prOpenAs: 'draft', autoReview: false, allowedUsers: ['owner@example.com'] });
-    expect(settings.values.models.plan).toBeNull();
+    // The repo's own value wins where it sets one, then the project's, then the factory's; the other repo's auto-review is not read.
+    expect(settings.values).toEqual({ ...builtInDefaults(), maxCostPerJobUsd: 2, planApproval: false, prOpenAs: 'draft', allowedUsers: ['owner@example.com'], models: { ...builtInDefaults().models, plan: null } });
+    expect(builtInDefaults().autoReview).toBe(false);
   });
 
   it("reads a project's own level for a job given no repo", () => {
@@ -127,7 +122,6 @@ describe('valuesAt', () => {
     expect(factory).toEqual({ ...builtInDefaults(), prOpenAs: 'ready', maxCostPerJobUsd: 5 });
     const repo = valuesAt([{ prOpenAs: 'ready', maxCostPerJobUsd: 5 }, { maxCostPerJobUsd: null, planTasks: true }, { prOpenAs: 'draft' }]);
     expect(repo).toEqual({ ...builtInDefaults(), prOpenAs: 'draft', maxCostPerJobUsd: null, planTasks: true });
-    expect(repo).toEqual(applyOverrides(applyOverrides(factory, { maxCostPerJobUsd: null, planTasks: true }), { prOpenAs: 'draft' }));
   });
 
   // Every simple setting of the registry, one case each: a new entry is covered here without a new test.

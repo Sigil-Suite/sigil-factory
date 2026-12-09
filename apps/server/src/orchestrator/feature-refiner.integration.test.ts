@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbHandle } from '../db/client.js';
 import { FeatureProposalRepository } from '../db/feature-proposals.js';
 import { FeatureRunRepository } from '../db/feature-runs.js';
@@ -416,17 +416,20 @@ describe('refine on a Feature', () => {
         return runner.run(job, item, signal, settings);
       },
     };
+    // The worker deals with a job's end on its own time: count the ends the run has been told of.
+    let ended = 0;
+    const jobEnded = router.jobEnded.bind(router);
+    router.jobEnded = async (job, end) => {
+      await jobEnded(job, end);
+      ended += 1;
+    };
     await intake.consider(addFeature());
     const running = worker(held);
     await running.pump();
-    const settled = async () => {
-      // The worker deals with a job's end on its own time: wait until nothing more happens.
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    };
 
     release.get(72)!();
     release.get(FEATURE)!();
-    await settled();
+    await vi.waitFor(() => expect(ended).toBe(2));
     expect(commentsOn(FEATURE)).toEqual([]);
     expect(await run()).toMatchObject({ state: 'running' });
     expect(gateway.tagsOf(PROJECT, FEATURE)).toEqual(['mvp', 'factory:refining']);
@@ -652,7 +655,7 @@ describe('refine on a Feature', () => {
       expect(await repair().run([PROJECT])).toMatchObject({ found: 1, repaired: 1 });
 
       expect(await run()).toMatchObject({ state: 'stopped' });
-      expect(gateway.tagsOf(PROJECT, FEATURE)).not.toContain('factory:refining');
+      expect(gateway.tagsOf(PROJECT, FEATURE)).toEqual(['mvp', 'factory:failed']);
     });
 
     it('clears a running tag on a Feature whose run is not running, and on one with no run', async () => {
@@ -780,7 +783,7 @@ describe('refine on a Feature', () => {
     expect(await proposalsOf()).toEqual([[71, 'pending', null]]);
   });
 
-  it('logs and goes on when a job says it belongs to a run that is not on record', async () => {
+  it('says nothing and goes on when a job says it belongs to a run that is not on record', async () => {
     addStory(71);
     const orphan = await jobs.create({ project: PROJECT, workItemId: 71, repo: 'Contoso Web', stage: 'refine', triggeredBy: 'owner@example.com', triggerTag: 'factory:refine', triggeredAt: now, featureRunId: 'no-such-run' });
 

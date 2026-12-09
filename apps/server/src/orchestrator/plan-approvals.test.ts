@@ -147,10 +147,15 @@ describe('the approval of a plan, found by the poll', () => {
   it('says nothing when the refusal cannot be posted, and tries no more for that approval', async () => {
     const { gateway, plan, approvals } = await world({ allowed: () => false });
     gateway.movePlan(PROJECT, plan.id, 'Approved', ana);
-    gateway.addComment = () => Promise.reject(new Error('Azure DevOps refused the comment'));
+    let attempts = 0;
+    gateway.addComment = () => {
+      attempts += 1;
+      return Promise.reject(new Error('Azure DevOps refused the comment'));
+    };
 
     expect(await approvals.run([PROJECT])).toBe(0);
     expect(await approvals.run([PROJECT])).toBe(0);
+    expect(attempts).toBe(1);
   });
 
   describe('from Slack', () => {

@@ -29,6 +29,8 @@ export interface JobOnRecord {
    * when left out.
    */
   agentRan?: boolean;
+  /** The commit the job checked out when it started; null or left out when none is on record. */
+  repoCommit?: string | null;
 }
 
 /** A job that wrote code on the pull request, with the model it ran on, or null when none was recorded. */
@@ -61,6 +63,9 @@ const WRITING_STAGES: readonly Stage[] = ['implement', 'fix', 'address'];
  * finding the change covered, so those count only with a push on record.
  */
 const PUSHED_WHEN_SUCCEEDED: readonly Stage[] = ['implement', 'fix'];
+
+/** Whether a job on record pushed to its pull request: an implement or a fix job that succeeded always did, any other one when a push by it is on record. */
+export const pushedChange = (job: JobOnRecord): boolean => job.status === 'succeeded' && (PUSHED_WHEN_SUCCEEDED.includes(job.stage as Stage) || job.pushRecorded);
 
 /** Whether a stage checks a change, and so is refused on a model that wrote it (`CHECKING_STAGES` in the shared package). */
 export const checksTheChange = (stage: Stage) => CHECKING_STAGES.includes(stage);

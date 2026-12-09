@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, verify, X509Certificate } from 'node:crypto';
+import { verify, X509Certificate } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { CertificatePrincipal, ServicePrincipal } from '../credentials/service-principal.js';
 import { selfSignedCertificate } from '../credentials/testing.js';
@@ -8,7 +8,6 @@ import {
   AZURE_DEVOPS_RESOURCE_ID,
   AZURE_DEVOPS_SCOPE,
   clientAssertion,
-  CLIENT_ASSERTION_TYPE,
   ENTRA_AUTHORITY,
   EntraTokenError,
   EntraTokens,
@@ -54,11 +53,10 @@ describe('the token request', () => {
     expect(body).toEqual({
       client_id: CLIENT,
       grant_type: 'client_credentials',
-      scope: AZURE_DEVOPS_SCOPE,
+      scope: '499b84ac-1321-427f-aa17-267ca6975798/.default',
       client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
       client_assertion: clientAssertion(CERTIFICATE, NOW, 'id-1'),
     });
-    expect(CLIENT_ASSERTION_TYPE).toBe(body.client_assertion_type);
   });
 });
 
@@ -66,7 +64,9 @@ describe('the client assertion', () => {
   const [header, claims, signature] = clientAssertion(CERTIFICATE, NOW, 'unique-id').split('.') as [string, string, string];
 
   it("names the certificate by the base64url of its DER's SHA-1 thumbprint", () => {
-    const thumbprint = createHash('sha1').update(new X509Certificate(made.certificatePem).raw).digest();
+    // The thumbprint as Node gives it, in hexadecimal with colons, read back as bytes.
+    const thumbprint = Buffer.from(new X509Certificate(made.certificatePem).fingerprint.replaceAll(':', ''), 'hex');
+    expect(thumbprint).toHaveLength(20);
     expect(decode(header)).toEqual({ alg: 'RS256', typ: 'JWT', x5t: thumbprint.toString('base64url') });
     expect(x5t(made.certificatePem)).toBe(thumbprint.toString('base64url'));
   });

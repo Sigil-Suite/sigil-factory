@@ -782,11 +782,40 @@ export function gatewayContract(name: string, makeWorld: () => ContractWorld): v
       expect(await world.builds.failedSteps(CONTRACT_PROJECT, run, { steps: 2, lines: 2 })).toEqual({
         total: 3,
         steps: [
-          { step: 'Unit tests', job: 'Desktop (Linux)', errors: ['Bash exited with code 101.'], logTail: ['test saves ... FAILED', 'error: test failed, to rerun pass `--lib`'], logLines: 4 },
-          { step: 'Build', job: 'Desktop (Windows)', errors: ['The linker failed.'], logTail: [], logLines: 0 },
+          { step: 'Unit tests', job: 'Desktop (Linux)', errors: ['Bash exited with code 101.'], logTail: ['test saves ... FAILED', 'error: test failed, to rerun pass `--lib`'], logLines: 4, command: null },
+          { step: 'Build', job: 'Desktop (Windows)', errors: ['The linker failed.'], logTail: [], logLines: 0, command: null },
         ],
       });
       expect(await world.builds.failedSteps(CONTRACT_PROJECT, world.addRun([{ name: 'Build', steps: [{ name: 'Test', result: 'succeeded', log: ['ok'] }] }]), { steps: 5, lines: 150 })).toEqual({ total: 0, steps: [] });
+    });
+
+    it("gives the command a failed step's log shows it ran, and none where the log shows only a generated script (bug 738)", async () => {
+      // As the logs of build 551 (a `script:` step) and build 614 (a `bash:` step) read on 8 December 2026.
+      const world = makeWorld();
+      const run = world.addRun([
+        {
+          name: 'Tests',
+          steps: [
+            {
+              name: 'Browser tests',
+              result: 'failed',
+              log: ['Generating script.', 'Script contents:', 'npm run test:browser', '========================== Starting Command Output ===========================', '[command]/usr/bin/bash --noprofile --norc /home/vsts/work/_temp/a2541fef-060c-449d-b430-6325ba8dfaa7.sh', '1 failed'],
+            },
+            {
+              name: 'Smoke tests',
+              result: 'failed',
+              log: ['Generating script.', '[command]/usr/bin/bash -c pwd', '========================== Starting Command Output ===========================', '[command]/usr/bin/bash /home/vsts/work/_temp/a12dcf5a-2e95-41a0-80f6-d1d5bdbb60d5.sh', 'test failed'],
+            },
+          ],
+        },
+      ]);
+
+      const read = await world.builds.failedSteps(CONTRACT_PROJECT, run, { steps: 5, lines: 1 });
+
+      expect(read.steps.map((step) => [step.step, step.command, step.logTail])).toEqual([
+        ['Browser tests', 'npm run test:browser', ['1 failed']],
+        ['Smoke tests', null, ['test failed']],
+      ]);
     });
   });
 }

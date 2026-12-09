@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { checkSkill, frontMatter, linkedFiles, plainYamlBreak, tagsNamed, templateFields, TEMPLATES } from './skill-check.js';
+import { checkSkill, frontMatter, linkedFiles, plainYamlBreak, tagsNamed, templateFields } from './skill-check.js';
 
 const skill = [
   '---',
@@ -70,10 +70,6 @@ describe('a template', () => {
       Description: '\nRepo: {the repo}\n\n## Why\n\n{Why}\n\n',
       'Acceptance Criteria': '\n- {One thing}\n',
     });
-  });
-
-  it('is one of three, and only a Feature names no repo', () => {
-    expect(TEMPLATES).toEqual({ 'feature.md': null, 'story.md': 'description', 'bug.md': 'Repro Steps' });
   });
 });
 

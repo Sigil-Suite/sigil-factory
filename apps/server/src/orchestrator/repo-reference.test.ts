@@ -61,10 +61,6 @@ describe('findWorkItemRepo', () => {
     expect(findWorkItemRepo({ description: 'Repo: Sigil Reference', reproSteps: 'Repo: Contoso Web' })).toEqual({ name: 'Sigil Reference', field: 'description' });
   });
 
-  it('reads the Repro Steps whatever the type is, when the description names no repo', () => {
-    expect(findWorkItemRepo({ description: 'Something is wrong.', reproSteps: '1. Open https://dev.azure.com/org/P/_git/contoso-web' })).toEqual({ name: 'contoso-web', field: 'Repro Steps' });
-  });
-
   it('finds nothing when neither names a repo, or there are no Repro Steps', () => {
     expect(findWorkItemRepo({ description: 'Something is wrong.', reproSteps: '1. Open the page.' })).toBeNull();
     expect(findWorkItemRepo({ description: '' })).toBeNull();

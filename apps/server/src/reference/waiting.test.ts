@@ -41,9 +41,7 @@ describe('stepState', () => {
   });
 
   it('says the trigger was refused when the tag went and no job started', () => {
-    const found = stepState(progress());
-    expect(found.state).toBe('stopped');
-    expect(found).toMatchObject({ why: expect.stringContaining('refused the trigger') });
+    expect(stepState(progress())).toEqual({ state: 'stopped', why: 'the factory took the tag off without starting a job, so it refused the trigger: its comment on the work item says why' });
   });
 
   it('approves the plan, as a person would, while plan approval holds the chain after plan', () => {

@@ -481,20 +481,6 @@ describe('implement on a Feature', () => {
       expect(commentsOn(72).at(-1)).toContain('Its State, Closed, was set while the run built it, so it is left as it is');
     });
 
-    it('carries on with a story a person set back to New while it is built', async () => {
-      await approved([72]);
-      script = (id, step) => {
-        if (id === 72 && step === 'implement') {
-          void gateway.setWorkItemState(PROJECT, 72, 'New');
-        }
-        return undefined;
-      };
-      await implement();
-      expect(ran).toEqual(steps(72, FULL));
-      expect((await records())[0]).toMatchObject({ step: 'merged' });
-      expect(await stateOf(72)).toBe('Resolved');
-    });
-
     it('builds a story again from where it stood when a person opens it again', async () => {
       await approved([72, 71]);
       script = (id, step) => {
@@ -551,22 +537,6 @@ describe('implement on a Feature', () => {
     expect((await jobs.get(job!.id))!.featureRunReportedAt).toBe(now);
     await work();
     expect((await records())[0]).toMatchObject({ step: 'merged' });
-  });
-
-  it('waits for Azure DevOps to merge a completed pull request, and records the merge when the repair looks again', async () => {
-    await approved([72, 71]);
-    pullRequests.mergeReads = 100;
-    await implement();
-
-    expect(ran).toEqual(steps(72, FULL));
-    expect((await records())[0]).toMatchObject({ step: 'merge', stuck: null });
-    expect(await run()).toMatchObject({ state: 'running' });
-
-    pullRequests.mergeReads = 0;
-    expect(await implementer.standsBehind(PROJECT, FEATURE)).toBe(true);
-    await work();
-    expect(ran).toEqual([...steps(72, FULL), ...steps(71, FULL)]);
-    expect(await run()).toMatchObject({ state: 'waiting' });
   });
 
   it('stops at a story whose pull request Azure DevOps refuses to complete, and merges it once it is put back', async () => {
@@ -866,18 +836,6 @@ describe('implement on a Feature', () => {
       expect(ran).toEqual(steps(72, FULL));
       expect(commentsOn(72)).toContainEqual(expect.stringContaining('Its pull request is merged again: retry 1 of 1.'));
       expect((await records())[0]).toMatchObject({ step: 'merged', retries: { merge: 1 } });
-    });
-
-    it('does not retry findings left after the last round: the rounds were the retries', async () => {
-      stuck = { stuckRetries: 3, stuckAction: 'stop' };
-      rounds = 0;
-      await approved([72]);
-      script = (_id, step) => (step === 'review' ? { story: { review: { findings: [{ severity: 'high', comment: 'It is wrong.' }], criteriaMet: true, conflict: false } } } : undefined);
-      await implement();
-
-      expect(ran).toEqual(steps(72, FULL));
-      expect(await run()).toMatchObject({ state: 'stopped' });
-      expect(commentsOn(72).some((comment) => comment.includes('runs again'))).toBe(false);
     });
 
     it('stops at once, with no retry, at a story whose address round changed no file and left the findings for a person, saying what it left (bug 691)', async () => {

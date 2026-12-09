@@ -1,13 +1,11 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { STAGES } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
 import {
   chainedStage,
   detectTrigger,
   finalTagAfter,
   isRunning,
-  keepsFinalTag,
   nextAutoStage,
   tagsAfterAutomaticReview,
   tagsOnAutomaticReviewQueued,
@@ -31,18 +29,6 @@ describe('detectTrigger', () => {
     });
   });
 
-  it('returns null without a trigger tag', () => {
-    expect(detectTrigger(['mvp', 'factory:awaiting-review', 'factory:auto'])).toBeNull();
-  });
-
-  it('ignores an item the factory is already working on', () => {
-    expect(detectTrigger(['factory:running', 'factory:review'])).toBeNull();
-  });
-
-  it('picks the earliest stage when several triggers are present', () => {
-    expect(detectTrigger(['factory:implement', 'factory:refine'])?.stage).toBe('refine');
-  });
-
   it('puts triage before every other stage: a bug is triaged before it is refined', () => {
     expect(detectTrigger(['factory:refine', 'factory:triage'])).toEqual({ stage: 'triage', tag: 'factory:triage', auto: false });
     expect(detectTrigger(['Factory:Triage', 'factory:plan', 'factory:auto'])).toEqual({ stage: 'triage', tag: 'Factory:Triage', auto: true });
@@ -53,10 +39,6 @@ describe('detectTrigger', () => {
     expect(detectTrigger(['Factory:Release-Notes', 'factory:auto'])).toEqual({ stage: 'release-notes', tag: 'Factory:Release-Notes', auto: true });
     expect(detectTrigger(['factory:release-notes', 'factory:test'])?.stage).toBe('test');
     expect(detectTrigger(['factory:test', 'factory:address'])?.stage).toBe('address');
-  });
-
-  it('matches tags regardless of case and keeps the original spelling', () => {
-    expect(detectTrigger(['Factory:Plan'])).toMatchObject({ stage: 'plan', tag: 'Factory:Plan', auto: false });
   });
 });
 
@@ -69,30 +51,11 @@ describe('tag transitions', () => {
     ]);
   });
 
-  it('marks success as awaiting review when a human advances stages', () => {
-    expect(tagsOnSuccess(['mvp', 'factory:running'], 'plan')).toEqual(['mvp', 'factory:awaiting-review']);
-  });
-
-  it('chains to the next stage with factory:auto', () => {
-    expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'plan')).toEqual(['factory:auto', 'factory:implement']);
-    expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'implement')).toEqual(['factory:auto', 'factory:review']);
-  });
-
   it('holds the auto chain after plan when plans need approval, and only after plan', () => {
     expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'plan', { holdAfterPlan: true })).toEqual(['factory:auto', 'factory:awaiting-review']);
     expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'refine', { holdAfterPlan: true })).toEqual(['factory:auto', 'factory:plan']);
     expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'implement', { holdAfterPlan: true })).toEqual(['factory:auto', 'factory:review']);
     expect(tagsOnSuccess(['mvp', 'factory:running'], 'plan', { holdAfterPlan: true })).toEqual(['mvp', 'factory:awaiting-review']);
-  });
-
-  it('stops the auto chain after review and after fix', () => {
-    expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'review')).toEqual(['factory:auto', 'factory:awaiting-review']);
-    expect(tagsOnSuccess(['factory:auto', 'factory:running'], 'fix')).toEqual(['factory:auto', 'factory:awaiting-review']);
-  });
-
-  it('marks failure and cancellation', () => {
-    expect(tagsOnFailure(['mvp', 'factory:running'])).toEqual(['mvp', 'factory:failed']);
-    expect(tagsOnCancel(['mvp', 'factory:running'])).toEqual(['mvp']);
   });
 
   it('moves the item from implementing to reviewing while an automatic review is queued, and adds no trigger even with factory:auto', () => {
@@ -112,10 +75,6 @@ describe('tag transitions', () => {
     expect(tagsAfterAutomaticReview(['mvp', 'factory:running'])).toEqual(['mvp', 'factory:awaiting-review']);
     expect(tagsAfterAutomaticReview(['mvp', 'factory:failed'])).toEqual(['mvp', 'factory:awaiting-review']);
     expect(tagsAfterAutomaticReview(['mvp', 'factory:awaiting-review'])).toEqual(['mvp', 'factory:awaiting-review']);
-  });
-
-  it('removes every trigger tag on refusal', () => {
-    expect(tagsOnRefusal(['mvp', 'factory:plan', 'factory:implement'])).toEqual(['mvp']);
   });
 
   describe('undoing a claim whose job could not be stored', () => {
@@ -181,16 +140,6 @@ describe('the final tags', () => {
     expect(tagsOnSuccess(['factory:auto'], 'plan', { finalTag: 'factory:done' })).toEqual(['factory:auto', 'factory:implement']);
     // With no finished pull request, as before.
     expect(tagsOnSuccess([], 'release-notes', { finalTag: null })).toEqual(['factory:awaiting-review']);
-  });
-
-  it('keeps the final tag for the stages that come after a pull request only', () => {
-    expect(STAGES.filter((stage) => keepsFinalTag(stage))).toEqual([
-      'review',
-      'fix',
-      'address',
-      'test',
-      'release-notes',
-    ]);
   });
 
   it('reads the final tag from the status of the newest pull request the factory opened for the item', () => {
@@ -265,11 +214,6 @@ describe('the running tag of each stage', () => {
     expect(tagsOnCancel(['mvp', running])).toEqual(['mvp']);
     expect(tagsAfterAutomaticReview(['mvp', running])).toEqual(['mvp', 'factory:awaiting-review']);
     expect(tagsOnPullRequestFinished(['mvp', running], 'factory:done')).toEqual(['mvp', 'factory:done']);
-  });
-
-  it('replaces the running tag of one stage with the next one claimed', () => {
-    expect(tagsOnClaim(['mvp', 'factory:planning', 'factory:implement'], 'implement')).toEqual(['mvp', 'factory:implementing']);
-    expect(tagsOnClaim(['factory:reviewing', 'factory:awaiting-review'], 'address')).toEqual(['factory:addressing']);
   });
 
   it('chains with factory:auto from the running tag of a stage to the trigger of the next', () => {

@@ -66,12 +66,9 @@ describe('the admin commands for how the factory opens a pull request', () => {
   it.each([
     ['pr-open-as', 'published'],
     ['pr-open-as', 'Draft'],
-    ['pr-open-as', 'optional'],
     ['pr-open-as', ''],
     ['pr-open-as', undefined],
     ['pr-reviewer', 'always'],
-    ['pr-reviewer', 'draft'],
-    ['pr-reviewer', undefined],
   ] as const)('refuses %s %s with the usage of the command', (command, value) => {
     expect(usage(() => factorySetting(command, value === undefined ? [] : [value], now()))).toBe(`Usage: factory ${USAGE[command]}`);
   });
@@ -124,9 +121,6 @@ describe('the commands that change one of the whole factory settings', () => {
     ['plan-approval-override', [], 'Usage: factory plan-approval-override <on|off>'],
     ['allow-anyone', ['yes'], 'Usage: factory allow-anyone <on|off>'],
     ['plan-tasks', ['on', 'off'], 'Usage: factory plan-tasks <on|off>'],
-    ['auto-review', ['maybe'], 'Usage: factory auto-review <on|off>'],
-    ['auto-address', [], 'Usage: factory auto-address <on|off>'],
-    ['pr-open-as', ['published'], 'Usage: factory pr-open-as <draft|ready>'],
     ['set-model', ['review'], 'Usage: factory set-model <stage> <model|default>'],
     ['set-model', ['deploy', 'claude-sonnet-5-5'], 'There is no stage "deploy". The stages are: triage, refine, plan, implement, review, fix, address, test, release-notes.'],
     ['set-model', ['review', 'not a model'], 'That is not a model ID. Give one such as claude-sonnet-5-5.'],
@@ -360,12 +354,13 @@ describe('the simple settings by their names in the admin command', () => {
 });
 
 describe('what override says of a level', () => {
-  it('counts who may start jobs once, and each model and event, to say whether the level overrides anything', () => {
+  it('says a level overrides nothing only when no setting, model or event is set at it', () => {
     expect(hasNoOverrides({})).toBe(true);
     expect(hasNoOverrides({ autoReview: true })).toBe(false);
     expect(hasNoOverrides({ autoAddress: true })).toBe(false);
     expect(hasNoOverrides({ prOpenAs: 'ready' })).toBe(false);
     expect(hasNoOverrides({ models: { plan: null } })).toBe(false);
+    expect(hasNoOverrides({ notifyEvents: { 'job-failed': false } })).toBe(false);
   });
 });
 

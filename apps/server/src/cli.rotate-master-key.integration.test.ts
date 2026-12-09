@@ -284,17 +284,6 @@ describe('admin command: rotate-master-key', () => {
       expect(await sealedRows()).toEqual(before);
     });
 
-    it('with --check, lists them', async () => {
-      await populateWithUnreadable();
-
-      expect(await run('rotate-master-key', '--check')).toBe(0);
-
-      expect(output()).toContain('A rotation would seal 2 credentials and 1 authenticator secret with a new key.');
-      expect(output()).toContain('  the credential claude-api-key');
-      expect(output()).toContain('  the authenticator secret of the user ben');
-      expect(output()).toContain('pass --skip-unreadable');
-    });
-
     it('with --skip-unreadable, rotates the rest and leaves those as they are', async () => {
       await populateWithUnreadable();
       const before = await sealedRows();

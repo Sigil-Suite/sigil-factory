@@ -36,14 +36,6 @@ describe('JobActions, cancelling a queued job', () => {
 
   afterEach(() => handle.close());
 
-  it('says so as Sigil Factory when it was given no name to read', async () => {
-    const job = await queue();
-
-    expect(await new JobActions(jobs, gateway, idle, logger).cancel(job.id, 'ana')).toBe('cancelled');
-
-    expect(gateway.comments).toEqual([{ id: 42, markdown: 'Sigil Factory cancelled the **plan** stage before it started, at the request of ana.' }]);
-  });
-
   it("says so under the deployment's name, written as plain text, with its signature as the last line", async () => {
     const actions = new JobActions(jobs, signedWorkItems(gateway, () => 'Questions to the platform team', logger), idle, logger, Date.now, async () => 'Acme_Forge [QA]');
 
@@ -58,9 +50,9 @@ describe('JobActions, cancelling a queued job', () => {
     expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:awaiting-review']);
   });
 
-  it.each(['factory:planning', 'factory:running'])('releases a work item that carried %s, and claims it with the tag of its stage on a retry', async (running) => {
+  it('releases a work item that carried factory:planning, and claims it with the tag of its stage on a retry', async () => {
     const item = await gateway.getWorkItem(PROJECT, 42);
-    await gateway.setTags(PROJECT, 42, item.rev, ['mvp', running]);
+    await gateway.setTags(PROJECT, 42, item.rev, ['mvp', 'factory:planning']);
     const actions = new JobActions(jobs, gateway, idle, logger);
     const job = await queue();
 

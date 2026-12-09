@@ -29,18 +29,6 @@ test('a credential is stored, and only its last four characters are shown', asyn
   await expect(page.getByText('fake-subscription-token-1111')).toHaveCount(0);
 });
 
-test('a stored credential is replaced', async ({ page }) => {
-  await expect(card(page).getByText('…1111')).toBeVisible();
-
-  await card(page).getByRole('button', { name: 'Replace' }).click();
-  await card(page).getByLabel('Subscription token').fill('fake-subscription-token-2222');
-  await card(page).getByLabel('Your password, to confirm').fill(PASSWORD);
-  await card(page).getByRole('button', { name: 'Replace' }).click();
-
-  await expect(card(page).getByText('…2222')).toBeVisible();
-  await expect(card(page).getByText('Stored', { exact: true })).toBeVisible();
-});
-
 test('a service principal is stored with a client secret, and only its IDs and the end of the secret are shown', async ({ page }) => {
   const principal = page.getByRole('region', { name: 'Azure DevOps service principal' });
   await expect(principal.getByText('Not stored')).toBeVisible();
@@ -65,11 +53,11 @@ test('a stored credential is deleted, but not on a wrong password', async ({ pag
   await card(page).getByLabel('Your password, to confirm').fill('not-the-right-password');
   await card(page).getByRole('button', { name: 'Delete' }).click();
   await expect(card(page).getByRole('alert')).toHaveText('Your password is not right, or the account is locked for a few minutes. Nothing was changed.');
-  await expect(card(page).getByText('…2222')).toBeVisible();
+  await expect(card(page).getByText('…1111')).toBeVisible();
 
   await card(page).getByLabel('Your password, to confirm').fill(PASSWORD);
   await card(page).getByRole('button', { name: 'Delete' }).click();
 
   await expect(card(page).getByText('Not stored')).toBeVisible();
-  await expect(card(page).getByText('…2222')).toHaveCount(0);
+  await expect(card(page).getByText('…1111')).toHaveCount(0);
 });

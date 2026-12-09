@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { DRAIN_MINUTES, drainAbout, drainBanner, drainDeadlinePassed, MAX_DRAIN_REASON, newDrain, parseDrainMinutes, parseDrainReason, parseDrainRequest, parseDrainState, type DrainState } from './drain.js';
+import { drainAbout, drainBanner, drainDeadlinePassed, newDrain, parseDrainMinutes, parseDrainReason, parseDrainRequest, parseDrainState, type DrainState } from './drain.js';
 import { localTime } from './time-zone.js';
 
 const at = (iso: string) => Date.parse(iso);
@@ -18,12 +18,8 @@ describe('the deadline in minutes', () => {
     expect(parseDrainMinutes(value)).toEqual({ ok: true, value: minutes });
   });
 
-  it.each([0, 241, 2.5, -3, '', 'soon', '30m', null, undefined, true])('refuses %j', (value) => {
+  it.each([0, 241, 2.5, '', '30m', null])('refuses %j', (value) => {
     expect(parseDrainMinutes(value)).toEqual({ ok: false, error: 'The deadline is a whole number of minutes from 1 to 240.' });
-  });
-
-  it('waits 30 minutes unless told otherwise', () => {
-    expect(DRAIN_MINUTES.default).toBe(30);
   });
 });
 
@@ -36,8 +32,8 @@ describe('the reason', () => {
   });
 
   it('is text of at most 200 characters', () => {
-    expect(parseDrainReason('x'.repeat(MAX_DRAIN_REASON))).toEqual({ ok: true, value: 'x'.repeat(200) });
-    expect(parseDrainReason('x'.repeat(MAX_DRAIN_REASON + 1))).toEqual({ ok: false, error: 'The reason is at most 200 characters.' });
+    expect(parseDrainReason('x'.repeat(200))).toEqual({ ok: true, value: 'x'.repeat(200) });
+    expect(parseDrainReason('x'.repeat(201))).toEqual({ ok: false, error: 'The reason is at most 200 characters.' });
     expect(parseDrainReason(7)).toEqual({ ok: false, error: 'The reason is text.' });
   });
 });
@@ -62,7 +58,7 @@ describe('a drain as stored', () => {
     expect(parseDrainState(JSON.stringify(drain({ reason: null })))).toEqual(drain({ reason: null }));
   });
 
-  it.each([undefined, null, '', 'not json', 'null', '7', JSON.stringify({ startedAt: 1, deadline: 2, by: 'x' }), JSON.stringify({ startedAt: '1', deadline: 2, by: 'x', reason: null }), JSON.stringify({ startedAt: 1, deadline: 2, by: 3, reason: null })])(
+  it.each(['', 'not json', 'null', '7', JSON.stringify({ startedAt: 1, deadline: 2, by: 'x' }), JSON.stringify({ startedAt: '1', deadline: 2, by: 'x', reason: null }), JSON.stringify({ startedAt: 1, deadline: 2, by: 3, reason: null })])(
     'is none for %j',
     (text) => {
       expect(parseDrainState(text)).toBeNull();

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ROLE_REFUSALS, type DrainState, type HealthView, type JobView, type Overview, type UserRole } from '@sigil-factory/shared';
 import { screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { capacityView, CLAUDE_MODELS_ROUTES, deferred, fakeApi, jobView, NOT_CHECKED, refuse, renderAs, setupUser, VALIDATION_ROUTES, type FakeApi } from '../testing.js';
 import { DrainBanner } from './Drain.js';
@@ -68,11 +69,18 @@ describe('the drain banner', () => {
   it('says nothing while the overview loads, or while there is no drain', async () => {
     const pending = deferred<Overview>();
     fakeApi({ 'GET /api/overview': () => pending.promise });
-    const { container } = renderAs('viewer', <DrainBanner />);
+    // The banner draws nothing both before and after an answer with no drain, so whether the answer has reached it is told by its renders.
+    const renders: string[] = [];
+    const { container } = renderAs(
+      'viewer',
+      <Profiler id="DrainBanner" onRender={(_id, phase) => void renders.push(phase)}>
+        <DrainBanner />
+      </Profiler>,
+    );
     expect(container.textContent).toBe('');
 
     pending.resolve(overview({ drain: null }));
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    await waitFor(() => expect(renders).toContain('update'));
     expect(container.textContent).toBe('');
   });
 

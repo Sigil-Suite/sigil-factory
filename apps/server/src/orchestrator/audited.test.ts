@@ -210,12 +210,18 @@ describe('the audit wrappers', () => {
     expect(entries).toEqual([]);
   });
 
-  it('refuses at compile time a describer for a method the port does not have', () => {
+  it('refuses at compile time a describer for a method the port does not have', async () => {
+    const { entries, record } = recorder();
+    const fake = new FakeWorkItemGateway();
     const describers: Describers<WorkItemGateway> = {
       // @ts-expect-error A method renamed in the port cannot keep a describer under its old name.
-      addComments: () => null,
+      addComments: () => ({ action: 'factory.comment', target: 'Contoso Labs#42', detail: {} }),
     };
-    // At run time such a key matches nothing: this is why the type check matters.
-    expect(Object.keys(recordingCalls(new FakeWorkItemGateway(), describers, async () => undefined, logger))).toEqual(expect.any(Array));
+
+    await recordingCalls(fake, describers, record, logger).addComment(PROJECT, 42, 'Hello');
+
+    // At run time such a key matches nothing, and the change goes unrecorded: this is why the type check matters.
+    expect(fake.comments).toEqual([{ id: 42, markdown: 'Hello' }]);
+    expect(entries).toEqual([]);
   });
 });

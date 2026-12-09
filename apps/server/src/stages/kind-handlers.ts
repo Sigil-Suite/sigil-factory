@@ -21,6 +21,7 @@ import { buildRefs } from './pipeline.js';
 import { publishAddressed, publishFix, publishImplementation, publishTests, pushMerge } from './publishing.js';
 import { publishFailedError } from './publish.js';
 import { DEFAULT_MAX_FIX_ATTEMPTS, fixAttemptsRefusal, notFactoryBranchError } from './refusals.js';
+import { lastReview, type ScopeInput } from './review-scope.js';
 import { checkOutForReview, finishReview, reviewStart } from './review-run.js';
 import type { FactoryStageRunnerDependencies } from './runner.js';
 import { MAX_THREADS, type FailedRun, type TaskParts } from './task.js';
@@ -109,12 +110,14 @@ export interface Gathered {
   earlierFindings: EarlierFinding[];
   /** For a review: when it started (`reviewStart`), from which its wait for the pipeline run, once its agent has answered, is bounded; null for any other stage. */
   reviewStartedAt: number | null;
+  /** For a review: the last review of the pull request and the rounds since (`lastReview`), and the answer of the last review on record, from which it decides whether it checks only the changes since (bug 739); null for any other stage. */
+  reviewedBefore: Pick<ScopeInput, 'last' | 'previous'> | null;
 }
 
-export const NOTHING_GATHERED: Gathered = { failure: null, openThreads: [], knownPullRequestId: null, mergeTarget: false, conflict: null, earlierFindings: [], reviewStartedAt: null };
+export const NOTHING_GATHERED: Gathered = { failure: null, openThreads: [], knownPullRequestId: null, mergeTarget: false, conflict: null, earlierFindings: [], reviewStartedAt: null, reviewedBefore: null };
 
 /** What a stage of some kind adds to its task once the repo is checked out. */
-export type CheckedOut = Pick<TaskParts, 'failedPipeline' | 'notes' | 'watched' | 'dependencies' | 'merge'>;
+export type CheckedOut = Pick<TaskParts, 'failedPipeline' | 'notes' | 'watched' | 'dependencies' | 'merge' | 'reviewScope'>;
 
 /** What a kind's `finish` is handed: everything found on the way, and the agent's answer. */
 export interface Answered {
@@ -147,7 +150,7 @@ export function kindHandlers(deps: FactoryStageRunnerDependencies): Record<Stage
   return {
     read: { gather: nothing, checkedOut: nothing, finish: report },
     write: { gather: nothing, checkedOut: (run, workspace) => refuseAnothersBranch(deps, run, workspace), finish: (run, answered) => publishImplementation(deps, run, answered) },
-    review: { gather: (run) => startReview(deps, run), checkedOut: (run) => checkOutForReview(deps, run), finish: (run, answered) => finishReview(deps, run, answered) },
+    review: { gather: (run) => startReview(deps, run), checkedOut: (run, workspace, gathered) => checkOutForReview(deps, run, workspace, gathered), finish: (run, answered) => finishReview(deps, run, answered) },
     fix: { gather: (run) => findFixWork(deps, run), checkedOut: (run, workspace, gathered) => mergeTarget(deps, run, workspace, gathered), finish: (run, answered) => publishFix(deps, run, answered) },
     address: { gather: (run) => findOpenThreads(deps, run), checkedOut: (run, workspace) => checkOutForAddress(deps, run, workspace), finish: (run, answered) => publishAddressed(deps, run, answered) },
     test: { gather: nothing, checkedOut: nothing, finish: (run, answered) => publishTests(deps, run, answered) },
@@ -332,7 +335,24 @@ async function startReview(deps: FactoryStageRunnerDependencies, run: StageRun):
   if (earlier.length > 0) {
     log.info({ threads: earlier.map((finding) => finding.threadId) }, 'findings of earlier reviews are still open on the pull request; the review is told');
   }
-  return { conflict, earlierFindings: earlier, reviewStartedAt };
+  return { conflict, earlierFindings: earlier, reviewStartedAt, reviewedBefore: await reviewedBefore(deps, run) };
+}
+
+/**
+ * The last review of the pull request on record, with the fix and address rounds since, and the
+ * answer of the last review the factory has for the work item, for a review to decide whether it
+ * checks only the changes since (bug 739). Records that cannot be read count as none: the review
+ * is then a full one, and says nothing of earlier ones, as a first review does.
+ */
+async function reviewedBefore(deps: FactoryStageRunnerDependencies, { job, pullRequest, log }: StageRun): Promise<Pick<ScopeInput, 'last' | 'previous'>> {
+  try {
+    const last = lastReview((await deps.changeHistory?.(job)) ?? [], job.id, pullRequest!.id);
+    const previous = 'review' in last ? ((await deps.previousRun?.(job)) ?? null) : null;
+    return { last, previous: previous && { jobId: previous.jobId, result: previous.result } };
+  } catch (error) {
+    log.warn({ err: error }, 'could not read the earlier reviews of the pull request; the review is a full one');
+    return { last: { why: 'first' }, previous: null };
+  }
 }
 
 /**

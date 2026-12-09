@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { FeatureRunPart, FeatureStory } from '../orchestrator/ports.js';
-import { featureRunSection, LISTED_STORIES_CAP, NO_CHANGES_ANSWER, proposalNote, STORIES_TEXT_CAP, STORY_TEXT_CAP, storyRefinement } from './feature-refinement.js';
+import { featureRunSection, NO_CHANGES_ANSWER, proposalNote, storyRefinement } from './feature-refinement.js';
 
 const story = (id: number, over: Partial<FeatureStory> = {}): FeatureStory => ({ id, type: 'User Story', state: 'New', title: `Story ${id}`, ...over });
 
@@ -22,9 +22,9 @@ describe('featureRunSection', () => {
   it('says so when a story has no sibling, and counts the siblings it does not list', () => {
     expect(featureRunSection({ role: 'story', featureId: 70, stories: [] })).toMatch(/\n\(none\)$/);
 
-    const many = Array.from({ length: LISTED_STORIES_CAP + 2 }, (_, index) => story(100 + index));
+    const many = Array.from({ length: 302 }, (_, index) => story(100 + index));
     const lines = featureRunSection({ role: 'story', featureId: 70, stories: many }).split('\n');
-    expect(lines).toHaveLength(3 + LISTED_STORIES_CAP + 1);
+    expect(lines).toHaveLength(304);
     expect(lines.at(-1)).toBe('(2 more are not listed: they are children of work item #70.)');
     expect(featureRunSection({ role: 'story', featureId: 70, stories: many.slice(1) }).split('\n').at(-1)).toBe('(1 more is not listed: they are children of work item #70.)');
   });
@@ -61,22 +61,22 @@ describe('featureRunSection', () => {
   });
 
   it("cuts a story's text to the cap, sharing it between the two fields, and says so", () => {
-    const section = featureRunSection({ role: 'feature', featureId: 70, stories: [story(71, { description: 'd'.repeat(STORY_TEXT_CAP), acceptanceCriteria: 'c'.repeat(STORY_TEXT_CAP) }), story(72, { description: 'Short.' })] });
+    const section = featureRunSection({ role: 'feature', featureId: 70, stories: [story(71, { description: 'd'.repeat(3_000), acceptanceCriteria: 'c'.repeat(3_000) }), story(72, { description: 'Short.' })] });
 
-    expect(section).toContain(`Description:\n${'d'.repeat(STORY_TEXT_CAP / 2)}…`);
-    expect(section).toContain(`Acceptance criteria:\n${'c'.repeat(STORY_TEXT_CAP / 2)}…`);
+    expect(section).toContain(`Description:\n${'d'.repeat(1_500)}…`);
+    expect(section).toContain(`Acceptance criteria:\n${'c'.repeat(1_500)}…`);
     expect(section).toContain('Description:\nShort.\n\nAcceptance criteria:\n(none)');
     expect(section.split('\n').at(-1)).toBe("(A story's Description and Acceptance criteria are cut to 3,000 characters together; the rest is on the story.)");
   });
 
   it('gives each story less with many stories, and counts the stories it does not list', () => {
     const stories = (count: number) => Array.from({ length: count }, (_, index) => story(100 + index, { description: 'd'.repeat(5_000), acceptanceCriteria: '' }));
-    expect(featureRunSection({ role: 'feature', featureId: 70, stories: stories(STORIES_TEXT_CAP / 1_000) })).toContain('cut to 1,000 characters together');
+    expect(featureRunSection({ role: 'feature', featureId: 70, stories: stories(120) })).toContain('cut to 1,000 characters together');
 
-    const section = featureRunSection({ role: 'feature', featureId: 70, stories: stories(LISTED_STORIES_CAP + 1) });
-    expect(section).toContain(`cut to ${Math.floor(STORIES_TEXT_CAP / LISTED_STORIES_CAP)} characters together`);
+    const section = featureRunSection({ role: 'feature', featureId: 70, stories: stories(301) });
+    expect(section).toContain('cut to 400 characters together');
     expect(section.split('\n').at(-1)).toBe('(1 more is not listed: they are children of work item #70.)');
-    expect(section).not.toContain(`#${100 + LISTED_STORIES_CAP} [`);
+    expect(section).not.toContain('#400 [');
   });
 
   it('says so when the Feature has no story or bug', () => {
@@ -114,7 +114,7 @@ describe('storyRefinement', () => {
 
   it('leaves the field of a block that is not given as it is', () => {
     expect(storyRefinement('Tighter criteria.\n\n```acceptance-criteria\n- It exports.\n```')).toEqual({ kind: 'proposal', text: { description: null, acceptanceCriteria: '- It exports.' }, comment: 'Tighter criteria.\n\n> - It exports.' });
-    expect(storyRefinement('~~~ Description \nNew.\n~~~~~').kind === 'proposal' && storyRefinement('~~~ Description \nNew.\n~~~~~')).toMatchObject({ text: { description: 'New.', acceptanceCriteria: null }, comment: '> New.' });
+    expect(storyRefinement('~~~ Description \nNew.\n~~~~~')).toEqual({ kind: 'proposal', text: { description: 'New.', acceptanceCriteria: null }, comment: '> New.' });
   });
 
   it('keeps code fences inside a proposed text, since a block ends only at a fence as long as its own', () => {

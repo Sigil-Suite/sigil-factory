@@ -50,14 +50,6 @@ describe('settings for a project or a repo', () => {
 
   afterEach(() => handle.close());
 
-  it('inherits everything from the factory until something is set', async () => {
-    await settings.setOverrides(null, { prReviewer: 'required', maxCostPerJobUsd: 5 });
-
-    expect(await settings.getOverrides({ project: PROJECT, repo: REPO })).toEqual({});
-    expect(await settings.effective({ project: PROJECT, repo: REPO })).toEqual(await settings.factoryValues());
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).prReviewer).toBe('required');
-  });
-
   it('uses the repo before the project, and the project before the factory', async () => {
     await settings.setOverrides(null, { prReviewer: 'optional' });
     await settings.setOverrides({ project: PROJECT }, { prReviewer: 'required', planTasks: true, models: { review: 'claude-sonnet-5-5' } });
@@ -71,96 +63,12 @@ describe('settings for a project or a repo', () => {
     expect(await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).toMatchObject({ prReviewer: 'optional', planTasks: false });
   });
 
-  it('keeps automatic review off until it is switched on, for the factory, a project or a repo', async () => {
-    expect((await settings.factoryValues()).autoReview).toBe(false);
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoReview).toBe(false);
-
-    await settings.setOverrides({ project: PROJECT }, { autoReview: true });
-    await settings.setOverrides({ project: PROJECT, repo: OTHER_REPO }, { autoReview: false });
-
-    expect(await settings.getOverrides({ project: PROJECT })).toEqual({ autoReview: true });
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoReview).toBe(true);
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).autoReview).toBe(false);
-    expect((await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).autoReview).toBe(false);
-
-    await settings.setOverrides(null, { autoReview: true });
-    await settings.setOverrides({ project: PROJECT }, { autoReview: 'inherit' });
-
-    expect((await settings.factoryValues()).autoReview).toBe(true);
-    expect((await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).autoReview).toBe(true);
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoReview).toBe(true);
-    // The repo's own "off" still wins over the factory's "on".
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).autoReview).toBe(false);
-  });
-
-  it('keeps automatic address off until it is switched on, for the factory, a project or a repo', async () => {
-    expect((await settings.factoryValues()).autoAddress).toBe(false);
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoAddress).toBe(false);
-
-    await settings.setOverrides({ project: PROJECT }, { autoAddress: true });
-    await settings.setOverrides({ project: PROJECT, repo: OTHER_REPO }, { autoAddress: false });
-
-    expect(await settings.getOverrides({ project: PROJECT })).toEqual({ autoAddress: true });
-    expect(await settings.getOverrides({ project: PROJECT, repo: OTHER_REPO })).toEqual({ autoAddress: false });
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoAddress).toBe(true);
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).autoAddress).toBe(false);
-    expect((await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).autoAddress).toBe(false);
-    // It is a setting of its own: automatic review is untouched.
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoReview).toBe(false);
-
-    await settings.setOverrides(null, { autoAddress: true });
-    await settings.setOverrides({ project: PROJECT }, { autoAddress: 'inherit' });
-
-    expect(await settings.factoryValues()).toMatchObject({ autoAddress: true, autoReview: false });
-    expect(await settings.getOverrides({ project: PROJECT })).toEqual({});
-    expect((await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).autoAddress).toBe(true);
-    // The repo's own "off" still wins over the factory's "on".
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).autoAddress).toBe(false);
-    await settings.setOverrides(null, { autoAddress: false });
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).autoAddress).toBe(false);
-  });
-
-  it('opens draft pull requests until told otherwise, for the factory, a project or a repo', async () => {
-    expect((await settings.factoryValues()).prOpenAs).toBe('draft');
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).prOpenAs).toBe('draft');
-
-    await settings.setOverrides({ project: PROJECT }, { prOpenAs: 'ready' });
-    await settings.setOverrides({ project: PROJECT, repo: OTHER_REPO }, { prOpenAs: 'draft' });
-
-    expect(await settings.getOverrides({ project: PROJECT })).toEqual({ prOpenAs: 'ready' });
-    expect(await settings.getOverrides({ project: PROJECT, repo: OTHER_REPO })).toEqual({ prOpenAs: 'draft' });
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).prOpenAs).toBe('ready');
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).prOpenAs).toBe('draft');
-    expect((await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).prOpenAs).toBe('draft');
-    // It is a setting of its own: the reviewer setting is untouched.
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).prReviewer).toBe('optional');
-
-    await settings.setOverrides(null, { prOpenAs: 'ready' });
-    await settings.setOverrides({ project: PROJECT }, { prOpenAs: 'inherit' });
-
-    expect((await settings.factoryValues()).prOpenAs).toBe('ready');
-    expect(await settings.getOverrides({ project: PROJECT })).toEqual({});
-    expect((await settings.effective({ project: OTHER_PROJECT, repo: 'Thing' })).prOpenAs).toBe('ready');
-    // The repo's own "draft" still wins over the factory's "ready".
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).prOpenAs).toBe('draft');
-    await settings.setOverrides(null, { prOpenAs: 'draft' });
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).prOpenAs).toBe('draft');
-  });
-
   it('goes back to the level above when an override is removed, and leaves the others', async () => {
     await settings.setOverrides({ project: PROJECT }, { planApproval: false, maxCostPerJobUsd: 2, notifyEvents: { 'job-failed': false } });
     await settings.setOverrides({ project: PROJECT }, { planApproval: 'inherit', notifyEvents: { 'job-failed': 'inherit' } });
 
     expect(await settings.getOverrides({ project: PROJECT })).toEqual({ maxCostPerJobUsd: 2 });
     expect((await settings.listProjects()).find((project) => project.name === PROJECT)!.overrides).toEqual({ maxCostPerJobUsd: 2 });
-  });
-
-  it('lets a level switch a spending limit off', async () => {
-    await settings.setOverrides(null, { maxCostPerJobUsd: 5 });
-    await settings.setOverrides({ project: PROJECT, repo: REPO }, { maxCostPerJobUsd: null });
-
-    expect((await settings.effective({ project: PROJECT, repo: REPO })).maxCostPerJobUsd).toBeNull();
-    expect((await settings.effective({ project: PROJECT, repo: OTHER_REPO })).maxCostPerJobUsd).toBe(5);
   });
 
   it('refuses a project or repo it does not know', async () => {

@@ -137,6 +137,8 @@ describe('unmetCriterionFinding', () => {
 describe('planCheckRefusal', () => {
   it('refuses a check on the model that wrote the plan, with independent checking on', () => {
     expect(planCheckRefusal('claude-opus-4-7', true, 'claude-opus-4-7')).toContain('it would run on the model claude-opus-4-7, which wrote the plan');
+    // The same model with a longer context, or spelt in capitals, is the same model.
+    expect(planCheckRefusal('claude-opus-4-7[1m]', true, 'Claude-Opus-4-7')).toContain('which wrote the plan');
   });
 
   it('lets the check run on another model, with independent checking off, or when the plan model is not known', () => {

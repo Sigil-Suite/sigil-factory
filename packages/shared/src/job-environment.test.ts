@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { expandJobValue, jobEnvironment, jobVariableNameProblem, MAX_JOB_VARIABLE_CHARS, MAX_JOB_VARIABLES, parseJobVariable, tidyJobEnvironment } from './job-environment.js';
+import { expandJobValue, jobEnvironment, jobVariableNameProblem, parseJobVariable, tidyJobEnvironment } from './job-environment.js';
 
 describe('jobVariableNameProblem', () => {
   it('lets through the variables a toolchain or a cache is pointed at', () => {
@@ -46,8 +46,8 @@ describe('parseJobVariable', () => {
     expect(parseJobVariable('PATH=/x')).toMatchObject({ ok: false, problem: expect.stringMatching(/^PATH cannot be set/) });
     expect(parseJobVariable('A=x\ny')).toEqual({ ok: false, problem: 'The value of A holds a line break or a NUL character.' });
     expect(parseJobVariable('A=x\0')).toMatchObject({ ok: false });
-    expect(parseJobVariable(`A=${'x'.repeat(MAX_JOB_VARIABLE_CHARS)}`)).toMatchObject({ ok: true });
-    expect(parseJobVariable(`A=${'x'.repeat(MAX_JOB_VARIABLE_CHARS + 1)}`)).toEqual({ ok: false, problem: `The value of A is longer than ${MAX_JOB_VARIABLE_CHARS} characters.` });
+    expect(parseJobVariable(`A=${'x'.repeat(1000)}`)).toMatchObject({ ok: true });
+    expect(parseJobVariable(`A=${'x'.repeat(1001)}`)).toEqual({ ok: false, problem: 'The value of A is longer than 1000 characters.' });
   });
 });
 
@@ -61,8 +61,8 @@ describe('tidyJobEnvironment', () => {
   });
 
   it('refuses more variables than a repo may give', () => {
-    const lines = Array.from({ length: MAX_JOB_VARIABLES + 1 }, (_, index) => `V${index}=x`);
-    expect(tidyJobEnvironment(lines).problems).toEqual([`A repo may give its jobs at most ${MAX_JOB_VARIABLES} variables.`]);
+    const lines = Array.from({ length: 41 }, (_, index) => `V${index}=x`);
+    expect(tidyJobEnvironment(lines).problems).toEqual(['A repo may give its jobs at most 40 variables.']);
     expect(tidyJobEnvironment(lines.slice(1)).problems).toEqual([]);
   });
 });

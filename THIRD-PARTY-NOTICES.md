@@ -24,6 +24,10 @@ build and test the factory are not listed.
 | @anthropic-ai/claude-agent-sdk-win32-arm64 | 0.3.330 | SEE LICENSE IN LICENSE.md |
 | @anthropic-ai/claude-agent-sdk-win32-x64 | 0.3.330 | SEE LICENSE IN LICENSE.md |
 | poppler-utils (system tool) | the release's | GPL-2.0: installed as a separate system tool, run as a command, not linked |
+| libasound2, libatk1.0-0, libatk-bridge2.0-0, libatspi2.0-0, libglib2.0-0, libpango-1.0-0 (system tool) | the release's | LGPL-2.1: a system library loaded by a browser a repo's checks run, not by the factory |
+| libcairo2 (system tool) | the release's | (LGPL-2.1 OR MPL-1.1): a system library loaded by a browser a repo's checks run, not by the factory |
+| libnss3, libnspr4 (system tool) | the release's | MPL-2.0: a system library loaded by a browser a repo's checks run, not by the factory |
+| libdbus-1-3 (system tool) | the release's | (AFL-2.1 OR GPL-2.0): a system library loaded by a browser a repo's checks run, not by the factory |
 
 The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk` and its per-platform packages) is not
 open source. Anthropic provides it under its own terms, which govern its use; this
@@ -51,6 +55,12 @@ The licence of each is in `/usr/share/doc/<package>/copyright` once installed.
 | poppler-utils | pdftotext and pdfinfo, which read a PDF reference file | GPL-2.0: installed as a separate system tool, run as a command, not linked |
 | qpdf | qpdf, which mends, splits and decrypts a PDF | Apache-2.0 |
 | python3-pypdf | pypdf, which reads a PDF from python3 where pdftotext gives no text | BSD-3-Clause |
+| libasound2, libatk1.0-0, libatk-bridge2.0-0, libatspi2.0-0, libglib2.0-0, libpango-1.0-0 | shared libraries a headless browser of a repo's checks loads (the "t64" names of the first five where the release renamed them) | LGPL-2.1: a system library loaded by a browser a repo's checks run, not by the factory |
+| libcairo2 | shared libraries a headless browser of a repo's checks loads | (LGPL-2.1 OR MPL-1.1): a system library loaded by a browser a repo's checks run, not by the factory |
+| libnss3, libnspr4 | shared libraries a headless browser of a repo's checks loads | MPL-2.0: a system library loaded by a browser a repo's checks run, not by the factory |
+| libdbus-1-3 | shared libraries a headless browser of a repo's checks loads | (AFL-2.1 OR GPL-2.0): a system library loaded by a browser a repo's checks run, not by the factory |
+| libcups2 | a shared library a headless browser of a repo's checks loads (libcups2t64 where the release renamed it) | Apache-2.0 |
+| libdrm2, libgbm1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2 | shared libraries a headless browser of a repo's checks loads | MIT |
 
 ## By licence
 

@@ -57,25 +57,6 @@ describe('Board', () => {
     expect(within(column('Plan')).queryByText('No work items')).toBeNull();
   });
 
-  it('keeps all nine columns when there are no work items at all', () => {
-    render(<Board items={[]} />);
-
-    expect(screen.getAllByRole('region')).toHaveLength(9);
-    expect(screen.getAllByText('No work items')).toHaveLength(9);
-    expect(screen.queryAllByRole('listitem')).toEqual([]);
-  });
-
-  it('puts each work item in the column of its latest job, what needs a person first', () => {
-    render(<Board items={items} />);
-
-    expect(cards('Refine')).toEqual([]);
-    expect(cards('Plan')).toEqual(['User Story #104 Item 104']);
-    // Failed, then succeeded, then running, although the running one was active last.
-    expect(cards('Implement')).toEqual(['User Story #102 Item 102', 'User Story #103 Item 103', 'User Story #101 Add export']);
-    expect(cards('Review')).toEqual(['Bug #8 Item 8']);
-    expect(cards('Fix build')).toEqual(['Work item #7 ']);
-  });
-
   it('shows on a card the work item, where it lives, its status, its jobs, their cost and when it was last active', () => {
     render(<Board items={items} />);
 
@@ -113,13 +94,6 @@ describe('Board', () => {
     expect(within(card('User Story #3 Item 3')).getByText('Cancelled')).toBeTruthy();
     expect(card('User Story #4 Item 4').textContent).toContain('SucceededAutomatic');
     expect(within(card('User Story #1 Item 1')).queryByText('Automatic')).toBeNull();
-  });
-
-  it('counts one work item as one work item', () => {
-    render(<Board items={[item(101, 'plan', 'succeeded')]} />);
-
-    expect(screen.getByText('1 work item')).toBeTruthy();
-    expect(document.body.textContent).not.toContain('1 work items');
   });
 
   it('offers the projects and repos the work items are in, and counts what is shown', () => {

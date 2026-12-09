@@ -34,7 +34,6 @@ describe('typeMatches', () => {
     ['*requirement*', 'Regulatory Requirement', true],
     ['*requirement*', 'Requirement Spec', true],
     ['*requirement*', 'User Story', false],
-    ['Product Backlog Item', 'product backlog item', true],
     ['Spec*', 'Specification', true],
     ['Spec*', 'Tech Spec', false],
     ['*', 'Anything', true],

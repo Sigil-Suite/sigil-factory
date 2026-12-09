@@ -2917,6 +2917,35 @@ the open thread stands for it. A finding that says something new gets a thread o
 - Only threads the factory's reviews started are given: a person's comment is not, and
   neither is a review's summary, which is posted closed.
 
+**After a fix or an address round, a check of the changes** (bug 739). A round's push is
+usually small, and reviewing the whole change again after each one cost a Feature's pull
+request about an hour a round. So a review after a round checks what the round changed, not
+the whole pull request (`stages/review-scope.ts`):
+
+- **When.** The factory's records show a review of the same pull request that succeeded, and
+  after it one or more fix or address jobs that pushed to it and nothing else that did
+  (implement or test); that review's answer is still on record (its transcript has not been
+  removed); and the branch checked out still holds the commit it reviewed. Anything else is a
+  full review, as before: a first review, one a person asks for again with no round since,
+  one after the change was built again, one after the branch was rewritten, and a story's
+  review in implement on a Feature, which judges its acceptance criteria in full each time.
+- **What it is told.** The commit the last review checked, the rounds since, to look at
+  `git log` and `git diff` from that commit to the head, and the last review's answer, its
+  verdict and findings, in a `<last_review>` block (at most 20,000 characters). It checks that
+  the changes do what they were for and what they touch, does not review the rest again,
+  checks only how a merge of the target branch was resolved, and reports only a problem the
+  changes bring or leave, an unsettled earlier finding with `repeats`. The open threads of
+  earlier findings are given as for any review.
+- **What does not change.** It waits for the pull request's pipeline run of the commit
+  checked out, posts a failed run as a finding of its own, and posts findings by the same
+  bar. So a run that passed and no finding at or above the bar clear the pull request, and in
+  a Feature run `factory:auto` moves on.
+- **What it says.** The work item's comment, and on a Feature's pull request the closed
+  thread with the review's summary, start with which kind of check ran: "**A check of the
+  changes since the last review**, not a full review: an address round pushed since the
+  review of commit `1a2b3c4d`, ..." or, when an earlier review is on record, "**A full
+  review**" and why. A first review says nothing of it.
+
 Implement works on the branch `factory/wi-<work item id>`. When the agent finishes, the
 factory commits what it changed, pushes the branch and opens a pull request linked to
 the work item, as a draft unless it is [set to ready](#draft-or-ready-for-review); the
@@ -3223,7 +3252,8 @@ on the same branch and pull request. For this stage the Azure DevOps token also 
      the defaults with it:
      `sudo sigil-factory override <project> <repo> allowed-hosts registry.npmjs.org,registry.yarnpkg.com,pypi.org,files.pythonhosted.org,api.nuget.org,repo.maven.apache.org,repo1.maven.org,proxy.golang.org,sum.golang.org,crates.io,static.crates.io,index.crates.io,cdn.playwright.dev`,
      or the same list for the repo on the Settings screen. Another Playwright
-     version may download from another host; the job's report names it.
+     version may download from another host, such as its fallback
+     `playwright.download.prss.microsoft.com`; the job's report names it.
   2. Add `npx playwright install chromium` to the repo's setup commands, after `npm ci`. It
      puts Chromium under the job's `HOME` (`~/.cache/ms-playwright` on Linux). The agent's
      commands and the verification commands of the same job have that `HOME`, so they find
@@ -3231,13 +3261,26 @@ on the same branch and pull request. For this stage the Azure DevOps token also 
      [warm-up](#warm-ups) that keeps the browsers in its cache (the Playwright row of its
      table), which needs the host too. The holdout commands have a `HOME` of their own and do
      not find a browser installed this way.
-  3. On the factory's machine, once, install the system libraries Chromium needs:
-     `sudo npx playwright install-deps chromium` (on Linux; it runs `apt-get`). A job cannot:
-     its commands run without root.
+  3. The factory's machine needs the system libraries headless Chromium loads. From 1.1.1 the
+     Linux installer (`deploy/install.sh`) installs them on every run, an upgrade included,
+     and says how many it installed. On a machine set up another way, install them once with
+     `sudo npx playwright install-deps chromium` (it runs `apt-get`). A job cannot: its
+     commands run without root. macOS needs nothing more.
 
   A tool that looks for Chrome itself rather than through Playwright, as Lighthouse's
   launcher does, must be told where Playwright's Chromium is, for example through
   `CHROME_PATH` set by the repo's own script.
+
+  The same three steps fit other browser tooling. A test that drives Chrome through
+  ChromeDriver, such as a Rust crate's `wasm-bindgen-test` or `fantoccini` tests, needs Chrome
+  for Testing and the ChromeDriver of the same version, which a setup command can download
+  into the job's `HOME` (from `googlechromelabs.github.io`, the list of versions, and
+  `storage.googleapis.com`, the downloads: add both hosts), and any tool it builds, such as
+  `cargo install wasm-bindgen-cli --locked`, which reaches only the crates.io hosts already
+  among the defaults. A warm-up keeps them for the next job as it keeps Playwright's
+  browsers. A test that skips itself when its browser is missing passes in a job without
+  testing anything, so make such tests fail instead; the fix and address stages are told that
+  a test that skipped itself did not run (see [the failed steps of a failed run](#the-failed-steps-of-a-failed-run)).
 - **Guidance per repo.** Guidance is text the team writes for the agent, for every stage
   or for one stage (a definition of ready, conventions, commands to prefer, places not to
   touch). It is written on the Settings screen at three levels: for every repository, for
@@ -3325,6 +3368,32 @@ logs, and a review names them in the finding it adds for the failed run (see
 
 Fix is given the same kind of account in its own form, the `<pipeline_output>` block (see
 above).
+
+**The failed step's command, and whether the job ran it** (bug 738). A fix or address round
+pushed untried can only be checked by the next pipeline run, half an hour or more later. So:
+
+- **Each failed step comes with its command where its log shows it**, read from the head of
+  the whole log, not only from the end that is passed on (`stepCommand` in
+  `ado/step-command.ts`). A Command line task (`script:`) logs its script under "Script
+  contents:", which is given whole (at most 2,000 characters). Other tasks log the programs
+  they start as `[command]` lines, of which the last is given. A Bash task (`bash:`) logs only
+  the temporary script it generated, so no command is given for it, and the agent is told to
+  find the step by its name in the repo's pipeline definition. This was seen live on
+  8 December 2026 (see [live-checks.md](live-checks.md)).
+- **Fix and address are told to run each failed step's command** from the root of the
+  checkout before they finish (a pipeline path such as `/home/vsts/work/1/s/` mapped to it),
+  and to keep fixing until it passes. They then say how it went in a section headed
+  **Failed pipeline step.**: each command and its result, or that they could not run it and
+  why (a refused host, a missing browser, driver or tool, the wrong platform). A test that
+  skipped itself is not counted as having run.
+- **That section goes on the pull request**, once the job has pushed, as a closed thread
+  from the factory, so a reviewer sees whether the change was tried before the pipeline says
+  so. When the agent wrote no such section, the thread says that it did not say, and that only
+  the next run will show whether the change fixes the step. For address the section is not
+  read as part of any thread's reply.
+
+To let a repo's tests run at all in a job, see
+[Checks that need a headless browser](#checks-that-need-a-headless-browser).
 
 ## Agent runner
 

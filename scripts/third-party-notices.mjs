@@ -40,6 +40,24 @@ const SYSTEM_TOOLS = [
   { name: 'poppler-utils', gives: 'pdftotext and pdfinfo, which read a PDF reference file', license: 'GPL-2.0', note: 'installed as a separate system tool, run as a command, not linked' },
   { name: 'qpdf', gives: 'qpdf, which mends, splits and decrypts a PDF', license: 'Apache-2.0' },
   { name: 'python3-pypdf', gives: 'pypdf, which reads a PDF from python3 where pdftotext gives no text', license: 'BSD-3-Clause' },
+  // The shared libraries headless Chromium loads (bug 642), for a browser a repo's own checks download and run. The factory loads none of them.
+  // Not common permissive licences: to be confirmed by the owner in the pull request of 1.1.1.
+  ...[
+    { name: 'libasound2, libatk1.0-0, libatk-bridge2.0-0, libatspi2.0-0, libglib2.0-0, libpango-1.0-0', license: 'LGPL-2.1', renamed: true },
+    { name: 'libcairo2', license: '(LGPL-2.1 OR MPL-1.1)' },
+    { name: 'libnss3, libnspr4', license: 'MPL-2.0' },
+    { name: 'libdbus-1-3', license: '(AFL-2.1 OR GPL-2.0)' },
+  ].map(({ renamed, ...library }) => ({
+    ...library,
+    gives: `shared libraries a headless browser of a repo's checks loads${renamed ? ' (the "t64" names of the first five where the release renamed them)' : ''}`,
+    note: "a system library loaded by a browser a repo's checks run, not by the factory",
+  })),
+  { name: 'libcups2', gives: "a shared library a headless browser of a repo's checks loads (libcups2t64 where the release renamed it)", license: 'Apache-2.0' },
+  {
+    name: 'libdrm2, libgbm1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2',
+    gives: "shared libraries a headless browser of a repo's checks loads",
+    license: 'MIT',
+  },
 ];
 const otherTools = SYSTEM_TOOLS.filter((tool) => !PERMISSIVE.has(tool.license));
 

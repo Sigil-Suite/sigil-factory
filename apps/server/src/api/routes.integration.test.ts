@@ -637,8 +637,8 @@ describe('dashboard API', () => {
       expect(cancelled).toEqual([job.id]);
     });
 
-    it.each(['factory:planning', 'factory:running'])('cancels a queued job at once and releases the work item, which carried %s', async (running) => {
-      gateway.add({ project: PROJECT, id: 42, title: 'Add DVH export', tags: ['mvp', running] });
+    it('cancels a queued job at once and releases the work item, which carried factory:planning', async () => {
+      gateway.add({ project: PROJECT, id: 42, title: 'Add DVH export', tags: ['mvp', 'factory:planning'] });
       const job = await jobs.create(newJob());
 
       const response = await post(`/api/jobs/${job.id}/cancel`);
@@ -740,7 +740,7 @@ describe('dashboard API', () => {
     await jobs.claimNext();
     await jobs.finish(failed.id, { status: 'failed', error: 'Reached its turn limit' });
     await jobs.create(newJob({ workItemId: 8 }));
-    const running = await jobs.create(newJob({ workItemId: 9 }));
+    await jobs.create(newJob({ workItemId: 9 }));
     await jobs.claimNext();
 
     const response = await get('/api/health');
@@ -766,7 +766,6 @@ describe('dashboard API', () => {
       [8, 'running'],
       [9, 'queued'],
     ]);
-    expect(running.id).toBeTruthy();
     expect(health.problems.map((job: { workItemId: number }) => job.workItemId)).toEqual([7]);
     // Where the project's plans go, checked when the screen asks, by the type its settings name.
     expect(health.planTypes).toEqual({ checkedAt: 7_000, projects: [{ project: PROJECT, type: 'Plan', found: 'type', error: null }] });
@@ -972,58 +971,6 @@ describe('dashboard API', () => {
       expect((await get('/api/settings')).json()).toMatchObject({ guidance: {}, projects: [{ guidance: {} }] });
     });
 
-    it('sets how the work item owner is added as a reviewer', async () => {
-      expect((await post('/api/settings/overrides', { overrides: { prReviewer: 'required' } })).json().factory.prReviewer).toBe('required');
-      expect((await settings.factoryValues()).prReviewer).toBe('required');
-      expect((await post('/api/settings/overrides', { overrides: { prReviewer: 'off' } })).json().factory.prReviewer).toBe('off');
-      expect((await post('/api/settings/overrides', { overrides: { prReviewer: 'sometimes' } })).statusCode).toBe(400);
-      expect((await get('/api/audit')).json().entries[0]).toMatchObject({ action: 'settings.pr-reviewer', detail: { mode: 'off' } });
-    });
-
-    it('sets whether the factory opens a pull request as a draft or ready for review, and records it', async () => {
-      expect((await get('/api/settings')).json().factory.prOpenAs).toBe('draft');
-
-      const ready = await post('/api/settings/overrides', { overrides: { prOpenAs: 'ready' } });
-      expect(ready.statusCode).toBe(200);
-      expect(ready.json().factory.prOpenAs).toBe('ready');
-      expect((await settings.factoryValues()).prOpenAs).toBe('ready');
-      expect((await settings.effective({ project: PROJECT, repo: 'Contoso Web' })).prOpenAs).toBe('ready');
-      expect((await get('/api/audit')).json().entries[0]).toMatchObject({ actor: 'ana', action: 'settings.pr-open-as', target: 'pull requests opened ready for review', detail: { mode: 'ready' } });
-
-      expect((await post('/api/settings/overrides', { overrides: { prOpenAs: 'draft' } })).json().factory.prOpenAs).toBe('draft');
-      expect((await get('/api/audit')).json().entries[0]).toMatchObject({ action: 'settings.pr-open-as', target: 'pull requests opened as drafts', detail: { mode: 'draft' } });
-
-      for (const mode of ['published', 'Draft', true, null]) {
-        const refused = await post('/api/settings/overrides', { overrides: { prOpenAs: mode } });
-        expect(refused.statusCode, String(mode)).toBe(400);
-        expect(refused.json()).toEqual({ error: 'prOpenAs must be draft or ready.' });
-      }
-      expect((await settings.factoryValues()).prOpenAs).toBe('draft');
-      // The reviewer setting is another setting, and stays as it was.
-      expect((await settings.factoryValues()).prReviewer).toBe('optional');
-    });
-
-    it('sets a draft or a ready pull request for a project and for a repo, the repo before its project', async () => {
-      const project = await post('/api/settings/overrides', { project: PROJECT, overrides: { prOpenAs: 'ready' } });
-      expect(project.json().projects[0].overrides).toEqual({ prOpenAs: 'ready' });
-      expect(project.json().factory.prOpenAs).toBe('draft');
-      expect((await settings.effective({ project: PROJECT, repo: 'Contoso Web' })).prOpenAs).toBe('ready');
-      expect((await get('/api/audit')).json().entries[0]).toMatchObject({ action: 'settings.overrides', target: PROJECT });
-
-      const repo = await post('/api/settings/overrides', { project: PROJECT, repo: 'Contoso Web', overrides: { prOpenAs: 'draft' } });
-      expect(repo.json().projects[0].repos[0].overrides).toEqual({ prOpenAs: 'draft' });
-      expect((await settings.effective({ project: PROJECT, repo: 'Contoso Web' })).prOpenAs).toBe('draft');
-      expect((await settings.effective({ project: PROJECT })).prOpenAs).toBe('ready');
-
-      const inherited = await post('/api/settings/overrides', { project: PROJECT, repo: 'Contoso Web', overrides: { prOpenAs: 'inherit' } });
-      expect(inherited.json().projects[0].repos[0].overrides).toEqual({});
-      expect((await settings.effective({ project: PROJECT, repo: 'Contoso Web' })).prOpenAs).toBe('ready');
-
-      const refused = await post('/api/settings/overrides', { project: PROJECT, overrides: { prOpenAs: 'published' } });
-      expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toEqual({ error: 'prOpenAs must be draft, ready or "inherit".' });
-    });
-
     it('chooses the model for a stage and goes back to the default', async () => {
       expect((await post('/api/settings/overrides', { overrides: { models: { review: 'claude-sonnet-5-5' } } })).json().factory.models).toMatchObject({ review: 'claude-sonnet-5-5', implement: null });
       expect((await settings.factoryValues()).models.review).toBe('claude-sonnet-5-5');
@@ -1083,6 +1030,7 @@ describe('dashboard API', () => {
     );
     expect(analytics.byProject).toEqual([{ project: PROJECT, jobs: 2, costUsd: 2 }]);
     expect(analytics.byModel).toEqual([{ model: 'claude-opus-5-5', jobs: 2, costUsd: 2 }]);
-      expect(analytics.quality).toMatchObject({ workItems: expect.any(Number), reworkRate: null, costPerPullRequestUsd: null });
+    // Both jobs are of one work item, whose implement failed.
+    expect(analytics.quality).toMatchObject({ workItems: 1, implemented: 0, reworkRate: null, costPerPullRequestUsd: null });
   });
 });

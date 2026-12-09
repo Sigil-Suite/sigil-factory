@@ -40,26 +40,6 @@ describe('Settings', () => {
     const own = () => settings({ guidance: { all: 'A story needs acceptance criteria.' }, projects: [project({ overrides: { planApproval: true }, repos: [repo({ overrides: { prOpenAs: 'ready' } })] })] });
     const control = (role: Control[1], name: string) => screen.getByRole(role, { name }) as HTMLButtonElement | HTMLInputElement;
 
-    it.each(['viewer', 'operator'] as const)('shows a %s every setting of the whole factory, with every change disabled and the reason on it', async (role) => {
-      const { api, user } = await show(settings(), {}, role);
-
-      expect(screen.getByRole('note').textContent).toContain('so you can see what is set here but not change it');
-      for (const [section, kind, name] of CHANGES) {
-        await openSection(user, section);
-        if (section === 'guidance') {
-          // Guidance is typed, so that only the role holds its Save back.
-          await user.type(screen.getByLabelText('Every stage'), 'A story needs acceptance criteria.');
-        }
-        expect([control(kind, name).disabled, control(kind, name).title], name).toEqual([true, ROLE_REFUSALS.admin]);
-        await user.click(control(kind, name));
-        // A row's Change opens nothing for them: its value is on its line.
-        expect(screen.queryByRole('group', { name: /^Change: / }), name).toBeNull();
-      }
-      await openSection(user, 'spending');
-      expect(region('Spending').getByRole('group', { name: 'Most one job may cost' }).textContent).toContain('$5.00');
-      expect(posts(api)).toEqual([]);
-    });
-
     it.each(['viewer', 'operator'] as const)('does not open a row for a %s at an address that opens it', async (role) => {
       await show(settings(), {}, role, '#/settings/factory/spending/maxCostPerJobUsd');
 

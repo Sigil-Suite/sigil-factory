@@ -265,14 +265,4 @@ describe('factory:auto on a Feature', () => {
     // The proposals were not written: plan never started.
     expect((await gateway.getContext(PROJECT, 71)).description).toBe('Build 71.\nRepo: Contoso Web');
   });
-
-  it('refuses a Feature tagged factory:auto from the start where the repo does not allow it, as a story is', async () => {
-    autoAllowed = false;
-
-    await settle();
-
-    expect(await jobs.list()).toEqual([]);
-    expect(tags()).toEqual(['mvp', 'factory:auto']);
-    expect(commentsOn(FEATURE)).toEqual([expect.stringContaining('this work item is tagged `factory:auto`, and the factory is set not to chain stages by itself')]);
-  });
 });

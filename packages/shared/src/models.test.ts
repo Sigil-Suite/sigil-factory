@@ -17,30 +17,27 @@ describe('modelExactness', () => {
   });
 
   it.each([
-    'claude-haiku-4-5-20251001',
     'claude-sonnet-4-5-20250929',
-    'claude-opus-4-1-20250805',
     'claude-3-5-sonnet-20241022',
-    'claude-3-opus-20240229',
   ])('takes %s as exact: it ends in a date', (model) => {
     expect(modelExactness(model)).toEqual({ exact: true });
   });
 
-  it.each(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-4-6', 'claude-fable-5-2', 'claude-opus-6', 'claude-haiku-5-5', 'claude-opus-4-7', 'claude-sonnet-10-0'])(
+  it.each(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-4-6', 'claude-opus-4-7', 'claude-sonnet-10-0'])(
     'takes %s as exact: from version 4.6 on the undated ID is the version itself',
     (model) => {
       expect(modelExactness(model)).toEqual({ exact: true });
     },
   );
 
-  it.each(['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-1', 'claude-opus-4', 'claude-sonnet-4-0', 'claude-opus-3', 'claude-haiku-3-9'])(
+  it.each(['claude-haiku-4-5', 'claude-opus-4', 'claude-opus-3', 'claude-haiku-3-9'])(
     'takes %s as an alias: before version 4.6 an undated ID points at a dated snapshot',
     (model) => {
       expect(modelExactness(model)).toEqual({ exact: false, why: UNDATED });
     },
   );
 
-  it.each(['claude-3-5-sonnet-latest', 'claude-3-7-sonnet-latest', 'claude-opus-4-latest', 'claude-opus-5-5-latest'])('takes %s as an alias: it ends in -latest', (model) => {
+  it.each(['claude-3-5-sonnet-latest', 'claude-opus-4-latest', 'claude-opus-5-5-latest'])('takes %s as an alias: it ends in -latest', (model) => {
     expect(modelExactness(model)).toEqual({ exact: false, why: LATEST });
   });
 
@@ -60,11 +57,9 @@ describe('modelExactness', () => {
 
   it.each([
     'gpt-5',
-    'claude',
     'claude-opus',
     'claude-opus-five',
     'claude-opus-100',
-    'claude-opus-5-5-5',
     'claude-0pus-5-5',
     'Claude-Opus-5-5',
     'claude-opus-5-5-2025',

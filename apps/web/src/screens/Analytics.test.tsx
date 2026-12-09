@@ -322,9 +322,10 @@ describe('Analytics', () => {
 describe("Analytics: the reference suite's spend", () => {
   const withSuite: AnalyticsView = {
     ...full,
-    referenceSuite: { jobs: 6, costUsd: 3.2 },
+    referenceSuite: { jobs: 6, costUsd: 10.5 },
     byDay: [
-      { day: '2026-11-11', jobs: 2, costUsd: 3, referenceSuiteCostUsd: 3.2 },
+      // The suite's spend on top of real work's makes 11 Nov the highest bar, though real work spent more on 12 Nov.
+      { day: '2026-11-11', jobs: 2, costUsd: 3, referenceSuiteCostUsd: 10.5 },
       { day: '2026-11-12', jobs: 4, costUsd: 12.5, referenceSuiteCostUsd: 0 },
     ],
   };
@@ -334,13 +335,13 @@ describe("Analytics: the reference suite's spend", () => {
     render(<Analytics />);
     await screen.findByRole('region', { name: 'Totals' });
 
-    expect(total('Estimated spend')).toBe('Estimated spend$61.70at API ratesReference suite: $3.20, 6 jobs');
+    expect(total('Estimated spend')).toBe('Estimated spend$61.70at API ratesReference suite: $10.50, 6 jobs');
     const card = within(cardOf('Estimated spend per day'));
-    expect(card.getByRole('img', { name: "Estimated spend per day, highest $12.50, the reference suite's apart from real work's" })).toBeTruthy();
+    expect(card.getByRole('img', { name: "Estimated spend per day, highest $13.50, the reference suite's apart from real work's" })).toBeTruthy();
     expect(within(card.getByRole('list', { name: 'Series' })).getAllByRole('listitem').map((item) => item.textContent?.trim())).toEqual(['Real work', 'Reference suite']);
     const rows = within(card.getByRole('table')).getAllByRole('row');
     expect(within(rows[0]!).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Day', 'Jobs', 'Est. cost', 'Reference suite']);
-    expect(within(rows[1]!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['11 Nov', '2', '$3.00', '$3.20']);
+    expect(within(rows[1]!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['11 Nov', '2', '$3.00', '$10.50']);
   });
 
   it('says nothing of it in a period it did not run in', async () => {

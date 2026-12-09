@@ -325,7 +325,7 @@ describe('AdoPullRequests', () => {
   it('fails when the label is refused, so that the caller can say so', async () => {
     const { pullRequests } = pullRequestsWith(() => ({ status: 403, json: { message: 'No permission to label' } }));
 
-    await expect(pullRequests.addLabel({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 }, 'sigil-factory')).rejects.toThrow();
+    await expect(pullRequests.addLabel({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 }, 'sigil-factory')).rejects.toMatchObject({ name: 'AdoHttpError', status: 403 });
   });
 
   it("reads a pull request's status and each reviewer's vote by its number", async () => {
@@ -404,7 +404,7 @@ describe('AdoPullRequests', () => {
   it('fails when the completion is refused, so that the caller can say so', async () => {
     const { pullRequests } = pullRequestsWith(() => ({ status: 409, json: { message: 'The pull request cannot be completed.' } }));
 
-    await expect(pullRequests.complete({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 }, { sourceCommit: 'abc123', transitionWorkItems: false, deleteSourceBranch: false })).rejects.toThrow();
+    await expect(pullRequests.complete({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 }, { sourceCommit: 'abc123', transitionWorkItems: false, deleteSourceBranch: false })).rejects.toMatchObject({ name: 'AdoHttpError', status: 409 });
   });
 
   it('reads who completed a pull request and when, and nobody for one Azure DevOps names nobody for', async () => {

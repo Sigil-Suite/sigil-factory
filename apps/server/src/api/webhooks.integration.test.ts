@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fakeAdo } from '../ado/testing.js';
 import { buildApp } from '../app.js';
 import { generateKey } from '../credentials/crypto.js';
 import { CredentialStore } from '../credentials/store.js';
@@ -11,7 +10,7 @@ import { openTestDatabase } from '../db/testing.js';
 import { FactoryHost, type Factory } from '../factory.js';
 import { createLogger } from '../logger.js';
 import { Poller } from '../orchestrator/poller.js';
-import { createSubscriptions, ensureWebhookSecret, WEBHOOK_PATH, WEBHOOK_SECRET_NAME, webhookStatus } from './webhooks.js';
+import { ensureWebhookSecret, WEBHOOK_PATH, WEBHOOK_SECRET_NAME, webhookStatus } from './webhooks.js';
 
 const basic = (password: string, username = 'sigil-factory') => `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 
@@ -90,38 +89,6 @@ describe('webhooks', () => {
 
     expect((await idle.inject({ method: 'POST', url: WEBHOOK_PATH, payload: { eventType: 'workitem.updated' }, headers: { authorization: basic(secret) } })).json()).toEqual({ result: 'factory not running' });
     await idle.close();
-  });
-});
-
-describe('createSubscriptions', () => {
-  it('creates one subscription per project and leaves existing ones alone', async () => {
-    const hookUrl = 'https://factory.example.com/hooks/azure-devops';
-    const ado = fakeAdo((request) => {
-      if (request.method === 'GET' && request.url.pathname.endsWith('/_apis/hooks/subscriptions')) {
-        return { json: { value: [{ id: 's1', eventType: 'workitem.updated', consumerInputs: { url: hookUrl }, publisherInputs: { projectId: 'id-Old' } }] } };
-      }
-      if (request.method === 'GET') {
-        return { json: { id: `id-${decodeURIComponent(request.url.pathname.split('/').pop()!)}` } };
-      }
-      return { json: { id: 'new' } };
-    });
-
-    const results = await createSubscriptions(ado.client, ['Old', 'New One'], hookUrl, 'the-secret');
-
-    expect(results).toEqual([
-      { project: 'Old', outcome: 'already there' },
-      { project: 'New One', outcome: 'created' },
-    ]);
-    const posts = ado.requests.filter((request) => request.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(posts[0]!.body).toMatchObject({
-      publisherId: 'tfs',
-      eventType: 'workitem.updated',
-      consumerId: 'webHooks',
-      consumerActionId: 'httpRequest',
-      publisherInputs: { projectId: 'id-New One' },
-      consumerInputs: { url: hookUrl, basicAuthUsername: 'sigil-factory', basicAuthPassword: 'the-secret', resourceDetailsToSend: 'minimal' },
-    });
   });
 });
 

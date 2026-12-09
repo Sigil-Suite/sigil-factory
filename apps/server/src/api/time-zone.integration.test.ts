@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { localTimeZone, ROLE_REFUSALS, type AnalyticsView, type HealthView, type Overview, type SettingsView } from '@sigil-factory/shared';
+import { ROLE_REFUSALS, type AnalyticsView, type HealthView, type Overview, type SettingsView } from '@sigil-factory/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
@@ -75,14 +75,6 @@ describe("the factory's time zone", () => {
   });
 
   describe('the setting', () => {
-    it("is unset until an administrator sets it, with the server's own zone as a hint", async () => {
-      const view = await get<SettingsView>('/api/settings');
-
-      expect(view.timeZone).toBeNull();
-      expect(view.serverTimeZone).toBe(localTimeZone());
-      expect(await get<Overview>('/api/overview')).toMatchObject({ timeZone: 'UTC', timeZoneSet: false });
-    });
-
     it('is stored with the case of its IANA name, read back, and recorded in the audit log once for each change', async () => {
       const response = await setZone('america/new_york');
 

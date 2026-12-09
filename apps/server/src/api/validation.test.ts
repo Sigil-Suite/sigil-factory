@@ -49,7 +49,6 @@ const error = <T>(parsed: Parsed<T>): string => {
   }
   return parsed.error;
 };
-const DAY = 86_400_000;
 
 describe('bodyOf', () => {
   it('treats anything that is not an object as an empty body', () => {
@@ -102,8 +101,7 @@ describe('jobs', () => {
     expect(query.format).toBe('json');
     expect(query.createdFrom).toBe(Date.UTC(2026, 10, 1));
     // The last day is included whole.
-    expect(query.createdTo! - query.createdFrom!).toBeGreaterThan(DAY - 1000);
-    expect(query.createdTo! - query.createdFrom!).toBeLessThanOrEqual(DAY);
+    expect(query.createdTo).toBe(Date.UTC(2026, 10, 2) - 1);
     expect(parseExportQuery({ format: 'xml', from: 'yesterday' })).toMatchObject({ format: 'csv', createdFrom: undefined });
   });
 
@@ -579,9 +577,5 @@ describe('what the audit log is told of a change to the branding', () => {
     expect(brandingChangeDetail({ name: null, accent: null, signature: null }, { name: null, accent: null })).toEqual({});
     expect(brandingChangeDetail({ name: null, accent: null }, { name: null, accent: null, signature: null })).toEqual({});
     expect(brandingChangeDetail({ name: null, accent: null, signature: 'Same' }, { name: null, accent: null, signature: 'Same' })).toEqual({});
-  });
-
-  it('has nothing to say when nothing changed', () => {
-    expect(brandingChangeDetail({ name: 'Acme Forge', accent: '#1A73E8' }, { name: 'Acme Forge', accent: '#1A73E8' })).toEqual({});
   });
 });

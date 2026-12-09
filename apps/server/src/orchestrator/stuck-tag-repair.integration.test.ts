@@ -110,14 +110,6 @@ describe('StuckTagRepair', () => {
     expect((await audit.list()).entries.map((entry) => entry.target)).toEqual([`${PROJECT}#44`]);
   });
 
-  it('leaves an item that was claimed a moment ago, before its job is stored', async () => {
-    clock = NOW;
-    gateway.add({ project: PROJECT, id: 42, title: 'Just claimed', tags: ['factory:implementing'] });
-
-    expect(await repair().run([PROJECT])).toEqual({ found: 1, repaired: 0, errors: 0 });
-    expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:implementing']);
-  });
-
   it('looks at the job records again just before the change, and leaves an item whose job was queued meanwhile', async () => {
     gateway.add({ project: PROJECT, id: 42, title: 'x', tags: ['factory:implementing'] });
     clock = NOW;

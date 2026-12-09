@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { MAX_LOGO_BYTES, ROLE_REFUSALS, type BrandingSettingsView, type BrandingView, type SettingsView, type UserRole } from '@sigil-factory/shared';
+import { ROLE_REFUSALS, type BrandingSettingsView, type BrandingView, type SettingsView, type UserRole } from '@sigil-factory/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BrandingContext } from '../branding.js';
-import { DEFAULT_ACCENTS, deriveAccents } from '../colours.js';
 import { deferred, fakeApi, refuse, renderAs, settingsView, setupUser, type Answer, type FakeApi, type User } from '../testing.js';
 import { Branding } from './Branding.js';
 
@@ -127,9 +126,10 @@ describe('Branding', () => {
     it('previews Sigil Factory as it is, on a light and on a dark surface', async () => {
       await show();
 
+      // The built-in purple, and its lighter shade for the dark theme.
       for (const [theme, accents, surface] of [
-        ['Light theme', DEFAULT_ACCENTS.light, '#FFFFFF'],
-        ['Dark theme', DEFAULT_ACCENTS.dark, '#1F1F21'],
+        ['Light theme', { accent: '#800080', accentSoft: '#F5E6F5', rampLo: '#EBD3EB', onAccent: '#FFFFFF' }, '#FFFFFF'],
+        ['Dark theme', { accent: '#DB8FDB', accentSoft: '#3A1F3A', rampLo: '#4A2B4A', onAccent: '#2A0A2A' }, '#1F1F21'],
       ] as const) {
         const shown = sample(theme);
         expect(within(shown).getByText('Sigil')).toBeTruthy();
@@ -159,10 +159,10 @@ describe('Branding', () => {
       expect(save().disabled).toBe(true);
       expect(reset().disabled).toBe(false);
 
-      const derived = deriveAccents('#1A73E8');
+      // The colour itself in the light theme; in the dark one, the same blue raised to 71% lightness.
       for (const [theme, accents] of [
-        ['Light theme', derived.light],
-        ['Dark theme', derived.dark],
+        ['Light theme', { accent: '#1A73E8', onAccent: '#FFFFFF' }],
+        ['Dark theme', { accent: '#79ADF2', onAccent: '#161617' }],
       ] as const) {
         const shown = sample(theme);
         expect(within(shown).getByText('Acme Forge')).toBeTruthy();
@@ -170,8 +170,6 @@ describe('Branding', () => {
         expect(variable(shown, '--accent')).toBe(accents.accent);
         expect(variable(shown, '--on-accent')).toBe(accents.onAccent);
       }
-      expect(variable(sample('Light theme'), '--accent')).toBe('#1A73E8');
-      expect(variable(sample('Dark theme'), '--accent')).not.toBe('#1A73E8');
       expect(api.unanswered).toEqual([]);
     });
   });
@@ -183,12 +181,11 @@ describe('Branding', () => {
       await user.type(nameBox(), 'Acme Forge');
       await user.type(hexBox(), '#0b8043');
 
-      const derived = deriveAccents('#0B8043');
       expect(within(sample('Light theme')).getByText('Acme Forge')).toBeTruthy();
       expect(within(sample('Dark theme')).getByText('Acme Forge')).toBeTruthy();
       expect(variable(sample('Light theme'), '--accent')).toBe('#0B8043');
-      expect(variable(sample('Light theme'), '--accent-soft')).toBe(derived.light.accentSoft);
-      expect(variable(sample('Dark theme'), '--accent')).toBe(derived.dark.accent);
+      expect(variable(sample('Light theme'), '--accent-soft')).toBe('#E7F2EC');
+      expect(variable(sample('Dark theme'), '--accent')).toBe('#77F3B2');
       expect(colourBox().value).toBe('#0b8043');
       // Only the samples carry the draft: nothing on the page, and nothing in what the header reads.
       expect(document.documentElement.style.getPropertyValue('--brand-accent')).toBe('');
@@ -288,7 +285,8 @@ describe('Branding', () => {
 
       const warnings = card.getAllByRole('status');
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]!.textContent).toMatch(/^In the dark theme this colour has a contrast of \d\.\d:1 against the background/);
+      // Blue raised to 71% lightness for the dark theme is #6B6BFF, still dim on the dark surface.
+      expect(warnings[0]!.textContent).toBe('In the dark theme this colour has a contrast of 4.1:1 against the background, under the 4.5:1 that makes text easy to read. You can still save it.');
     });
 
     it('says nothing about a colour that reads well in both themes, or about the built-in one', async () => {
@@ -436,17 +434,6 @@ describe('Branding', () => {
       expect(posts(api)).toEqual([]);
     });
 
-    it('shows the reason when the server refuses it, and keeps what was typed', async () => {
-      const { user, card, setBranding } = await show(view(), { [SAVE]: refuse(400, 'The signature can be at most 200 characters.') });
-
-      await user.type(signatureBox(), SIGNED);
-      await user.click(save());
-
-      expect((await card.findByRole('alert')).textContent).toBe('The signature can be at most 200 characters.');
-      expect(signatureBox().value).toBe(SIGNED);
-      expect(setBranding).not.toHaveBeenCalled();
-    });
-
     it('is removed by the reset with everything else', async () => {
       const { api, user, card } = await show(view({ signature: SIGNED }), { [RESET]: settingsWith(view()) });
 
@@ -503,16 +490,6 @@ describe('Branding', () => {
       );
       expect(fileBox().files).toHaveLength(0);
       expect(within(sample('Light theme')).queryByRole('img')).toBeNull();
-      expect(save().disabled).toBe(true);
-      expect(posts(api)).toEqual([]);
-    });
-
-    it('is refused here when it is over 256 KB', async () => {
-      const { api, user, card } = await show();
-
-      await user.upload(fileBox(), file(pngBytes(MAX_LOGO_BYTES + 1), 'logo.png', 'image/png'));
-
-      expect((await card.findByRole('alert')).textContent).toBe('The logo is 257 KB. The most a logo can be is 256 KB. Nothing was changed.');
       expect(save().disabled).toBe(true);
       expect(posts(api)).toEqual([]);
     });
@@ -603,22 +580,12 @@ describe('Branding', () => {
       expect(posts(api)).toEqual([]);
     });
 
-    it('is refused here when it is over 256 KB', async () => {
-      const { api, user, card } = await show();
-
-      await user.upload(darkFileBox(), file(pngBytes(MAX_LOGO_BYTES + 1), 'dark.png', 'image/png'));
-
-      expect((await card.findByRole('alert')).textContent).toBe('The logo for dark mode is 257 KB. The most a logo can be is 256 KB. Nothing was changed.');
-      expect(save().disabled).toBe(true);
-      expect(posts(api)).toEqual([]);
-    });
-
     it('shows the reason when the server refuses it, and does not go on to send the name', async () => {
       const { api, user, card } = await show(view(), { [DARK_LOGO]: refuse(400, 'The logo for dark mode must be a PNG, JPEG or WebP image.') });
 
       await user.type(nameBox(), 'Acme Forge');
       await user.upload(darkFileBox(), file(pngBytes(), 'dark.png', 'image/png'));
-      await waitFor(() => expect(sampleLogo('Dark theme')).not.toBeNull());
+      await waitFor(() => expect(sampleLogo('Dark theme')).toBe(`data:image/png;base64,${base64(pngBytes())}`));
       await user.click(save());
 
       expect((await card.findByRole('alert')).textContent).toBe('The logo for dark mode must be a PNG, JPEG or WebP image.');

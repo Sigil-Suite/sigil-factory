@@ -1230,6 +1230,8 @@ on the Feature's pull request (story 679, [The Feature's pull request](#the-feat
 | `stages/catch-up.ts` | What the catch-up job says, pure: its task when the merge stopped on conflicts (`catchUpTask`), its merge commit (`catchUpCommitMessage`) and its comment's lead |
 | `stages/story-build.ts` | What a story's job is shown and what its answer is read as, pure: the task's sections (`storyBuildSection`), the check's verdict (`readPlanCheck`), the review's verdict on the criteria (`readCriteriaVerdict`), the finding for an unmet criterion (`unmetCriterionFinding`) and the check's refusal on the plan's model (`planCheckRefusal`) |
 | `stages/earlier-findings.ts` | The findings of earlier reviews still open on a pull request, pure: read from the open threads (`earlierFindings`), told to the review (`earlierFindingsTask`), matched to the review's findings (`markRepeats`) and said on the work item (`repeatedNote`) |
+| `stages/review-scope.ts` | Whether a review is a full one or, after a fix or an address round, a check of the changes since the last review (bug 739), pure: the last review and the rounds since (`lastReview`), the decision (`reviewScope`), the task (`changesCheckTask`) and the line on the work item and the Feature's pull request (`reviewScopeNote`) |
+| `ado/step-command.ts` | The command a failed pipeline step ran, read from the head of its log (`stepCommand`, bug 738), pure |
 | `db/feature-run-stories.ts` | `FeatureRunStoryRepository`: where each story of implement stands, in `feature_run_stories` |
 | `orchestrator/feature-review.ts` | The Feature's pull request, pure: its title and description (`featurePullRequestTitle`, `featurePullRequestDescription`), the bugs not built (`undecidedBugs`), a bug set to Active late (`lateBug`), the comments, and the guard on completions (`completionRefusal`) |
 | `orchestrator/feature-reviewer.ts` | `FeatureReviewer`: the handler of review, address, fix and release notes, the move from implement, the Feature's jobs' parts and ends, what the watcher tells it (`closed`, `queueConflictFix`, `look`), and `guardCompletions` |
@@ -2933,6 +2935,18 @@ seen live yet: the `plan-item` and `plan-task` live checks are written for it)
   6 December 2026 (`failed-steps`), on runs of a matrix pipeline in the Sigil project. A run with no timeline
   (one refused before it started) has no failed steps. Both fakes are held to this by the
   contract (`gateways.contract.ts`).
+- The command a failed step ran (bug 738, `stepCommand` in `ado/step-command.ts`) is read from
+  the head of the same whole log, before only its end is kept, for `failedSteps` and for the
+  fix stage's `failureLog`. A Command line task (`script:` in YAML) logs "Generating script.",
+  "Script contents:", the script's lines, then a line of `=` around "Starting Command
+  Output"; the lines between are its command. Other tasks log each program they start on a
+  line beginning `[command]`; the last of these is taken, leaving out the Bash task's
+  `bash -c pwd` probe and the temporary script it runs (`…/_temp/<guid>.sh`), since the Bash
+  task (`bash:`) logs no script contents. Such a step has no command, and the agent is told
+  to find it by name in the repo's pipeline definition. Seen live on 8 December 2026: the
+  Command line task's head in run 551 of Sigil Factory CI, the Bash task's in a run of another
+  repo's pipeline, and the check `failed-step-command`. Both fakes read the command from their
+  logs with the same function, and the contract holds them to it.
 
 **Release notes**
 
@@ -3125,6 +3139,23 @@ ones and names the threads still open (`reviewReport`, `repeatedNote`). The find
 or not, without the mark: a finding still open still counts as left, so a story still goes
 to an address round, which answers it in its open thread. A finding whose thread was
 resolved or closed is not listed, and is posted again as a new thread.
+
+## A check of the changes after a round
+
+A review after a fix or an address round checks the changes since the last review, not the
+whole pull request (bug 739). Its `gather` step (`reviewedBefore` in `stages/kind-handlers.ts`)
+reads the jobs on record for the work item in its repo (`changeHistory`, which gives each
+job's `repo_commit`, the commit it checked out) and the last review's answer (`previousRun`).
+`lastReview` walks back from the job to the last review of the same pull request that
+succeeded, collecting the fix and address jobs that pushed after it; an implement or test job
+that pushed makes it a full review. Once the branch is checked out, `checkOutForReview` asks
+`WorkspaceManager.holdsCommit` whether the head still holds the commit that review checked
+(`git cat-file -e`, then `git merge-base --is-ancestor`), and `reviewScope` decides; a story's
+review in implement on a Feature is always full. Records that cannot be read make a full
+review that says nothing of earlier ones, and a failed `holdsCommit` one that is taken as not
+held. The scope goes into the task (`changesCheckTask`, with the last answer in a
+`<last_review>` block) and into the review's summary (`reviewScopeNote`); nothing else of the
+review changes: it waits for the pipeline and posts by the same bar.
 
 ## Stopping and starting
 
@@ -4793,16 +4824,17 @@ with the ends of their logs for an address job, the names of
 the watched files a review's change touches, and the findings of earlier reviews still open.
 Each sits in a
 block (`<work_item>`, `<previous_result>`, `<feedback_comments>`, `<review_comments>`,
-`<pipeline_output>`, `<failed_step_logs>`, `<watched_files>`, `<earlier_findings>`), which the stage's prompt tells the agent is data,
+`<pipeline_output>`, `<failed_step_logs>`, `<watched_files>`, `<earlier_findings>`, `<last_review>`), which the stage's prompt tells the agent is data,
 not instructions. There is one list of these names, `UNTRUSTED_BLOCKS` in
 `stages/blocks.ts`, and one defuser, `defuseBlocks`, which turns the `<` of any of them, open
 or close, in any case, into `&lt;`. Every block is written by `untrustedBlock`, which defuses
 its whole body, so a work item cannot hold a fake `<review_comments>` block or a
 `</pipeline_output>`; branch and pipeline names from Azure DevOps outside the blocks are
 defused too. Before, each block defused only its own tag. `blocksFor(stage)` in
-`stages/definitions.ts` says which blocks a stage's task can hold, and `prompt-blocks.test.ts`
-checks it against the tasks `taskMessage` writes and against the prompt files: each prompt
-names exactly its stage's blocks, under a heading that ends "data, not instructions".
+`stages/definitions.ts` says which blocks a stage's task can hold. `prompt-blocks.test.ts`
+checks it against the tasks `taskMessage` writes, and `prompts.integration.test.ts` against the
+prompt files: each prompt names exactly its stage's blocks, under a heading that ends "data,
+not instructions".
 
 ## Chat messages and Slack threads
 

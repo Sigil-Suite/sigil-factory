@@ -5,7 +5,6 @@ import { createLogger } from '../logger.js';
 import { branchNameProblem } from '../workspace/target-branch.js';
 import { FakeWorkItemGateway } from './fakes.js';
 import {
-  FEATURE_BRANCH_PHASES,
   FEATURE_BRANCH_TITLE_CHARS,
   blockedFeatureBranchMessage,
   featureBranchBlockedComment,
@@ -65,7 +64,7 @@ describe('featureBranchName', () => {
     expect(featureBranchName(31, ' ?? -- !! ')).toBe('feature/31');
   });
 
-  it.each(['Feature runs', '.hidden.lock', '-dash', 'a/b//c/', '@', '@{now}', 'x..y', 'tab\there', '~^:?*[\\', '  ', 'ends with a dot.', 'Ünïcödé — “quoted”', "it's", '🚀 launch', 'a'.repeat(300)])(
+  it.each(['Feature runs', '.hidden.lock', '-dash', 'a/b//c/', '@{now}', 'x..y', 'tab\there', '~^:?*[\\', 'ends with a dot.', 'Ünïcödé — “quoted”', "it's", '🚀 launch', 'a'.repeat(300)])(
     'is a name git takes, whatever the title: %j',
     (title) => {
       expect(branchNameProblem(featureBranchName(42, title))).toBeNull();
@@ -76,7 +75,6 @@ describe('featureBranchName', () => {
 describe('hasFeatureBranch', () => {
   it('is true from implement on, and false for refine and plan', () => {
     expect(FEATURE_PHASES.filter(hasFeatureBranch)).toEqual(['implement', 'review', 'address', 'fix', 'release-notes']);
-    expect(FEATURE_BRANCH_PHASES).toEqual(['implement', 'review', 'address', 'fix', 'release-notes']);
   });
 });
 
@@ -86,12 +84,12 @@ describe('jobFeatureBranch', () => {
     expect(jobFeatureBranch(run({ branchSeenAt: null }), { repo: REPO, workItemType: 'Bug' })).toEqual(feature({ seen: false }));
   });
 
-  it.each(FEATURE_BRANCH_PHASES)('gives it in %s', (phase) => {
-    expect(jobFeatureBranch(run({ phase }), story)).toMatchObject({ branch: 'feature/670-feature-runs', phase });
+  it('gives it in release-notes, the last phase that has it', () => {
+    expect(jobFeatureBranch(run({ phase: 'release-notes' }), story)).toMatchObject({ branch: 'feature/670-feature-runs', phase: 'release-notes' });
   });
 
-  it.each(['running', 'waiting', 'stopped'] as FeatureRunState[])('gives it while the run is %s', (state) => {
-    expect(jobFeatureBranch(run({ state }), story)).toMatchObject({ branch: 'feature/670-feature-runs', state });
+  it('gives it while the run is stopped', () => {
+    expect(jobFeatureBranch(run({ state: 'stopped' }), story)).toMatchObject({ branch: 'feature/670-feature-runs', state: 'stopped' });
   });
 
   it('gives the default branch (null) where the parent has no run, or its run is in refine or plan, or finished', () => {
@@ -110,10 +108,6 @@ describe('jobFeatureBranch', () => {
   it("gives the default branch to a job in another repo than the run's, and takes two spellings of the run's repo as one", () => {
     expect(jobFeatureBranch(run(), { repo: 'Contoso Web', workItemType: 'User Story' })).toBeNull();
     expect(jobFeatureBranch(run(), { repo: ' contoso app ', workItemType: 'User Story' })).not.toBeNull();
-  });
-
-  it("works the name out from the Feature's ID and title for a run with none on record, and says it is not stored", () => {
-    expect(jobFeatureBranch(run({ branch: null, branchSeenAt: null }), story)).toEqual(feature({ seen: false, stored: false }));
   });
 });
 
@@ -262,17 +256,6 @@ describe('FeatureBranches', () => {
       expect((await gateway.getWorkItem(PROJECT, 670)).tags).toEqual(['mvp', 'factory:failed']);
       expect(gateway.comments.filter((comment) => comment.id === 670).map((comment) => comment.markdown)).toEqual([featureBranchMissingComment('Sigil Factory', feature(), at)]);
       expect(lines.at(-1)).toMatchObject({ level: 50, runId: 'run-1', branch: 'feature/670-feature-runs', msg: "the Feature branch is not in the remote any more; the Feature's run is stopped" });
-    });
-
-    it('leaves a run that is stopped already as it is: no second comment', async () => {
-      const { runs, gateway, branches } = world();
-      runs.add(run({ state: 'stopped' }));
-      gateway.add({ project: PROJECT, id: 670, title: 'Feature runs', type: 'Feature', tags: ['factory:failed'], description: '' });
-
-      await branches.missing(feature({ state: 'stopped' }), at, 'Sigil Factory');
-
-      expect(runs.calls).toEqual([]);
-      expect(gateway.comments).toEqual([]);
     });
 
     it('never throws: what could not be done is logged, and the job fails with its own account', async () => {

@@ -159,13 +159,15 @@ describe.each(simpleSettings())('the row of %s in the editor', (key, entry) => {
     ['viewer', 'repo'],
     ['operator', 'project'],
     ['operator', 'repo'],
-  ] as const)('is shown to the role %s on a %s, with its Change disabled and the reason', async (role, level) => {
-    const { api } = await open(level, settings(), {}, role, at);
+  ] as const)('is shown to the role %s on a %s, with its Change disabled and the reason; or, when the level cannot set it, is not shown there', async (role, level) => {
+    const { api, user } = await open(level, settings(), {}, role, at);
     if (notOffered(entry, level)) {
-      expect(posts(api)).toEqual([]);
+      expect(screen.queryByRole('button', { name: new RegExp(`^Change: ${escaped(belowLabel)}, for `) })).toBeNull();
       return;
     }
     expect(held(change(belowLabel))).toEqual([true, ROLE_REFUSALS.admin]);
+    await user.click(change(belowLabel));
+    expect(change(belowLabel).getAttribute('aria-expanded')).toBe('false');
     expect(posts(api)).toEqual([]);
   });
 });

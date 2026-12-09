@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { RETENTION_KINDS, type RetentionCounts, type RetentionPeriods } from '@sigil-factory/shared';
+import type { RetentionCounts, RetentionPeriods } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
 import {
   cutoffs,
@@ -35,7 +35,7 @@ const counts = (set: Partial<RetentionCounts> = {}): RetentionCounts => ({ ...no
 
 describe('retention kinds', () => {
   it('knows the four kinds and nothing else', () => {
-    expect(RETENTION_KINDS.every(isRetentionKind)).toBe(true);
+    expect(['transcripts', 'jobs', 'webhooks', 'audit'].every(isRetentionKind)).toBe(true);
     for (const value of ['workspaces', 'Jobs', '', null, undefined, 7]) {
       expect(isRetentionKind(value), String(value)).toBe(false);
     }

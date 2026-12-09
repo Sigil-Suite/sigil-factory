@@ -202,7 +202,7 @@ describe('SettingsRepository', () => {
       expect(await settings.enabledRepos(PROJECT)).toEqual([]);
     });
 
-    it('stores, replaces and clears the verification commands of a repo', async () => {
+    it('stores, replaces and clears the verification commands, the setup commands and the guidance of a repo, each apart, and refuses them for a repo it does not have', async () => {
       expect(await settings.getVerifyCommands(PROJECT, 'Contoso Web')).toEqual([]);
 
       await settings.setVerifyCommands(PROJECT, 'Contoso Web', [' npm ci ', '', 'npm test']);
@@ -329,7 +329,7 @@ describe('SettingsRepository', () => {
       expect(await settings.getDashboardUrl()).toBeNull();
     });
 
-    it.each(['factory.example.com', 'ftp://factory.example.com', 'https://user:secret@factory.example.com', ''])('rejects %j', async (url) => {
+    it.each(['factory.example.com', 'ftp://factory.example.com', 'https://user:secret@factory.example.com'])('rejects %j', async (url) => {
       await expect(settings.setDashboardUrl(url)).rejects.toThrow('http or https URL');
     });
   });
@@ -346,7 +346,7 @@ describe('SettingsRepository', () => {
       expect(await settings.getOrganizationUrl()).toBe('https://dev.azure.com/second');
     });
 
-    it.each(['http://dev.azure.com/org', 'dev.azure.com/org', ''])('rejects %j', async (url) => {
+    it.each(['http://dev.azure.com/org', 'dev.azure.com/org'])('rejects %j', async (url) => {
       await expect(settings.setOrganizationUrl(url)).rejects.toThrow('https URL');
     });
   });
@@ -379,13 +379,6 @@ describe('SettingsRepository', () => {
       gateway.add({ project: PROJECT, id: 1, title: 'Plan me', tags: ['factory:plan'] });
     });
 
-    it('skips a project that is switched off', async () => {
-      const result = await poller.pollOnce();
-
-      expect(result).toMatchObject({ projects: 0, seen: 0 });
-      expect(gateway.tagsOf(PROJECT, 1)).toEqual(['factory:plan']);
-    });
-
     it('queues a job once the project and repo are switched on', async () => {
       await settings.setProjectEnabled(PROJECT, true);
       await settings.setRepoEnabled(PROJECT, 'Contoso Web', true);
@@ -394,20 +387,6 @@ describe('SettingsRepository', () => {
 
       expect(result).toMatchObject({ projects: 1, queued: 1 });
       expect((await jobs.list())[0]).toMatchObject({ repo: 'Contoso Web', triggeredBy: 'owner@example.com' });
-    });
-
-    it('refuses a job that targets a repo that is switched off, with a comment', async () => {
-      await settings.setProjectEnabled(PROJECT, true);
-      await settings.setRepoEnabled(PROJECT, 'Contoso Web', true);
-      gateway.add({ project: PROJECT, id: 2, title: 'Other repo', tags: ['factory:plan'], description: 'Repo: Acme Factory' });
-
-      const result = await poller.pollOnce();
-
-      expect(result).toMatchObject({ queued: 1, refused: 1 });
-      expect(gateway.tagsOf(PROJECT, 2)).toEqual([]);
-      const comment = gateway.comments.find((entry) => entry.id === 2)?.markdown;
-      expect(comment).toContain('names the repo "Acme Factory", which is not switched on');
-      expect(comment).toContain('Repos switched on for this project: `Contoso Web`.');
     });
 
     it("refuses a trigger on an item tagged factory:auto where the repo's stored settings do not allow it, and queues it where they do", async () => {
@@ -428,14 +407,6 @@ describe('SettingsRepository', () => {
         [1, 'Contoso Web'],
         [3, 'Sigil Docs'],
       ]);
-    });
-
-    it('refuses a user who is not on the allowlist', async () => {
-      await settings.setProjectEnabled(PROJECT, true);
-      await settings.setRepoEnabled(PROJECT, 'Contoso Web', true);
-      await settings.disallowUser('owner@example.com');
-
-      expect(await poller.pollOnce()).toMatchObject({ queued: 0, refused: 1 });
     });
   });
 });

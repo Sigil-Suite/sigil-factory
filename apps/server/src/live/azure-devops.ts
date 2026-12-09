@@ -4,7 +4,7 @@ import type { Check } from './runner.js';
 import { adoLiveContext, type AdoLiveContext, type AzureDevOpsTarget } from './azure-devops/context.js';
 import { directory } from './azure-devops/directory.js';
 import { FEATURE_RUN_CHECKS } from './azure-devops/feature-run.js';
-import { failedSteps, failureLog, latestBuild, timelineIssues } from './azure-devops/pipelines.js';
+import { failedStepCommand, failedSteps, failureLog, latestBuild, timelineIssues } from './azure-devops/pipelines.js';
 import {
   authoredAs,
   findOpen,
@@ -81,6 +81,7 @@ const IN_ORDER: ((context: AdoLiveContext) => Check)[] = [
   failureLog,
   timelineIssues,
   failedSteps,
+  failedStepCommand,
   webhook,
   // A Feature run's calls, on the reference Feature filed for them (story 683): last, since they make the most.
   ...FEATURE_RUN_CHECKS,

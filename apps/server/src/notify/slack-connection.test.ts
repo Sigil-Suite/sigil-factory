@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { CREDENTIAL_NAMES } from '@sigil-factory/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SlackChannelLevel } from '../db/slack.js';
 import { createLogger } from '../logger.js';
 import { missingForConnection, SlackConnection } from './slack-connection.js';
@@ -118,6 +118,26 @@ describe("the service's connection to Slack for button presses", () => {
     expect(connection.status().state).toBe('not-set-up');
     // Stopping twice is stopping.
     connection.stop();
+  });
+
+  it('looks again every minute once started, for a change made with the admin command, and stops looking when stopped', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { connection, sockets, channels } = setUp(undefined, []);
+      await connection.start();
+      channels.push(CHANNEL);
+      await vi.advanceTimersByTimeAsync(59_999);
+      await settle();
+      expect(sockets).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
+      expect(sockets).toHaveLength(1);
+
+      connection.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('logs a failure to read what is stored, and leaves the connection as it was', async () => {

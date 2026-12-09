@@ -146,5 +146,7 @@ describe('the wording', () => {
 
   it('says a copied, added or deleted file is so in the note', () => {
     expect(watchedNote([{ status: 'copied', path: 'b.test.ts', from: 'a.test.ts', why: ['test'] }])).toContain('- `b.test.ts` (copied from `a.test.ts`): test');
+    expect(watchedNote([{ status: 'added', path: 'a.test.ts', why: ['test'] }])).toContain('- `a.test.ts` (added): test');
+    expect(watchedNote([{ status: 'deleted', path: 'a.test.ts', why: ['test'] }])).toContain('- `a.test.ts` (deleted): test');
   });
 });

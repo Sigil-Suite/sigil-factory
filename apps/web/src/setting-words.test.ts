@@ -5,13 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { inheritedWords, settingLabel, settingOptions } from './setting-words.js';
 
 describe.each(simpleSettings())('the editor words the simple setting %s', (_key, entry) => {
-  it('with words for a level below to be told it inherits, and a name at each level', () => {
+  it('with words for a level below to be told it inherits, whatever the value', () => {
     for (const value of exampleValues(entry)) {
-      expect(inheritedWords(entry, value).length).toBeGreaterThan(0);
+      expect(inheritedWords(entry, value).trim()).not.toBe('');
     }
-    expect(settingLabel(entry, true)).toBe(entry.label);
-    expect(settingLabel(entry, false)).toBe(entry.labelBelow ?? entry.label);
-    expect(settingLabel(entry, true, 'Asia/Tokyo')).toBe(entry.perDay ? `${entry.label} (Asia/Tokyo)` : entry.label);
   });
 });
 
@@ -37,5 +34,16 @@ describe('the words of the settings editor', () => {
     expect(inheritedWords(SIMPLE_SETTINGS.allowedHosts, ['pypi.org', '*.example.com'])).toBe('pypi.org, *.example.com');
     expect(inheritedWords(SIMPLE_SETTINGS.allowedHosts, [])).toBe('none');
     expect(inheritedWords(SIMPLE_SETTINGS.allowedHosts, 'not a list')).toBe('none');
+    expect(inheritedWords(SIMPLE_SETTINGS.fixAndAddressRounds, 0)).toBe('0');
+    expect(inheritedWords(SIMPLE_SETTINGS.planWorkItemType, 'Implementation Plan')).toBe('Implementation Plan');
+  });
+
+  it('name a setting by its level, with the zone of its days only where it counts days', () => {
+    expect(settingLabel(SIMPLE_SETTINGS.dailyCostCapUsd, true)).toBe('Most all jobs may cost per day');
+    expect(settingLabel(SIMPLE_SETTINGS.dailyCostCapUsd, false)).toBe('Most its jobs may cost per day');
+    expect(settingLabel(SIMPLE_SETTINGS.dailyCostCapUsd, true, 'Asia/Tokyo')).toBe('Most all jobs may cost per day (Asia/Tokyo)');
+    expect(settingLabel(SIMPLE_SETTINGS.dailyCostCapUsd, false, 'Asia/Tokyo')).toBe('Most its jobs may cost per day (Asia/Tokyo)');
+    // One with no name of its own below the factory, and no days to count.
+    expect(settingLabel(SIMPLE_SETTINGS.maxCostPerJobUsd, false, 'Asia/Tokyo')).toBe('Most one job may cost');
   });
 });

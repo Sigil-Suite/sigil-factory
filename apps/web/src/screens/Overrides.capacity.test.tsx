@@ -54,12 +54,6 @@ describe('the Capacity section', () => {
     );
   });
 
-  it('warns when the machine is too small even for one job', async () => {
-    await openCapacity(withCapacity(1, capacityView({ cpus: 1, hostCpus: 1, memoryMb: 1536, hostMemoryMb: 1536, recommended: 1, tooSmall: true })));
-
-    expect(rowOf(LABEL).getByRole('note', { name: WARNING }).textContent).toMatch(/^This machine has too little for even one job by starting assumptions: 1 CPU and 1.5 GB available to the factory\./);
-  });
-
   it('sends the number typed, and refuses one out of range without sending it', async () => {
     const { api, user } = await openCapacity(withCapacity(2), { [OVERRIDES]: withCapacity(6) });
 

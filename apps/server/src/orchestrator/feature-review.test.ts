@@ -231,10 +231,6 @@ describe('the comments on the Feature', () => {
 });
 
 describe('completionRefusal', () => {
-  it('lets the run complete a pull request into a Feature branch only', () => {
-    expect(completionRefusal({ targetBranch: 'feature/70-export', defaultBranch: 'main' })).toBeNull();
-  });
-
   it('compares branch names without regard to case, as Azure Repos does (review B4)', () => {
     expect(completionRefusal({ targetBranch: 'Feature/70-Export', defaultBranch: 'main' })).toBeNull();
     expect(completionRefusal({ targetBranch: 'Main', defaultBranch: 'main' })).toContain('never completes a pull request into the default branch `main`');

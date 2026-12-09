@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { BuildInfo, OpenReviewThread } from '../orchestrator/ports.js';
-import { MAX_COMMENT_CHARS, notesChange, renderThreads, taskMessage, type TaskParts } from './task.js';
+import { notesChange, renderThreads, taskMessage, type TaskParts } from './task.js';
 
-const PR = { id: 7, url: 'https://dev.azure.com/example/_git/repo/pullrequest/7', targetBranch: 'main' };
+/** What a fix or an address job given a failed run is told to do with its failed steps (bug 738), word for word. */
+const RUN_THE_FAILED_STEP =
+  "Before you finish, run each failed step's command here (it is given with the step where its log shows it; otherwise find the step by its name in the repo's pipeline definition), from the root of this checkout (a path on the pipeline's machine, such as one under `/home/vsts/work/1/` or `D:\\a\\1\\`, is the same place in this checkout), and keep fixing until it passes. The factory pushes your change when you finish, and the next pipeline run takes a long time to say whether it worked. Say how that went in a section of your final message that starts with **Failed pipeline step.**: each command you ran and its result, or that you could not run it and why (a host the sandbox refused, a browser, a driver or another tool that is not installed here, a platform this machine is not). A test that passed only because it skipped itself for want of a tool did not run: say so. The factory posts this section on the pull request.";
+const PR ={ id: 7, url: 'https://dev.azure.com/example/_git/repo/pullrequest/7', targetBranch: 'main' };
 const BRANCH = 'factory/wi-42';
 const FAILED: BuildInfo = { id: 900, number: '20261123.4', pipeline: 'Sandbox CI', finished: true, succeeded: false, result: 'failed', commit: 'abc' };
 
@@ -82,11 +85,11 @@ describe('the task given to the agent', () => {
     expect(taskMessage(parts({ kind: 'notes' }))).toBe('BASE');
   });
 
-  it('gives a fix the failed run and its log as data', () => {
+  it('gives a fix the failed run and its log as data, and tells it to run the failed step before it pushes (bug 738)', () => {
     const task = taskMessage(parts({ kind: 'fix', branch: BRANCH, pullRequest: PR, failure: { build: FAILED, log: '### Failed step: Test\nexpected 2 to be 3' } }));
 
     expect(task).toBe(
-      'BASE\nPipeline "Sandbox CI" run 20261123.4 failed (failed) for pull request 7, which merges the branch `factory/wi-42`, checked out here, into `main`.\n\n<pipeline_output>\n### Failed step: Test\nexpected 2 to be 3\n</pipeline_output>',
+      `BASE\nPipeline "Sandbox CI" run 20261123.4 failed (failed) for pull request 7, which merges the branch \`factory/wi-42\`, checked out here, into \`main\`.\n\n<pipeline_output>\n### Failed step: Test\nexpected 2 to be 3\n</pipeline_output>\n\n${RUN_THE_FAILED_STEP}`,
     );
     // A fix is not told how to diff: that sentence is the review's.
     expect(task).not.toContain('git diff');
@@ -123,12 +126,15 @@ describe('the task given to the agent', () => {
   });
 
   it("gives an address job the failed steps of the pull request's failed run after the threads, and nothing of a run with none read (story 712)", () => {
-    const failed = { total: 1, steps: [{ step: 'Unit tests', job: 'Desktop (Windows)', errors: [], logTail: ['error: test failed'], logLines: 1 }] };
+    const failed = { total: 1, steps: [{ step: 'Unit tests', job: 'Desktop (Windows)', errors: [], logTail: ['error: test failed'], logLines: 1, command: null }] };
 
     const task = taskMessage(parts({ kind: 'address', branch: BRANCH, pullRequest: PR, openThreads: threads, failedPipeline: { build: FAILED, failed } }));
 
     expect(task).toMatch(/<\/review_comments>\n\nThe latest pipeline run for pull request 7 failed on the commit checked out here\./);
-    expect(task).toMatch(/\n<failed_step_logs>\nJob "Desktop \(Windows\)", step "Unit tests": failed\nIts log, all 1 line:\nerror: test failed\n<\/failed_step_logs>$/);
+    expect(task).toContain(`do not guess at a cause the log does not show.\n${RUN_THE_FAILED_STEP}\n\n<failed_step_logs>`);
+    expect(task).toMatch(
+      /\n<failed_step_logs>\nJob "Desktop \(Windows\)", step "Unit tests": failed\nIts log does not show its command: find the step by its name in the repo's pipeline definition\.\nIts log, all 1 line:\nerror: test failed\n<\/failed_step_logs>$/,
+    );
     expect(taskMessage(parts({ kind: 'address', branch: BRANCH, pullRequest: PR, openThreads: threads, failedPipeline: { build: FAILED, failed: { total: 0, steps: [] } } }))).not.toContain('pipeline run');
     // Without open threads an address job has nothing to start from, a failed run or not.
     expect(taskMessage(parts({ kind: 'address', branch: BRANCH, pullRequest: PR, failedPipeline: { build: FAILED, failed } }))).toBe('BASE');
@@ -163,10 +169,10 @@ describe('the task given to the agent', () => {
   });
 
   it('shortens a very long comment and says so', () => {
-    const rendered = renderThreads([{ id: 1, comments: [{ author: 'Ana', text: 'x'.repeat(MAX_COMMENT_CHARS + 50) }] }]);
+    const rendered = renderThreads([{ id: 1, comments: [{ author: 'Ana', text: 'x'.repeat(4_050) }] }]);
 
-    expect(rendered).toBe(`Thread 1\nAna: ${'x'.repeat(MAX_COMMENT_CHARS)} (shortened)`);
-    expect(renderThreads([{ id: 1, comments: [{ author: 'Ana', text: 'x'.repeat(MAX_COMMENT_CHARS) }] }])).not.toContain('(shortened)');
+    expect(rendered).toBe(`Thread 1\nAna: ${'x'.repeat(4_000)} (shortened)`);
+    expect(renderThreads([{ id: 1, comments: [{ author: 'Ana', text: 'x'.repeat(4_000) }] }])).not.toContain('(shortened)');
     expect(renderThreads([])).toBe('');
   });
 });

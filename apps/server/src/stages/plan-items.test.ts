@@ -1,6 +1,5 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { PlanItem, PlanItemChange, TagAdder } from '../orchestrator/ports.js';
 import { FACTORY_COMMENT_MARKER, MAX_FEEDBACK_COMMENTS, MAX_PREVIOUS_RESULT_CHARS, rerunMessage, type Rerun } from './feedback.js';
@@ -131,8 +130,9 @@ describe('what is said of the plan', () => {
     expect(planApprovalNote({ id: 920, type: 'Task', approval: 'tag' })).toBe(
       '**This plan is waiting for approval.** Add the `factory:implement` tag to start implement. To change the plan first, edit Task #920, or say what to change in a comment, then add the tag.',
     );
-    expect(planApprovalNote(undefined)).toBe(planApprovalNote(null));
-    expect(planApprovalNote(null)).toContain('implement reads the comments.');
+    const inTheComment = '**This plan is waiting for approval.** Add the `factory:implement` tag to start implement. To change the plan first, say what to change in a comment, then add the tag: implement reads the comments.';
+    expect(planApprovalNote(null)).toBe(inTheComment);
+    expect(planApprovalNote(undefined)).toBe(inTheComment);
   });
 
   it('says on a revised plan that it was revised, without the lead\'s emphasis', () => {
@@ -193,7 +193,8 @@ describe('the approval of a plan', () => {
   });
 
   it('hashes the plan text built from as SHA-256 of its UTF-8', () => {
-    expect(planSha256('Café plan')).toBe(createHash('sha256').update(Buffer.from('Café plan', 'utf8')).digest('hex'));
+    // Worked out apart from the code, with sha256sum over the UTF-8 bytes; the Latin-1 ones would give dac39efa….
+    expect(planSha256('Café plan')).toBe('60f867a909b0500293477e8bf54418d46686b974dbcfeadd94a80f73350eb9a5');
   });
 });
 
@@ -228,7 +229,10 @@ describe('the gate implement starts through', () => {
       go: false,
       error: 'Implement did not start: Plan #901 is Draft, not Approved. A plan must be approved before any code is written: move it to Approved, and implement starts by itself.',
     });
-    expect(planGate(gate({ plan: item({ state: '' }) })).go).toBe(false);
+    expect(planGate(gate({ plan: item({ state: '' }) }))).toEqual({
+      go: false,
+      error: 'Implement did not start: Plan #901 is in no state, not Approved. A plan must be approved before any code is written: move it to Approved, and implement starts by itself.',
+    });
   });
 
   it('refuses a plan edited after its approval, naming both revisions and saying to approve it again', () => {
@@ -323,7 +327,7 @@ describe('what implement records of the plan', () => {
       'Approved-By: ana@example.com',
     ]);
     expect(commitTrailers({ workItemId: 42, jobId: 'job-7', triggeredBy: 'Ana\r\nBen (dashboard)', plan: null })).toEqual(['Work-Item: #42', 'Job: job-7', 'Triggered-By: Ana Ben (dashboard)']);
-    expect(commitTrailers({ workItemId: 42, jobId: 'job-7', triggeredBy: 'ana', plan: { ...plan, approval: null } })).not.toContain('Approved-By: ana@example.com');
+    expect(commitTrailers({ workItemId: 42, jobId: 'job-7', triggeredBy: 'ana', plan: { ...plan, approval: null } })).toEqual(['Work-Item: #42', 'Plan: #901', 'Plan-Revision: 3', 'Plan-SHA256: abc', 'Job: job-7', 'Triggered-By: ana']);
     // A plan approved from Slack names the person who pressed, and where.
     expect(commitTrailers({ workItemId: 42, jobId: 'job-7', triggeredBy: 'ana@example.com (Slack)', plan: { ...plan, approval: { rev: 2, by: 'Ana Lima (ana@example.com)', at: '', how: 'slack' } } }).at(-1)).toBe(
       'Approved-By: Ana Lima (ana@example.com), in Slack',

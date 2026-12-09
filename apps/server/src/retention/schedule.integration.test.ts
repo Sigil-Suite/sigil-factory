@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbHandle } from '../db/client.js';
 import { auditLog, webhookDeliveries } from '../db/schema.js';
 import { SettingsRepository } from '../db/settings.js';
@@ -120,9 +120,31 @@ describe('the retention schedule', () => {
     expect((warnings[0] as { err: Error }).err.message).toBe('the database is locked');
   });
 
-  it('uses real timers that do not keep the process alive, and cancels them', async () => {
-    schedule = scheduleRetention(new RetentionRunner({ db: handle.db }), logger as never, { firstDelayMs: 60_000, intervalMs: 60_000 });
-    await schedule.stop();
-    expect(applied).toEqual([]);
+  it('runs on timers of its own two minutes after start-up and then daily, which do not keep the process alive and end when it stops', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeout = vi.spyOn(globalThis, 'setTimeout');
+      const interval = vi.spyOn(globalThis, 'setInterval');
+      const actors: string[] = [];
+      schedule = scheduleRetention({ apply: async (actor) => (actors.push(actor), { transcripts: 0, jobs: 0, webhooks: 0, audit: 0, workspaces: 0 }) }, logger as never);
+
+      const timers = [...timeout.mock.results, ...interval.mock.results].map((result) => result.value as NodeJS.Timeout);
+      expect(timers.map((timer) => timer.hasRef())).toEqual([false, false]);
+
+      await vi.advanceTimersByTimeAsync(2 * 60_000 - 1);
+      expect(actors).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(actors).toEqual(['factory']);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 - 2 * 60_000);
+      expect(actors).toEqual(['factory', 'factory']);
+
+      await schedule.stop();
+      schedule = null;
+      await vi.advanceTimersByTimeAsync(3 * 24 * 60 * 60_000);
+      expect(actors).toHaveLength(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });

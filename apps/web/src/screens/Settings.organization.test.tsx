@@ -61,16 +61,7 @@ describe('Settings', () => {
       expect((await within(screen.getByRole('region', { name: 'Organization' })).findByRole('status')).textContent).toBe(notes[0]);
     });
 
-    it('shows the reason when Azure DevOps cannot be read', async () => {
-      const { user } = await show(settings(), { 'POST /api/settings/refresh': refuse(502, 'Azure DevOps answered 401: the token is not valid.') });
-
-      await user.click(button('Refresh from Azure DevOps'));
-
-      expect((await screen.findByRole('alert')).textContent).toBe('Azure DevOps answered 401: the token is not valid.');
-      expect(button('Refresh from Azure DevOps')).toHaveProperty('disabled', false);
-    });
-
-    it('shows a refusal in the card whose control was refused, not at the top of the page', async () => {
+    it('shows the reason Azure DevOps cannot be read in the card whose control was refused, not at the top of the page, and lets go of the control', async () => {
       const { user } = await show(settings(), { 'POST /api/settings/refresh': refuse(502, 'Azure DevOps answered 401: the token is not valid.') });
 
       await user.click(button('Refresh from Azure DevOps'));
@@ -79,6 +70,7 @@ describe('Settings', () => {
       expect((await organization.findByRole('alert')).textContent).toBe('Azure DevOps answered 401: the token is not valid.');
       expect(screen.getAllByRole('alert')).toHaveLength(1);
       expect(within(screen.getByRole('region', { name: 'Projects' })).queryByRole('alert')).toBeNull();
+      expect(button('Refresh from Azure DevOps')).toHaveProperty('disabled', false);
     });
 
     it('holds its controls while a change is on its way, then lets go', async () => {

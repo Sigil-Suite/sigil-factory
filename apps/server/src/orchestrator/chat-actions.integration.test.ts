@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import type { Stage } from '@sigil-factory/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditLog } from '../db/audit.js';
 import type { DbHandle } from '../db/client.js';
 import { JobRepository } from '../db/jobs.js';
@@ -203,7 +203,7 @@ describe('a button pressed in Slack, in the factory', () => {
   it('passes on what it does not know how to answer', async () => {
     const failed = await jobOf('implement', 'failed');
     gateway.remove(PROJECT, 42);
-    await expect(press('retry', failed)).rejects.toThrow();
+    await expect(press('retry', failed)).rejects.toThrow('TF401232: Work item 42 does not exist');
   });
 
   describe('approve plan', () => {
@@ -317,13 +317,19 @@ describe('a button pressed in Slack, in the factory', () => {
       expect(await slack.approvalAt(PROJECT, plan.id, 2)).not.toBeNull();
     });
 
-    it('logs a plan it could not put back', async () => {
+    it('logs a plan it could not put back, and passes on the failure of the record, not of the put-back', async () => {
       const { job, plan } = await planJob();
       recordFails = true;
       const setState = gateway.setState.bind(gateway);
       gateway.setState = (project, id, state) => (state === 'Draft' ? Promise.reject(new Error('Azure DevOps answered 503')) : setState(project, id, state));
+      const logged = vi.spyOn(logger, 'error');
+
       await expect(press('approve-plan', job, ANA, { plan: plan.id, rev: plan.rev })).rejects.toThrow('the database is full');
-      expect((await gateway.childrenOfType(PROJECT, 42, 'Plan'))[0]!.state).toBe('Approved');
+
+      expect(logged).toHaveBeenCalledWith({ err: new Error('Azure DevOps answered 503'), planId: plan.id }, 'could not move the plan back to Draft');
+      logged.mockRestore();
+      expect(await slack.approvalAt(PROJECT, plan.id, 2)).toBeNull();
+      expect(approving.size).toBe(0);
     });
   });
 });

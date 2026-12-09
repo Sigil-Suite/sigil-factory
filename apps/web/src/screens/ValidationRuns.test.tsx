@@ -395,6 +395,6 @@ describe("a run's page", () => {
 
     expect(caseCard('chain').getByRole('table', { name: 'Stages of case chain' })).toBeTruthy();
     const buttons = screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'));
-    expect(buttons.every((name) => name?.startsWith('Copy the SHA-256') || name?.startsWith('About:'))).toBe(true);
+    expect(buttons).toEqual(['About: Report SHA-256', 'Copy the SHA-256 of the report of run gyu8j']);
   });
 });

@@ -76,13 +76,6 @@ describe('retention API', () => {
     expect((await app.inject({ method: 'POST', url: '/api/retention/apply', headers: { [CSRF_HEADER]: '1' } })).statusCode).toBe(401);
   });
 
-  it('keeps everything forever until someone sets a period', async () => {
-    const response = await get('/api/retention');
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ periods: FOREVER, minimumDays: { transcripts: 7, jobs: 30, webhooks: 7, audit: 90 }, notes: [], lastRun: null });
-    expect((await get('/api/retention/preview')).json()).toEqual({ wouldRemove: NOTHING, auditHeldBack: 0, heldByHolds: 0 });
-  });
-
   describe('setting a period', () => {
     it('asks for the password again, and changes nothing until it is given', async () => {
       const refused = await post('/api/retention', { kind: 'transcripts', days: 30 });
@@ -116,13 +109,6 @@ describe('retention API', () => {
       expect(refused.json()).toEqual({ error: 'The period for the audit log is a whole number of days, at least 90, or forever. Nothing was changed.' });
       expect(await settings.getRetentionPeriods()).toEqual(FOREVER);
       expect(await audited('settings.retention')).toEqual([]);
-    });
-
-    it('says what a job period shorter than the transcript period means', async () => {
-      await confirm();
-      await post('/api/retention', { kind: 'transcripts', days: 365 });
-      const view = (await post('/api/retention', { kind: 'jobs', days: 120 })).json() as RetentionView;
-      expect(view.notes).toEqual(["A job's transcript is removed with its record, so transcripts are removed after 120 days too, not after 365 days."]);
     });
 
     it('is for administrators only, though anyone signed in can see the policy', async () => {

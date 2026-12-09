@@ -1,7 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { addressReply, answeredWithoutChangesLead } from './address.js';
 import {
   commitMessage,
   commitOutcome,
@@ -21,7 +20,6 @@ import {
   verifiedNote,
   workItemLinkNote,
 } from './publish.js';
-import { alreadyCoveredLead, parseTestReport, testsReply } from './test-report.js';
 
 const PR = { id: 7, url: 'https://dev.azure.com/example/_git/repo/pullrequest/7', targetBranch: 'main' };
 const BRANCH = 'factory/wi-42';
@@ -64,14 +62,6 @@ describe('after the agent has finished', () => {
     expect(commitOutcome({ commit: 'old', commitsAhead: 0 }, 'old', true)).toBe('answered');
   });
 
-  it('counts a test job that found the change covered and changed no files as done', () => {
-    expect(commitOutcome({ commit: 'old', commitsAhead: 2 }, 'old', parseTestReport('Fine.\n\n```outcome\ncovered\n```').outcome === 'covered')).toBe('answered');
-    // Without that word, a test job that changed nothing has nothing to publish.
-    expect(commitOutcome({ commit: 'old', commitsAhead: 2 }, 'old', parseTestReport('Done.').outcome === 'covered')).toBe('nothing');
-    // Saying "covered" does not stop tests that were added from being published.
-    expect(commitOutcome({ commit: 'new', commitsAhead: 3 }, 'old', true)).toBe('publish');
-  });
-
   it('says a run changed nothing, with the agent report', () => {
     expect(nothingChangedError(false, 'Report.')).toBe('The agent finished without changing any files, so there is nothing to review. Its report:\n\nReport.');
     expect(nothingChangedError(true, 'Report.')).toBe('The agent did not change any files, so the build is not fixed. Its report:\n\nReport.');
@@ -90,11 +80,7 @@ describe('after the agent has finished', () => {
     // What was posted in the threads follows this sentence: see `addressedNote`.
     expect(publishedLead(created, BRANCH, { addressing: { pullRequestId: 7, threads: 2 } }, '')).toBe(`Pushed changes for 2 open review threads to pull request [!7](${PR.url}).`);
     expect(publishedLead(created, BRANCH, { addressing: { pullRequestId: 7, threads: 1 } }, '')).toContain('1 open review thread to');
-    expect(answeredWithoutChangesLead(PR)).toBe(`Answered the open review comments on pull request [!7](${PR.url}) without changing any files.`);
-    expect(addressReply('Done.', 'Sigil Factory')).toBe('Done.\n\n_Sigil Factory, address stage._');
     expect(publishedLead(created, BRANCH, { testing: { pullRequestId: 7 } }, ' ignored')).toBe(`Pushed new tests to pull request [!7](${PR.url}).`);
-    expect(alreadyCoveredLead(PR)).toBe(`No tests were added to pull request [!7](${PR.url}): the agent found its change already covered by the tests that are there.`);
-    expect(testsReply('Added two tests.', 'Sigil Factory')).toBe('Added two tests.\n\n_Sigil Factory, test stage._');
   });
 
   it('leads a fix that merged the target branch in with the merge, and commits a resolution as the merge', () => {

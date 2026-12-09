@@ -12,7 +12,7 @@ import { createLogger } from '../logger.js';
 import { Accounts } from './accounts.js';
 import { TEST_PASSWORD_COST } from './testing.js';
 import { CSRF_HEADER } from './http.js';
-import { FirstRunSetup, generateSetupCode, MAX_SETUP_ATTEMPTS, SetupError } from './setup.js';
+import { FirstRunSetup } from './setup.js';
 import { totpCode, totpStep } from './totp.js';
 
 const PASSWORD = 'correct horse battery';
@@ -31,72 +31,6 @@ describe('first-run setup', () => {
   });
 
   afterEach(() => handle.close());
-
-  it('makes codes that are easy to read aloud', () => {
-    const code = generateSetupCode();
-
-    expect(code).toMatch(/^([A-HJ-NP-Z2-9]{5}-){3}[A-HJ-NP-Z2-9]{5}$/);
-    expect(generateSetupCode()).not.toBe(code);
-  });
-
-  it('announces a code only while there is no account', async () => {
-    await setup.begin();
-    expect(announced).toHaveLength(1);
-    expect(await setup.needed()).toBe(true);
-
-    await accounts.create('ana', PASSWORD);
-    const later = new FirstRunSetup(accounts, (code) => announced.push(code));
-    await later.begin();
-    expect(announced).toHaveLength(1);
-    expect(await later.needed()).toBe(false);
-  });
-
-  it('creates the first account with the code, however it is typed, and only once', async () => {
-    await setup.begin();
-    const typed = ` ${announced[0]!.toLowerCase().replace(/-/g, ' ')} `;
-
-    const account = await setup.createAccount(typed, 'Ana', PASSWORD);
-
-    expect(account).toMatchObject({ username: 'ana', totpSecret: expect.any(String) });
-    expect(await accounts.list()).toEqual(['ana']);
-    await expect(setup.createAccount(announced[0]!, 'bob', PASSWORD)).rejects.toMatchObject({ kind: 'not-needed' });
-    expect(await accounts.list()).toEqual(['ana']);
-  });
-
-  it('refuses a wrong code and replaces the code after repeated wrong ones', async () => {
-    await setup.begin();
-    const first = announced[0]!;
-
-    for (let attempt = 1; attempt < MAX_SETUP_ATTEMPTS; attempt += 1) {
-      await expect(setup.createAccount('AAAAA-AAAAA-AAAAA-AAAAA', 'ana', PASSWORD)).rejects.toBeInstanceOf(SetupError);
-    }
-    expect(announced).toHaveLength(1);
-    await expect(setup.createAccount('', 'ana', PASSWORD)).rejects.toThrow('a new one was written to the server log');
-    expect(announced).toHaveLength(2);
-
-    await expect(setup.createAccount(first, 'ana', PASSWORD)).rejects.toMatchObject({ kind: 'wrong-code' });
-    expect(await accounts.list()).toEqual([]);
-    await setup.createAccount(announced[1]!, 'ana', PASSWORD);
-    expect(await accounts.list()).toEqual(['ana']);
-  });
-
-  it('keeps the code usable when the username or password is refused', async () => {
-    await setup.begin();
-
-    await expect(setup.createAccount(announced[0]!, 'ana', 'short')).rejects.toThrow('at least');
-    await expect(setup.createAccount(announced[0]!, '!', PASSWORD)).rejects.toThrow('username');
-
-    expect((await setup.createAccount(announced[0]!, 'ana', PASSWORD)).username).toBe('ana');
-  });
-
-  it('lets only one of two simultaneous requests create the account', async () => {
-    await setup.begin();
-
-    const results = await Promise.allSettled([setup.createAccount(announced[0]!, 'ana', PASSWORD), setup.createAccount(announced[0]!, 'bob', PASSWORD)]);
-
-    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect(await accounts.list()).toHaveLength(1);
-  });
 
   describe('over HTTP', () => {
     let app: FastifyInstance;

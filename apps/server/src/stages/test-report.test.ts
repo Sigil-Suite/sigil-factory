@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { noTestsAddedError, parseTestReport, testBlockedError } from './test-report.js';
+import { alreadyCoveredLead, noTestsAddedError, parseTestReport, testBlockedError } from './test-report.js';
 
 describe("the test stage's answer", () => {
   it('reads how a test run ended from the last block of the answer, and takes the block out of the report', () => {
@@ -26,5 +26,6 @@ describe("the test stage's answer", () => {
       'The agent could not add tests that pass without changing the code under test, so nothing was pushed. It may have found a bug. Its report:\n\nlist.ts line 12 is off by one.',
     );
     expect(noTestsAddedError('Report.')).toBe('The agent finished without adding any tests, and did not say that the change is already covered. Its report:\n\nReport.');
+    expect(alreadyCoveredLead({ id: 7, url: 'https://dev.azure.com/example/_git/repo/pullrequest/7' })).toBe('No tests were added to pull request [!7](https://dev.azure.com/example/_git/repo/pullrequest/7): the agent found its change already covered by the tests that are there.');
   });
 });

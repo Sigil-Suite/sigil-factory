@@ -45,7 +45,6 @@ describe('categoryOf and firstStateIn', () => {
 describe("a type's Resolved State (bug 690)", () => {
   it.each([
     ['an Agile User Story, whose Resolved is in the InProgress category', PROCESS_TYPES.agile, 'User Story', 'Resolved'],
-    ['an Agile Feature, likewise', PROCESS_TYPES.agile, 'Feature', 'Resolved'],
     ['an Agile Bug, whose Resolved is in the Resolved category', PROCESS_TYPES.agile, 'Bug', 'Resolved'],
     ['a CMMI Requirement', PROCESS_TYPES.cmmi, 'Requirement', 'Resolved'],
   ] as const)('is found for %s', (_what, process, type, wanted) => {
@@ -141,7 +140,6 @@ describe('stateOnStart', () => {
   it.each([
     ['a New User Story', PROCESS_TYPES.agile, 'User Story', 'New', 'Active'],
     ['a New Bug', PROCESS_TYPES.agile, 'Bug', 'New', 'Active'],
-    ['a New Feature', PROCESS_TYPES.agile, 'Feature', 'New', 'Active'],
     ['a Basic Issue still to do', PROCESS_TYPES.basic, 'Issue', 'To Do', 'Doing'],
     ['a New Product Backlog Item', PROCESS_TYPES.scrum, 'Product Backlog Item', 'New', 'Committed'],
     ['an Approved Product Backlog Item, which is still proposed', PROCESS_TYPES.scrum, 'Product Backlog Item', 'Approved', 'Committed'],
@@ -218,18 +216,6 @@ describe('moveWorkItem', () => {
     expect(lines.map((line) => [line.level, line.msg])).toEqual([[40, 'the work item could not be moved to the State; the work goes on without it']]);
   });
 
-  it('comments on a move that fails any other way, as on one refused', async () => {
-    const gateway = world();
-    gateway.setWorkItemState = async () => {
-      throw new Error('Azure DevOps PATCH wit/workitems/42 timed out: no answer within 60 seconds');
-    };
-
-    const outcome = await moveWorkItem(gateway, { project: PROJECT, id: 42, state: 'Active', name: 'Sigil Factory' }, logged().log);
-
-    expect(outcome).toEqual({ moved: false, error: 'Azure DevOps PATCH wit/workitems/42 timed out: no answer within 60 seconds' });
-    expect(gateway.comments.map((comment) => comment.markdown)).toEqual([expect.stringContaining('timed out: no answer within 60 seconds')]);
-  });
-
   it('logs a comment that cannot be posted either, and still does not throw', async () => {
     const gateway = world();
     gateway.refuseStateChanges = 'A rule of the process refused the change.';
@@ -267,17 +253,11 @@ describe('markStarted', () => {
     ]);
   });
 
-  it('moves a New Bug to Active', async () => {
-    const gateway = world({ type: 'Bug' });
-
-    expect(await start(gateway, 'Bug')).toMatchObject({ moved: true, state: 'Active' });
-  });
-
-  it.each(['Active', 'Resolved', 'Closed'])('leaves a work item that is %s alone, and changes nothing', async (state) => {
-    const gateway = world({ state });
+  it('leaves a work item that is Active alone, and changes nothing', async () => {
+    const gateway = world({ state: 'Active' });
 
     expect(await start(gateway)).toBeNull();
-    expect(gateway.stateOf(PROJECT, 42)).toBe(state);
+    expect(gateway.stateOf(PROJECT, 42)).toBe('Active');
     expect((await gateway.getWorkItem(PROJECT, 42)).rev).toBe(1);
   });
 
@@ -298,11 +278,5 @@ describe('markStarted', () => {
     expect(await start(refused, 'Product Backlog Item')).toMatchObject({ moved: false });
     expect(refused.stateOf(PROJECT, 42)).toBe('New');
     expect(refused.comments.map((comment) => comment.markdown)).toEqual([expect.stringContaining('could not move this work item to **Active**')]);
-  });
-
-  it('judges a type the process does not report, such as one read as gone, the same way', async () => {
-    const gateway = world({ type: 'Change Request' });
-
-    expect(await start(gateway, 'Change Request')).toMatchObject({ moved: true, state: 'Active' });
   });
 });

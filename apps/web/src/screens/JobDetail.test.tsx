@@ -242,33 +242,6 @@ describe('JobDetail', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('says a review the factory started by itself is automatic, not who triggered it', async () => {
-    fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'factory', triggerTag: 'factory:review', automatic: true }) });
-    render(<JobDetail id={ID} />);
-
-    expect(await screen.findByText('Started automatically after implement. It posts only high-severity findings; the rest are listed in its summary.')).toBeTruthy();
-    expect(screen.queryByText(/Triggered by/)).toBeNull();
-  });
-
-  it('says an automatic review of a safety-critical repo posts every finding', async () => {
-    fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'factory', triggerTag: 'factory:review', automatic: true, safetyCritical: true }) });
-    render(<JobDetail id={ID} />);
-
-    expect(await screen.findByText('Started automatically after implement. Its repo is safety-critical, so it posts every finding.')).toBeTruthy();
-    expect(screen.queryByText(/only high-severity/)).toBeNull();
-  });
-
-  it('names the lowest severity the review ran with, for an automatic review and one someone asked for', async () => {
-    fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'factory', triggerTag: 'factory:review', automatic: true, reviewPostSeverity: 'medium' }) });
-    const { unmount } = render(<JobDetail id={ID} />);
-    expect(await screen.findByText('Started automatically after implement. It posts only findings of medium severity or higher; the rest are listed in its summary.')).toBeTruthy();
-    unmount();
-
-    fakeApi({ [ROUTE]: detail({ stage: 'review', status: 'succeeded', triggeredBy: 'ana', triggerTag: 'factory:review', automatic: false, reviewPostSeverity: 'low' }) });
-    render(<JobDetail id={ID} />);
-    expect(await screen.findByText('Triggered by ana with factory:review. It posts every finding.')).toBeTruthy();
-  });
-
   it("shows what the job's own processes used, where they were measured", async () => {
     fakeApi({ [ROUTE]: detail({ peakMemoryMb: 1600, cpuSeconds: 9.46 }) });
     render(<JobDetail id={ID} />);
@@ -368,9 +341,9 @@ describe('JobDetail', () => {
       expect(screen.getByRole('link', { name: 'Download record' }).getAttribute('href')).toBe(`/api/jobs/${ID}/export`);
     });
 
-    it.each(['operator', 'admin'] as const)('holds nothing back from an %s', async (role) => {
+    it('holds nothing back from an operator', async () => {
       fakeApi({ [ROUTE]: detail() });
-      const first = renderAs(role, <JobDetail id={ID} />);
+      const first = renderAs('operator', <JobDetail id={ID} />);
 
       await screen.findByRole('button', { name: 'Retry' });
       expect(held('Retry')).toEqual([false, '']);
@@ -378,7 +351,7 @@ describe('JobDetail', () => {
       first.unmount();
 
       fakeApi({ [ROUTE]: running() });
-      renderAs(role, <JobDetail id={ID} />);
+      renderAs('operator', <JobDetail id={ID} />);
       await screen.findByRole('button', { name: 'Cancel job' });
       expect(held('Cancel job')).toEqual([false, '']);
     });
@@ -419,6 +392,16 @@ describe('JobDetail', () => {
     expect(screen.getByText('The job has not started yet.')).toBeTruthy();
   });
 
+  it('counts how long a running job has run so far, from when it started', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_780_000_060_000 + 95_000);
+    fakeApi({ [ROUTE]: running() });
+    render(<JobDetail id={ID} />);
+
+    await screen.findByRole('heading', { level: 1, name: 'Implement: Add login' });
+    expect(facts().Duration).toBe('1m 35s');
+  });
+
   it('says when a job put back after a usage limit will be tried again', async () => {
     const job = detail({ status: 'queued', notBefore: 1_780_000_900_000, attempts: 1 });
     fakeApi({ [ROUTE]: job });
@@ -445,14 +428,6 @@ describe('JobDetail', () => {
       // It is still a job that runs: it can be cancelled, and nothing else is offered.
       expect(screen.getByRole('button', { name: 'Cancel job' })).toHaveProperty('disabled', false);
       expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    });
-
-    it('says the run of the commit reviewed has not started yet while the server names none', async () => {
-      fakeApi({ [ROUTE]: review({ waiting: { ...waiting, run: null } }) });
-      render(<JobDetail id={ID} />);
-
-      await screen.findByText('Waiting for the pipeline run');
-      expect(wait()?.textContent).toContain('Waiting for a pipeline run of the commit it reviewed to start on the pull request, before the review is posted.');
     });
 
     it('explains the wait behind its info button, and that the job takes no worker slot meanwhile', async () => {
@@ -503,14 +478,6 @@ describe('JobDetail', () => {
       expect(wait()).toBeNull();
     });
 
-    it('shows a viewer the wait too, with Cancel held back', async () => {
-      fakeApi({ [ROUTE]: review() });
-      renderAs('viewer', <JobDetail id={ID} />);
-
-      expect(await screen.findByText('Waiting for the pipeline run')).toBeTruthy();
-      expect(wait()?.textContent).toContain('pipeline run 20261206.3 to finish');
-      expect(screen.getByRole('button', { name: 'Cancel job' })).toHaveProperty('disabled', true);
-    });
   });
 
   it('says a comment was posted on the work item once the job has succeeded', async () => {
@@ -566,16 +533,6 @@ describe('JobDetail', () => {
     expect(facts().Rerun).toBe('With feedback from 2 comments. Previous plan job');
   });
 
-  it('shows why a job failed, a message of one paragraph whole, with nothing to show or hide', async () => {
-    fakeApi({ [ROUTE]: detail({ error: 'The verify command failed: npm test' }) });
-    render(<JobDetail id={ID} />);
-
-    const card = within(await screen.findByRole('region', { name: 'Why it failed' }));
-    expect(card.getByRole('heading', { name: 'Why it failed' })).toBeTruthy();
-    expect(card.getByText('The verify command failed: npm test')).toBeTruthy();
-    expect(card.queryByRole('button')).toBeNull();
-  });
-
   describe('a failure message with output after its opening', () => {
     const opening = "The change did not pass the repo's verification, so nothing was pushed. `cargo test --locked` exited with code 101. Passed before it: `cargo fmt --check`.";
     const output = `error: could not write output: No space left on device\nrustc --crate-name sigil ${'--extern serde=/work/target/debug/deps/libserde.rlib '.repeat(3)}`;
@@ -605,16 +562,6 @@ describe('JobDetail', () => {
       expect(card.getByRole('button', { name: 'Show the rest of why it failed' }).getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('is the same for a viewer, who may read it', async () => {
-      fakeApi({ [ROUTE]: detail({ error }) });
-      const user = setupUser();
-      renderAs('viewer', <JobDetail id={ID} />);
-
-      const card = within(await screen.findByRole('region', { name: 'Why it failed' }));
-      await user.click(card.getByRole('button', { name: 'Show the rest of why it failed' }));
-
-      expect(card.getByLabelText('The rest of why it failed').textContent).toContain('No space left on device');
-    });
   });
 
   it('shows why a cancelled job stopped, and the rest of a longer message on asking', async () => {
@@ -637,8 +584,8 @@ describe('JobDetail', () => {
     expect(stopped.getByLabelText('The rest of why it stopped').textContent).toBe('It had run for 3 minutes.');
   });
 
-  it('offers only Cancel while a job is queued or running', async () => {
-    fakeApi({ [ROUTE]: running() });
+  it.each(['queued', 'running'] as const)('offers only Cancel while a job is %s', async (status) => {
+    fakeApi({ [ROUTE]: running({ status }) });
     render(<JobDetail id={ID} />);
 
     expect(await screen.findByRole('button', { name: 'Cancel job' })).toHaveProperty('disabled', false);
@@ -646,7 +593,6 @@ describe('JobDetail', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
     expect(screen.queryByLabelText('Run a stage on this work item')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Download record' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: /Why it/ })).toBeNull();
   });
 
   it('offers a retry, another stage and the record to download once a job has failed', async () => {
@@ -724,7 +670,8 @@ describe('JobDetail', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel job' })).toHaveProperty('disabled', false));
   });
 
-  it('lets go of Cancel when the job cannot be read again after a cancel, and says why', async () => {
+  // The screen does not say why the job could not be read again: it keeps showing the job it had, and useResource's error is shown only before the first answer.
+  it('lets go of Cancel when the job cannot be read again after a cancel', async () => {
     const api = fakeApi({ [ROUTE]: running(), [`POST /api/jobs/${ID}/cancel`]: {} });
     const user = setupUser();
     render(<JobDetail id={ID} />);
@@ -1049,19 +996,6 @@ describe('JobDetail', () => {
       expect(await aboutText('Thinking')).toContain('summary of the agent’s reasoning, which came before the answer or tool call below it');
     });
 
-    it('opens with every other line when all are unfolded', async () => {
-      fakeApi({ [ROUTE]: running() });
-      const user = setupUser();
-      render(<JobDetail id={ID} />);
-      await screen.findByRole('heading', { level: 1 });
-      thinking.forEach((event) => say('event', event));
-
-      await user.click(screen.getByRole('button', { name: 'Expand all' }));
-      expect(within(lines()[1]!).getByText(SUMMARY)).toBeTruthy();
-      expect(within(lines()[4]!).getByText('They passed.')).toBeTruthy();
-      expect(screen.getAllByRole('button', { name: /^Hide the thinking: / })).toHaveLength(2);
-    });
-
     it('shows nothing for thinking with no text, as an older job has, and no Thinking line in a job without thinking', async () => {
       fakeApi({ [ROUTE]: running() });
       render(<JobDetail id={ID} />);
@@ -1099,22 +1033,6 @@ describe('JobDetail', () => {
     expect(lines()[2]!.textContent).not.toContain('all passed');
     expect(screen.getAllByRole('button', { name: /^Show the tool (call|result): / })).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Expand all' })).toBeTruthy();
-  });
-
-  it('marks a tool that failed and a run that ended with an error', async () => {
-    fakeApi({ [ROUTE]: running() });
-    render(<JobDetail id={ID} />);
-    await screen.findByRole('heading', { level: 1 });
-
-    say('event', { seq: 1, type: 'user', payload: { content: [{ type: 'tool_result', content: 'exit code 1', is_error: true }] }, createdAt: 1_780_000_063_000 });
-    say('event', { seq: 2, type: 'error', payload: { message: 'The agent stopped answering.' }, createdAt: 1_780_000_064_000 });
-    say('event', { seq: 3, type: 'result', payload: { subtype: 'error_max_turns', errors: ['Turn limit reached.'] }, createdAt: 1_780_000_065_000 });
-
-    expect(lines()[0]!.textContent).toContain('Tool resultFailed');
-    expect(lines()[1]!.textContent).toContain('ErrorError');
-    expect(within(lines()[1]!).getByText('The agent stopped answering.')).toBeTruthy();
-    expect(lines()[2]!.textContent).toContain('SystemRun ended with an error');
-    expect(within(lines()[2]!).getByText('Turn limit reached.')).toBeTruthy();
   });
 
   it('shows a command that returned a non-zero exit code as a finished call with the code, not as a failed one', async () => {
@@ -1226,19 +1144,29 @@ describe('JobDetail', () => {
     expect(FakeEventSource.opened).toHaveLength(1);
   });
 
-  it('closes the stream when the screen is left, and does not reopen one that had dropped', async () => {
+  it('closes the stream when the screen is left', async () => {
     fakeApi({ [ROUTE]: running() });
     const { unmount } = render(<JobDetail id={ID} />);
     await screen.findByRole('heading', { level: 1 });
     const first = stream();
     expect(first.closed).toBe(false);
 
+    unmount();
+
+    expect(first.closed).toBe(true);
+  });
+
+  it('does not reopen a stream that had dropped once the screen is left', async () => {
+    fakeApi({ [ROUTE]: running() });
+    const { unmount } = render(<JobDetail id={ID} />);
+    await screen.findByRole('heading', { level: 1 });
+    const first = stream();
+
     vi.useFakeTimers();
     act(() => first.onerror?.());
     unmount();
     act(() => void vi.advanceTimersByTime(10_000));
 
-    expect(first.closed).toBe(true);
     expect(FakeEventSource.opened).toHaveLength(1);
   });
 

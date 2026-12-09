@@ -14,7 +14,6 @@ import {
   type ChangeAuthors,
   type JobOnRecord,
 } from './independence.js';
-import { withFactorySection } from './prompt-sections.js';
 import { withSafetyImpact } from './safety-impact.js';
 
 let ids = 0;
@@ -144,7 +143,8 @@ describe('independenceRefusal', () => {
   it('lets the job run with nobody on record, with the switch off, and for a stage that writes the change', () => {
     expect(independenceRefusal('review', 'claude-opus-5-5', true, NO_AUTHORS)).toBeNull();
     expect(independenceRefusal('review', 'claude-opus-5-5', false, authors([['implement', 'claude-opus-5-5']]))).toBeNull();
-    for (const stage of STAGES.filter((stage) => !checksTheChange(stage))) {
+    expect(STAGES.filter(checksTheChange)).toEqual(['review', 'test']);
+    for (const stage of ['triage', 'refine', 'plan', 'implement', 'fix', 'address', 'release-notes'] as const) {
       expect(independenceRefusal(stage, 'claude-opus-5-5', true, authors([['implement', 'claude-opus-5-5']])), stage).toBeNull();
     }
   });
@@ -218,8 +218,8 @@ describe('the test stage’s instructions for independent checking', () => {
     const both = withIndependentTest(withSafetyImpact(base, true, 'Safety.'), true, 'Independent.');
 
     expect(both.instructions).toBe('Instructions for the test stage.\n\nSafety.\n\nIndependent.');
-    expect(both.version).toBe(withFactorySection(withFactorySection(base, 'safety', 'Safety.'), 'independent', 'Independent.').version);
-    expect(both.version).toMatch(/^v1-test\+safety-[0-9a-f]{8}\+independent-[0-9a-f]{8}$/);
+    // The first eight hex digits of the SHA-256 of each text, worked out with sha256sum.
+    expect(both.version).toBe('v1-test+safety-3bce9493+independent-b6d87023');
   });
 });
 

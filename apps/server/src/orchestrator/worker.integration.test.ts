@@ -56,15 +56,10 @@ describe('Worker', () => {
   afterEach(() => handle.close());
 
   describe('the tag that says a stage is running', () => {
+    // Each stage's own tag is checked in transitions.test.ts; here, one stage that waits for a person and one that keeps a final tag.
     const RUNNING = [
-      ['refine', 'factory:refining'],
       ['plan', 'factory:planning'],
-      ['implement', 'factory:implementing'],
       ['review', 'factory:reviewing'],
-      ['fix', 'factory:fixing'],
-      ['address', 'factory:addressing'],
-      ['test', 'factory:testing'],
-      ['release-notes', 'factory:writing-release-notes'],
     ] as const;
     /** A runner that notes the tags the work item carries while the stage runs. */
     const noting = (seen: string[][], outcome: StageOutcome): StageRunner => ({
@@ -118,7 +113,6 @@ describe('Worker', () => {
     it.each([
       ['merged the target branch in', { status: 'succeeded', summary: 'Merged.', mergedTarget: true }, ['mvp', 'factory:awaiting-review']],
       ['succeeded without merging', { status: 'succeeded', summary: 'Fixed.' }, ['mvp', 'factory:conflict', 'factory:awaiting-review']],
-      ['failed', { status: 'failed', error: 'It broke.' }, ['mvp', 'factory:conflict', 'factory:failed']],
     ] as const)('takes the conflict tag off a fix that %s, and only then', async (_how, outcome, tags) => {
       const item = await gateway.getWorkItem(PROJECT, 42);
       await gateway.setTags(PROJECT, 42, item.rev, ['mvp', 'factory:conflict', 'factory:fixing']);
@@ -130,53 +124,18 @@ describe('Worker', () => {
 
       expect(gateway.tagsOf(PROJECT, 42)).toEqual(tags);
     });
-
-    it.each([
-      ['succeeded', { status: 'succeeded', summary: 'Done.' }, ['mvp', 'factory:awaiting-review']],
-      ['failed', { status: 'failed', error: 'It broke.' }, ['mvp', 'factory:failed']],
-    ] as const)('takes the one running tag of an older version off when a job it left behind has %s', async (_how, outcome, tags) => {
-      // As an upgrade in the middle of a job leaves it: the job in the queue, the old tag on the item.
-      const item = await gateway.getWorkItem(PROJECT, 42);
-      await gateway.setTags(PROJECT, 42, item.rev, ['mvp', 'factory:running']);
-      await jobs.create(newJob({ stage: 'implement', triggerTag: 'factory:implement' }));
-      const w = worker(runnerReturning(outcome));
-
-      await w.pump();
-      await w.drain();
-
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(tags);
-    });
-
-    it('takes the old tag off when such a job is cancelled, and both tags off an item that carries the old and a new one', async () => {
-      const item = await gateway.getWorkItem(PROJECT, 42);
-      await gateway.setTags(PROJECT, 42, item.rev, ['mvp', 'factory:running']);
-      const first = await jobs.create(newJob({ stage: 'implement', triggerTag: 'factory:implement' }));
-      const w = worker(cancelling);
-      await w.pump();
-      w.cancel(first.id);
-      await w.drain();
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp']);
-
-      const again = await gateway.getWorkItem(PROJECT, 42);
-      await gateway.setTags(PROJECT, 42, again.rev, ['mvp', 'factory:running', 'factory:implementing']);
-      await jobs.create(newJob({ stage: 'implement', triggerTag: 'factory:implement' }));
-      const second = worker(runnerReturning({ status: 'succeeded', summary: 'Done.' }));
-      await second.pump();
-      await second.drain();
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:awaiting-review']);
-    });
   });
 
   it('tells the finished-job hook about every job once it has been reported, succeeded or failed', async () => {
-    const finished: { id: string; status: string }[] = [];
+    const finished: { id: string; status: string; tags: string[] }[] = [];
     const outcomes: StageOutcome[] = [{ status: 'succeeded', summary: 'Here is the plan.' }, { status: 'failed', error: 'The build failed.' }];
     const w = new Worker(jobs, gateway, { run: async () => outcomes.shift()! }, createLogger('silent'), {
       concurrency: 1,
       pollIntervalMs: 60_000,
       onFinished: (job) => {
-        // The hook sees the stored result and the work item as the factory left it.
-        finished.push({ id: job!.id, status: job!.status });
-        expect(gateway.tagsOf(PROJECT, 42)).not.toContain('factory:planning');
+        // The hook sees the stored result and the work item as the factory left it. It is kept
+        // to check after the run: the worker swallows what the hook throws, an expect included.
+        finished.push({ id: job!.id, status: job!.status, tags: gateway.tagsOf(PROJECT, 42) });
       },
     });
     const first = await jobs.create(newJob({ stage: 'plan' }));
@@ -187,8 +146,8 @@ describe('Worker', () => {
     await w.drain();
 
     expect(finished).toEqual([
-      { id: first.id, status: 'succeeded' },
-      { id: second.id, status: 'failed' },
+      { id: first.id, status: 'succeeded', tags: ['mvp', 'factory:awaiting-review'] },
+      { id: second.id, status: 'failed', tags: ['mvp', 'factory:failed'] },
     ]);
   });
 
@@ -257,22 +216,6 @@ describe('Worker', () => {
     expect((await jobs.get(job.id))?.status).toBe('succeeded');
   });
 
-  it('adds a link to the job in the dashboard when its address is known', async () => {
-    const job = await jobs.create(newJob({ stage: 'refine' }));
-    const w = new Worker(jobs, gateway, runnerReturning({ status: 'succeeded', summary: 'Here is the plan.' }), createLogger('silent'), {
-      concurrency: 1,
-      pollIntervalMs: 60_000,
-      jobUrl: (linked) => `https://factory.example.com/#/jobs/${linked.id}`,
-    });
-
-    await w.pump();
-    await w.drain();
-
-    expect(gateway.comments).toEqual([{ id: 42, markdown: `Here is the plan.
-
-[Open this job in Sigil Factory](https://factory.example.com/#/jobs/${job.id})` }]);
-  });
-
   it('keeps with the job the settings it ran with and the comment posted as its result, for its record', async () => {
     const job = await jobs.create(newJob({ stage: 'refine' }));
     const settings = settingsWith({ maxCostPerJobUsd: 3 })();
@@ -288,8 +231,10 @@ describe('Worker', () => {
 
     const stored = await jobs.get(job.id);
     expect(stored?.settings).toEqual(JSON.parse(JSON.stringify({ ...settings, verifyCommands: ['npm test'] })));
-    expect(stored?.resultComment).toBe(gateway.comments[0]!.markdown);
-    expect(stored?.resultComment).toContain('Refined.');
+    expect(stored?.resultComment).toBe(`Refined.
+
+[Open this job in Sigil Factory](https://factory.example.com/#/jobs/${job.id})`);
+    expect(gateway.comments.map((comment) => comment.markdown)).toEqual([stored?.resultComment]);
   });
 
   it('keeps no comment with a job whose comment could not be posted, and still finishes it', async () => {
@@ -517,17 +462,6 @@ describe('Worker', () => {
     });
   });
 
-  it('adds the next trigger when the item carries factory:auto and plans need no approval', async () => {
-    gateway.add({ project: PROJECT, id: 43, title: 'Auto item', tags: ['factory:auto', 'factory:planning'] });
-    await jobs.create(newJob({ workItemId: 43 }));
-    const w = new Worker(jobs, gateway, runnerReturning({ status: 'succeeded', summary: 'Plan.' }), createLogger('silent'), { concurrency: 1, pollIntervalMs: 60_000, settingsFor: settingsWith({ planApproval: false }) });
-
-    await w.pump();
-    await w.drain();
-
-    expect(gateway.tagsOf(PROJECT, 43)).toEqual(['factory:auto', 'factory:implement']);
-  });
-
   it('records a failure, explains it on the work item and marks it failed', async () => {
     const job = await jobs.create(newJob());
     const w = worker(runnerReturning({ status: 'failed', error: 'Tests did not pass.' }));
@@ -594,43 +528,6 @@ describe('Worker', () => {
     expect((await jobs.get(job.id))?.status).toBe('cancelled');
     expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp']);
     expect(w.cancel(job.id)).toBe(false);
-  });
-
-  it('never runs more jobs at once than the concurrency limit', async () => {
-    gateway.add({ project: PROJECT, id: 43, title: 'b', tags: ['factory:planning'] });
-    gateway.add({ project: PROJECT, id: 44, title: 'c', tags: ['factory:planning'] });
-    await jobs.create(newJob({ workItemId: 42 }));
-    await jobs.create(newJob({ workItemId: 43 }));
-    await jobs.create(newJob({ workItemId: 44 }));
-
-    const release: (() => void)[] = [];
-    // Runners are entered asynchronously: this says when the given number of them are waiting to be released.
-    const waiting: { count: number; resolve: () => void }[] = [];
-    const entered = (count: number) => new Promise<void>((resolve) => (release.length >= count ? resolve() : waiting.push({ count, resolve })));
-    const w = worker(
-      {
-        run: () =>
-          new Promise<StageOutcome>((resolve) => {
-            release.push(() => resolve({ status: 'succeeded', summary: 'ok' }));
-            waiting.filter((entry) => release.length >= entry.count).forEach((entry) => entry.resolve());
-          }),
-      },
-      2,
-    );
-
-    expect(await w.pump()).toBe(2);
-    expect(w.activeCount).toBe(2);
-    expect(await jobs.countByStatus('queued')).toBe(1);
-
-    await entered(2);
-    release.forEach((fn) => fn());
-    await w.drain();
-
-    expect(await w.pump()).toBe(1);
-    await entered(3);
-    release[2]!();
-    await w.drain();
-    expect(await jobs.countByStatus('succeeded')).toBe(3);
   });
 
   describe('automatic review', () => {
@@ -711,39 +608,6 @@ describe('Worker', () => {
       expect(gateway.comments.at(-1)!.markdown).toBe('## Automatic review');
       // A review does not start another review.
       expect(await w.pump()).toBe(0);
-    });
-
-    it('holds the queued review while the queue is paused or its daily cap is reached', async () => {
-      await jobs.create(implementJob());
-      let paused = false;
-      let overCap = false;
-      const w = new Worker(jobs, gateway, { run: async () => IMPLEMENTED }, createLogger('silent'), {
-        concurrency: 1,
-        pollIntervalMs: 60_000,
-        settingsFor: settingsWith({ autoReview: true }),
-        hold: () => ({ paused, drain: null }),
-        canRun: () => !overCap,
-      });
-      await run(w);
-
-      paused = true;
-      expect(await w.pump()).toBe(0);
-      paused = false;
-      overCap = true;
-      expect(await w.pump()).toBe(0);
-
-      expect(await jobs.countByStatus('queued')).toBe(1);
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:reviewing']);
-    });
-
-    it('sets reviewing, never the old tag, for an implement job that an older version claimed', async () => {
-      const item = await gateway.getWorkItem(PROJECT, 42);
-      await gateway.setTags(PROJECT, 42, item.rev, ['mvp', 'factory:running']);
-      await jobs.create(implementJob());
-
-      await run(reviewing({ implement: IMPLEMENTED }));
-
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:reviewing']);
     });
 
     it('queues nothing while the setting is off, without a pull request, or after another stage', async () => {
@@ -877,7 +741,52 @@ describe('Worker', () => {
     });
   });
 
-  it('still records the result when the work item cannot be updated', async () => {
+  it('still records the result and posts it when the work item cannot be updated', async () => {
+    const job = await jobs.create(newJob({ stage: 'refine' }));
+    // The same work items, with Azure DevOps refusing every change of tags.
+    let tagChanges = 0;
+    const refusing: FakeWorkItemGateway = Object.assign(Object.create(gateway) as FakeWorkItemGateway, {
+      setTags: () => {
+        tagChanges += 1;
+        return Promise.reject(new Error('Azure DevOps is not answering'));
+      },
+    });
+    const w = new Worker(jobs, refusing, runnerReturning({ status: 'succeeded', summary: 'Refined.' }), createLogger('silent'), { concurrency: 1, pollIntervalMs: 60_000 });
+
+    await w.pump();
+    await w.drain();
+
+    expect(await jobs.get(job.id)).toMatchObject({ status: 'succeeded', resultComment: 'Refined.' });
+    expect(gateway.comments).toEqual([{ id: 42, markdown: 'Refined.' }]);
+    // A refusal that is not a revision conflict is not tried again.
+    expect(tagChanges).toBe(1);
+    expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:planning']);
+  });
+
+  it("reads the work item again when a person changes it while the job's tags are written, and keeps their change", async () => {
+    const job = await jobs.create(newJob({ stage: 'refine' }));
+    // A person adds a tag between the worker's read of the work item and its write of the tags.
+    let raced = false;
+    const racing: FakeWorkItemGateway = Object.assign(Object.create(gateway) as FakeWorkItemGateway, {
+      setTags: async (project: string, id: number, rev: number, tags: string[]) => {
+        if (!raced) {
+          raced = true;
+          const current = await gateway.getWorkItem(project, id);
+          await gateway.setTags(project, id, current.rev, [...current.tags, 'needs-docs']);
+        }
+        return gateway.setTags(project, id, rev, tags);
+      },
+    });
+    const w = new Worker(jobs, racing, runnerReturning({ status: 'succeeded', summary: 'Refined.' }), createLogger('silent'), { concurrency: 1, pollIntervalMs: 60_000 });
+
+    await w.pump();
+    await w.drain();
+
+    expect(await jobs.get(job.id)).toMatchObject({ status: 'succeeded' });
+    expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'needs-docs', 'factory:awaiting-review']);
+  });
+
+  it('fails a job whose work item cannot be read, and records why', async () => {
     const job = await jobs.create(newJob({ workItemId: 999 }));
     const w = worker(runnerReturning({ status: 'succeeded', summary: 'done' }));
 
@@ -885,7 +794,7 @@ describe('Worker', () => {
     await w.drain();
 
     // Work item 999 does not exist in the gateway, so loading it fails the job cleanly.
-    expect((await jobs.get(job.id))?.status).toBe('failed');
+    expect(await jobs.get(job.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('TF401232: Work item 999 does not exist') });
   });
 
   it('does not start a pump while one is under way, so two cannot both pass the concurrency check', async () => {

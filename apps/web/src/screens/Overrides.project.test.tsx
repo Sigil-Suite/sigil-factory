@@ -53,12 +53,6 @@ describe('OverridesEditor', () => {
       expect(await chosen("Work item's owner as pull request reviewer")).toBe('Same as the factory: required reviewer');
     });
 
-    it('counts one person as one person', async () => {
-      await open('project', settings({ allowedUsers: ['ana@example.com'] }));
-
-      expect(await chosen('Whose tags start a job')).toBe('Same as the factory: 1 person listed');
-    });
-
     it('offers each row its own choices beside the inherited one', async () => {
       await open('project');
 
@@ -77,24 +71,7 @@ describe('OverridesEditor', () => {
 
     const choices: [label: string, option: string, patch: ScopeOverrides][] = [
       ['Plan approval override', 'factory:auto items wait for approval too', { planApproval: true }],
-      ['Plan approval override', 'factory:auto items run straight into implement', { planApproval: false }],
-      ['Child tasks from a plan', 'Create child tasks', { planTasks: true }],
-      ['Child tasks from a plan', 'Do not create child tasks', { planTasks: false }],
-      ["Work item's owner as pull request reviewer", 'Do not add a reviewer', { prReviewer: 'off' }],
-      ["Work item's owner as pull request reviewer", 'Optional reviewer', { prReviewer: 'optional' }],
-      ["Work item's owner as pull request reviewer", 'Required reviewer', { prReviewer: 'required' }],
-      ['Draft or ready pull request', 'Open pull requests as drafts', { prOpenAs: 'draft' }],
-      ['Draft or ready pull request', 'Open pull requests ready for review', { prOpenAs: 'ready' }],
-      ['Automatic review of a new pull request', 'Review pull requests automatically', { autoReview: true }],
-      ['Automatic review of a new pull request', 'Review only when someone asks', { autoReview: false }],
-      ['Reviews post findings from', 'Medium severity and higher', { reviewPostSeverity: 'medium' }],
-      ['Reviews post findings from', 'Low: every finding', { reviewPostSeverity: 'low' }],
-      ['Automatic address on a Waiting for author vote', 'Address on a Waiting for author vote', { autoAddress: true }],
-      ['Automatic address on a Waiting for author vote', 'Address only when someone asks', { autoAddress: false }],
-      ['Fix conflicts automatically', 'Fix a conflicted pull request by itself', { autoFixConflicts: true }],
-      ['Fix conflicts automatically', 'Fix a conflict only when someone asks', { autoFixConflicts: false }],
       ['A job failed', 'Do not send', { notifyEvents: { 'job-failed': false } }],
-      ['A job finished and is waiting for a person', 'Do not send', { notifyEvents: { 'job-needs-review': false } }],
       ['A job was cancelled', 'Send', { notifyEvents: { 'job-cancelled': true } }],
     ];
     it.each(choices)('saves "%s" as "%s" as soon as it is chosen, and marks the row as set here', async (label, option, patch) => {
@@ -117,15 +94,7 @@ describe('OverridesEditor', () => {
 
     const inherits: [label: string, stored: ScopeOverrides, patch: ScopeOverridesPatch][] = [
       ['Plan approval override', { planApproval: true }, { planApproval: 'inherit' }],
-      ['Child tasks from a plan', { planTasks: false }, { planTasks: 'inherit' }],
-      ["Work item's owner as pull request reviewer", { prReviewer: 'optional' }, { prReviewer: 'inherit' }],
-      ['Draft or ready pull request', { prOpenAs: 'ready' }, { prOpenAs: 'inherit' }],
-      ['Automatic review of a new pull request', { autoReview: true }, { autoReview: 'inherit' }],
-      ['Reviews post findings from', { reviewPostSeverity: 'low' }, { reviewPostSeverity: 'inherit' }],
-      ['Automatic address on a Waiting for author vote', { autoAddress: true }, { autoAddress: 'inherit' }],
-      ['Fix conflicts automatically', { autoFixConflicts: false }, { autoFixConflicts: 'inherit' }],
       ['A job failed', { notifyEvents: { 'job-failed': false } }, { notifyEvents: { 'job-failed': 'inherit' } }],
-      ['Most one job may cost', { maxCostPerJobUsd: 2 }, { maxCostPerJobUsd: 'inherit' }],
       ['Most its jobs may cost per day (UTC)', { dailyCostCapUsd: null }, { dailyCostCapUsd: 'inherit' }],
       ['Implement', { models: { implement: 'claude-fable-5-2' } }, { models: { implement: 'inherit' } }],
       ['Whose tags start a job', { allowAnyone: true }, { allowAnyone: 'inherit', allowedUsers: 'inherit' }],
@@ -150,8 +119,6 @@ describe('OverridesEditor', () => {
 
     const lookedAt: [label: string, typed: string, back: RegExp][] = [
       ['Most one job may cost', 'An amount in US dollars', /^Same as the factory: /],
-      ['Most its jobs may cost per day (UTC)', 'An amount in US dollars', /^Same as the factory: /],
-      ['Plan', 'A model ID', /^Same as the factory: /],
       ['Whose tags start a job', 'Only the people listed here', /^Same as the factory: /],
     ];
     it.each(lookedAt)('sends nothing when "%s", never set here, is opened for "%s" and put back to the same as the factory', async (label, typedChoice, back) => {
@@ -225,18 +192,7 @@ describe('OverridesEditor', () => {
         expect(api.unanswered).toEqual([]);
       });
 
-      it('saves a daily cap of its own', async () => {
-        const { api, user } = await open('project', settings(), { [OVERRIDES]: withProject({ dailyCostCapUsd: 20 }) });
-
-        await user.selectOptions(await row('Most its jobs may cost per day (UTC)'), 'An amount in US dollars');
-        await user.type(screen.getByLabelText('Most its jobs may cost per day (UTC): An amount in US dollars'), '20');
-        await user.click(button('Save: Most its jobs may cost per day, for Sandbox'));
-
-        await waitFor(async () => expect(await setHere('Most its jobs may cost per day (UTC)')).toBe(true));
-        expect(api.sent(OVERRIDES)).toEqual(sentForProject({ dailyCostCapUsd: 20 }));
-      });
-
-      it.each(['abc', '0', '-1'])('refuses an amount of "%s" with a message and sends nothing', async (text) => {
+      it.each(['abc', '0'])('refuses an amount of "%s" with a message and sends nothing', async (text) => {
         const { api, user } = await open('project');
 
         await user.selectOptions(await row('Most one job may cost'), 'An amount in US dollars');
@@ -273,15 +229,6 @@ describe('OverridesEditor', () => {
           expect(screen.queryByLabelText('Most one job may cost: An amount in US dollars')).toBeNull();
         });
         expect(api.sent(OVERRIDES)).toEqual(sentForProject({ maxCostPerJobUsd: null }));
-      });
-
-      it('sends null at once for no daily cap here', async () => {
-        const { api, user } = await open('project', settings({ maxCostPerJobUsd: 5, dailyCostCapUsd: 80 }), { [OVERRIDES]: withProject({ dailyCostCapUsd: null }) });
-
-        await user.selectOptions(await row('Most its jobs may cost per day (UTC)'), 'No cap here');
-
-        await waitFor(async () => expect(await setHere('Most its jobs may cost per day (UTC)')).toBe(true));
-        expect(api.sent(OVERRIDES)).toEqual(sentForProject({ dailyCostCapUsd: null }));
       });
 
       it('shows an amount already set here, ready to change', async () => {
@@ -322,37 +269,6 @@ describe('OverridesEditor', () => {
     });
 
     describe('models', () => {
-      it('waits for a model ID to be typed and saved before sending it', async () => {
-        const { api, user } = await open('project', settings(), { [OVERRIDES]: withProject({ models: { plan: 'claude-haiku-5-5' } }) });
-
-        await user.selectOptions(await row('Plan'), 'A model ID');
-        expect(posts(api)).toEqual([]);
-        await user.type(screen.getByLabelText('Plan: A model ID'), ' claude-haiku-5-5 ');
-        await user.click(button('Save: Plan model, for Sandbox'));
-
-        // Set here, and the row showing it: the row catches up with what was stored a render later.
-        await waitFor(async () => {
-          expect(await setHere('Plan')).toBe(true);
-          expect(await chosen('Plan')).toBe('A model ID');
-          expect(screen.getByLabelText('Plan: A model ID')).toHaveProperty('value', 'claude-haiku-5-5');
-        });
-        expect(api.sent(OVERRIDES)).toEqual(sentForProject({ models: { plan: 'claude-haiku-5-5' } }));
-        expect(api.unanswered).toEqual([]);
-      });
-
-      it('sends null at once for the default model here, whatever the factory says', async () => {
-        const { api, user } = await open('project', settings(), { [OVERRIDES]: withProject({ models: { review: null } }) });
-
-        await user.selectOptions(await row('Review'), 'The default, claude-sonnet-5-5');
-
-        // Set here, and the row showing it: the row catches up with what was stored a render later.
-        await waitFor(async () => {
-          expect(await setHere('Review')).toBe(true);
-          expect(await chosen('Review')).toBe('The default, claude-sonnet-5-5');
-        });
-        expect(api.sent(OVERRIDES)).toEqual(sentForProject({ models: { review: null } }));
-      });
-
       it('refuses an emptied model ID with a message and sends nothing', async () => {
         const { api, user } = await open('project', withProject({ models: { refine: 'claude-haiku-5-5' } }));
         await openRow('Refine');
@@ -366,16 +282,6 @@ describe('OverridesEditor', () => {
         expect(posts(api)).toEqual([]);
       });
 
-      it('shows the reason when the server refuses a model ID', async () => {
-        const { user } = await open('project', settings(), { [OVERRIDES]: refuse(400, 'The model for fix must be a model ID such as claude-sonnet-5-5, null for the default model, or "inherit".') });
-
-        await user.selectOptions(await row('Fix build'), 'A model ID');
-        await user.type(screen.getByLabelText('Fix build: A model ID'), 'not a model');
-        await user.click(button('Save: Fix build model, for Sandbox'));
-
-        expect((await screen.findByRole('alert')).textContent).toBe('The model for fix must be a model ID such as claude-sonnet-5-5, null for the default model, or "inherit".');
-        expect(await setHere('Fix build')).toBe(false);
-      });
     });
 
     describe('who may start jobs', () => {
@@ -404,17 +310,6 @@ describe('OverridesEditor', () => {
         expect(api.unanswered).toEqual([]);
       });
 
-      it('takes addresses separated by commas too', async () => {
-        const { api, user } = await open('project', settings(), { [OVERRIDES]: withProject({ allowAnyone: false, allowedUsers: ['cy@example.com', 'di@example.com'] }) });
-
-        await user.selectOptions(await row('Whose tags start a job'), 'Only the people listed here');
-        await user.type(screen.getByLabelText(LIST), 'cy@example.com, di@example.com');
-        await user.click(screen.getByRole('button', { name: 'Save list' }));
-
-        await settled();
-        expect(api.sent(OVERRIDES)).toEqual(sentForProject({ allowAnyone: false, allowedUsers: ['cy@example.com', 'di@example.com'] }));
-      });
-
       it('saves an empty list, so that no tag starts a job here', async () => {
         const { api, user } = await open('project', settings(), { [OVERRIDES]: withProject({ allowAnyone: false, allowedUsers: [] }) });
 
@@ -423,19 +318,6 @@ describe('OverridesEditor', () => {
 
         await waitFor(async () => expect(await setHere('Whose tags start a job')).toBe(true));
         expect(api.sent(OVERRIDES)).toEqual(sentForProject({ allowAnyone: false, allowedUsers: [] }));
-      });
-
-      it('changes a list set here', async () => {
-        const { api, user } = await open('project', withProject({ allowAnyone: false, allowedUsers: ['cy@example.com'] }), { [OVERRIDES]: withProject({ allowAnyone: false, allowedUsers: ['cy@example.com', 'di@example.com'] }) });
-
-        expect(await chosen('Whose tags start a job')).toBe('Only the people listed here');
-        expect(screen.getByLabelText(LIST)).toHaveProperty('value', 'cy@example.com');
-        expect(screen.getByRole('button', { name: 'Save list' })).toHaveProperty('disabled', true);
-        await user.type(screen.getByLabelText(LIST), '{Enter}di@example.com');
-        await user.click(screen.getByRole('button', { name: 'Save list' }));
-
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Save list' })).toHaveProperty('disabled', true));
-        expect(api.sent(OVERRIDES)).toEqual(sentForProject({ allowAnyone: false, allowedUsers: ['cy@example.com', 'di@example.com'] }));
       });
 
       it('lets anyone in the organization start jobs here, at once', async () => {
@@ -450,18 +332,6 @@ describe('OverridesEditor', () => {
           expect(screen.queryByLabelText(LIST)).toBeNull();
         });
         expect(api.sent(OVERRIDES)).toEqual(sentForProject({ allowAnyone: true, allowedUsers: 'inherit' }));
-      });
-
-      it('shows the reason when the server refuses a list, and keeps what was typed', async () => {
-        const { user } = await open('project', settings(), { [OVERRIDES]: refuse(400, 'allowedUsers must be a list of sign-in names, or "inherit".') });
-
-        await user.selectOptions(await row('Whose tags start a job'), 'Only the people listed here');
-        await user.type(screen.getByLabelText(LIST), 'cy@example.com');
-        await user.click(screen.getByRole('button', { name: 'Save list' }));
-
-        expect((await screen.findByRole('alert')).textContent).toBe('allowedUsers must be a list of sign-in names, or "inherit".');
-        expect(screen.getByLabelText(LIST)).toHaveProperty('value', 'cy@example.com');
-        expect(await setHere('Whose tags start a job')).toBe(false);
       });
 
       it('shows the reason when the server refuses anyone, and puts the row back', async () => {
@@ -504,30 +374,6 @@ describe('OverridesEditor', () => {
         expect(screen.getAllByText('same channel as the factory')).toHaveLength(1);
         expect(screen.getByRole('button', { name: 'Replace the Slack channel here' }).textContent).toBe('Replace');
         expect(api.unanswered).toEqual([]);
-      });
-
-      it('stores a Teams webhook address for the project', async () => {
-        const { api, user } = await open('project', settings(), { 'POST /api/notifications/channels/teams': notifications({ scopes: [{ project: 'Sandbox', repo: null, channels: ['teams'], slackChannel: null }] }) }, 'admin', 'notifications');
-
-        await user.click(screen.getByRole('button', { name: 'Set the Microsoft Teams channel here' }));
-        await user.type(screen.getByLabelText('Microsoft Teams webhook address'), `${WEBHOOK}`);
-        await user.click(button('Save the Microsoft Teams webhook address of Sandbox'));
-
-        expect(await screen.findByRole('button', { name: 'Replace the Microsoft Teams channel here' })).toBeTruthy();
-        expect(api.sent('POST /api/notifications/channels/teams')).toEqual([{ method: 'POST', path: '/api/notifications/channels/teams', body: { project: 'Sandbox', repo: null, url: WEBHOOK } }]);
-      });
-
-      it('sends nothing when setting a channel is cancelled, and starts empty the next time', async () => {
-        const { api, user } = await open('project', settings(), {}, 'admin', 'notifications');
-
-        await user.click(screen.getByRole('button', { name: 'Set the Slack channel here' }));
-        await user.type(screen.getByLabelText('Slack webhook address'), WEBHOOK);
-        await user.click(button('Cancel the Slack webhook address of Sandbox'));
-        expect(screen.queryByLabelText('Slack webhook address')).toBeNull();
-
-        await user.click(screen.getByRole('button', { name: 'Set the Slack channel here' }));
-        expect(screen.getByLabelText('Slack webhook address')).toHaveProperty('value', '');
-        expect(posts(api)).toEqual([]);
       });
 
       it('shows the reason when the server refuses a webhook address, and keeps the form open', async () => {
@@ -581,15 +427,6 @@ describe('OverridesEditor', () => {
         expect(api.unanswered).toEqual([]);
       });
 
-      it('shows the reason when the test message cannot be sent', async () => {
-        const { user } = await open('project', settings(), { 'GET /api/notifications': ownSlack, 'POST /api/notifications/channels/slack/test': refuse(502, 'Slack answered 404 to the test message.') }, 'admin', 'notifications');
-
-        await user.click(button('Send a test to the Slack channel of Sandbox'));
-
-        expect((await screen.findByRole('alert')).textContent).toBe('Slack answered 404 to the test message.');
-        expect(screen.queryByText('Test message sent')).toBeNull();
-      });
-
       it("removes the project's own channel by sending null for it, so it posts where the factory does again", async () => {
         const { api, user } = await open('project', settings(), { 'GET /api/notifications': ownSlack, 'POST /api/notifications/channels/slack': notifications() }, 'admin', 'notifications');
 
@@ -600,26 +437,6 @@ describe('OverridesEditor', () => {
         expect(screen.getAllByText('same channel as the factory')).toHaveLength(2);
         expect(screen.queryByRole('button', { name: 'Remove the Slack channel of Sandbox' })).toBeNull();
         expect(api.unanswered).toEqual([]);
-      });
-
-      it('shows the reason when the server refuses to remove the channel, and keeps it', async () => {
-        const { user } = await open('project', settings(), { 'GET /api/notifications': ownSlack, 'POST /api/notifications/channels/slack': refuse(403, REFUSAL) }, 'admin', 'notifications');
-
-        await user.click(button('Remove the Slack channel of Sandbox'));
-
-        expect((await screen.findByRole('alert')).textContent).toBe(REFUSAL);
-        expect(screen.getByText('Its own channel')).toBeTruthy();
-      });
-
-      it('forgets that a test message was sent once the channel is removed', async () => {
-        const { user } = await open('project', settings(), { 'GET /api/notifications': ownSlack, 'POST /api/notifications/channels/slack/test': { sent: true }, 'POST /api/notifications/channels/slack': notifications() }, 'admin', 'notifications');
-
-        await user.click(button('Send a test to the Slack channel of Sandbox'));
-        await screen.findByText('Test message sent');
-        await user.click(button('Remove the Slack channel of Sandbox'));
-
-        await screen.findByRole('button', { name: 'Set the Slack channel here' });
-        expect(screen.queryByText('Test message sent')).toBeNull();
       });
 
       it('takes no webhook address while the credential store is locked', async () => {

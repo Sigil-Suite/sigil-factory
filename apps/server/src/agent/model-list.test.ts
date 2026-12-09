@@ -19,7 +19,6 @@ import {
   offeredIds,
   parseModelList,
   parseRefreshRecord,
-  REFRESH_INTERVAL_MS,
   REFRESH_SAID,
   testModels,
   tooSoonMessage,
@@ -231,9 +230,10 @@ describe('the stored list and the record of the last refresh', () => {
 describe('when the list may be fetched again', () => {
   it('is 10 minutes after the last refresh that reached Claude', () => {
     expect(nextRefreshAt(null, NOW)).toBeNull();
-    expect(nextRefreshAt(record({ at: NOW - 60_000 }), NOW)).toBe(NOW - 60_000 + REFRESH_INTERVAL_MS);
-    expect(nextRefreshAt(record({ at: NOW - 60_000, outcome: 'refused' }), NOW)).toBe(NOW - 60_000 + REFRESH_INTERVAL_MS);
-    expect(nextRefreshAt(record({ at: NOW - REFRESH_INTERVAL_MS }), NOW)).toBeNull();
+    expect(nextRefreshAt(record({ at: NOW - 60_000 }), NOW)).toBe(NOW + 9 * 60_000);
+    expect(nextRefreshAt(record({ at: NOW - 60_000, outcome: 'refused' }), NOW)).toBe(NOW + 9 * 60_000);
+    expect(nextRefreshAt(record({ at: NOW - 10 * 60_000 + 1 }), NOW)).toBe(NOW + 1);
+    expect(nextRefreshAt(record({ at: NOW - 10 * 60_000 }), NOW)).toBeNull();
     expect(nextRefreshAt(record({ at: NOW - 60_000, outcome: 'no-credential' }), NOW)).toBeNull();
   });
 
@@ -315,7 +315,7 @@ describe('the Claude models card', () => {
       now: NOW,
     });
 
-    expect(view).toMatchObject({ fetchedAt: NOW - 60_000, credentialKind: 'subscription-token', nextRefreshAt: NOW - 60_000 + REFRESH_INTERVAL_MS, defaultModel: DEFAULT_MODEL });
+    expect(view).toMatchObject({ fetchedAt: NOW - 60_000, credentialKind: 'subscription-token', nextRefreshAt: NOW + 9 * 60_000, defaultModel: DEFAULT_MODEL });
     expect(view.models).toHaveLength(13);
     expect(view.notOffered).toEqual(['Fix build runs on claude-opus-4-1 for the whole factory, which is not among the models Claude offers. Choose claude-opus-5-5 instead.']);
     expect(view.newer).toEqual(['Review runs on claude-opus-4-8 for the whole factory; claude-opus-5-5 is a newer Opus model on offer.']);

@@ -105,7 +105,7 @@ describe('the agent sandbox settings', () => {
       const { api, user } = await openFactory(settings(), {}, role);
 
       // Each row shows its value and where it comes from; Change, which leads only to a change, is held back with the reason.
-      expect(rowOf(HOSTS).getByText(`${DEFAULT_ALLOWED_HOSTS.slice(0, 3).join(', ')} and ${DEFAULT_ALLOWED_HOSTS.length - 3} more`)).toBeTruthy();
+      expect(rowOf(HOSTS).getByText('registry.npmjs.org, registry.yarnpkg.com, pypi.org and 9 more')).toBeTruthy();
       expect(rowOf(UNSANDBOXED).getByText('Refuse implement, fix, address and test')).toBeTruthy();
       for (const label of [HOSTS, UNSANDBOXED]) {
         expect(rowOf(label).getByText('Default')).toBeTruthy();

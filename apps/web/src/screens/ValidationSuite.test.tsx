@@ -129,11 +129,13 @@ describe('running the reference suite from the dashboard', () => {
 
     api.answer('GET /api/validation/current', live());
     await user.click(shown.getByLabelText('Leave the pull requests open'));
+    expect(reloadRuns).not.toHaveBeenCalled();
     await user.click(shown.getByRole('button', { name: 'Start the run in Contoso Labs / Contoso Web' }));
     expect(api.sent('POST /api/validation/start').map((call) => call.body)).toEqual([{ project: 'Contoso Labs', repo: 'Contoso Web', timeoutMinutes: 90, fields: { requirement: [], bug: [] }, keep: true }]);
     expect(await screen.findByRole('region', { name: 'Run from the dashboard' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Run the suite' })).toBeNull();
-    expect(reloadRuns).toHaveBeenCalled();
+    // The list of runs below is read again, once, to show the new run.
+    expect(reloadRuns).toHaveBeenCalledTimes(1);
   });
 
   it('sends the fields given for each kind of work item with the plan, and starts the run with those the plan was made with', async () => {
@@ -215,7 +217,7 @@ describe('running the reference suite from the dashboard', () => {
   });
 
   it('shows the run under way, what it has said, and cancels it', async () => {
-    const { api } = await show({ 'GET /api/validation/current': live(), 'POST /api/validation/cancel': live({ state: 'cancelling', cancelledBy: 'olga' }) });
+    const { api, reloadRuns } = await show({ 'GET /api/validation/current': live(), 'POST /api/validation/cancel': live({ state: 'cancelling', cancelledBy: 'olga' }) });
 
     const running = within(await screen.findByRole('region', { name: 'Run from the dashboard' }));
     expect(running.getByText('Running')).toBeTruthy();
@@ -229,6 +231,7 @@ describe('running the reference suite from the dashboard', () => {
     expect(api.sent('POST /api/validation/cancel')).toHaveLength(1);
     expect(await running.findByText('Cancelling')).toBeTruthy();
     expect((running.getByRole('button', { name: 'Cancel the run in Contoso Labs / Contoso Web' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(reloadRuns).toHaveBeenCalledTimes(1);
   });
 
   it('shows why the run could not be cancelled', async () => {
@@ -262,6 +265,7 @@ describe('running the reference suite from the dashboard', () => {
     const cancel = (await screen.findByRole('button', { name: 'Cancel the run in Contoso Labs / Contoso Web' })) as HTMLButtonElement;
     expect([cancel.disabled, cancel.title]).toEqual([true, 'Only an administrator can do this.']);
     expect(screen.getByLabelText('What the run in Contoso Labs / Contoso Web has said')).toBeTruthy();
+    await setupUser().click(cancel);
     expect(api.sent('POST /api/validation/cancel')).toEqual([]);
   });
 

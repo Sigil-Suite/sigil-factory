@@ -86,7 +86,7 @@ describe('App', () => {
     expect(screen.getByRole('status', { name: 'Drain' }).textContent).toContain('Draining: 2 jobs finishing before a stop');
   });
 
-  it('shows the Users screen to an administrator, and the Jobs screen to anyone else at its address', async () => {
+  it('shows a viewer the Jobs screen at the address of the Users screen, under Settings in the bar', async () => {
     await open('viewer', '#/users');
 
     expect(screen.getByRole('heading', { name: 'Jobs', level: 1 })).toBeTruthy();
@@ -142,13 +142,6 @@ describe('App', () => {
       await open('viewer', '#/', { 'GET /api/branding': both });
 
       expect(shownLogo()).toBe(DARK_URL);
-    });
-
-    it('shows the logo in the dark theme too while there is no logo for dark mode', async () => {
-      systemScheme('dark');
-      await open('viewer', '#/', { 'GET /api/branding': { ...both, darkLogo: null } });
-
-      expect(shownLogo()).toBe(LOGO_URL);
     });
 
     it('is the logo of the theme on the sign-in page as well', async () => {

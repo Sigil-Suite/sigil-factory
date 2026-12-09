@@ -73,11 +73,10 @@ describe('the accent family', () => {
   it('derives both themes from the one colour', () => {
     const derived = deriveAccents('#1a73e8');
 
-    // Light: the colour itself, laid thinly over white for the soft colours.
-    expect(derived.light).toEqual({ accent: '#1A73E8', accentSoft: mix('#1A73E8', '#FFFFFF', 0.1), rampLo: mix('#1A73E8', '#FFFFFF', 0.18), onAccent: '#FFFFFF' });
-    // Dark: the same hue, lightened, laid over the dark surface.
-    const lightened = lighten('#1A73E8', 0.71);
-    expect(derived.dark).toEqual({ accent: lightened, accentSoft: mix(lightened, '#1F1F21', 0.15), rampLo: mix(lightened, '#1F1F21', 0.23), onAccent: '#161617' });
+    // Light: the colour itself, laid thinly over white for the soft colours (a tenth, and 18%).
+    expect(derived.light).toEqual({ accent: '#1A73E8', accentSoft: '#E8F1FD', rampLo: '#D6E6FB', onAccent: '#FFFFFF' });
+    // Dark: the same hue raised to 71% lightness, laid over the dark surface #1F1F21 (15%, and 23%).
+    expect(derived.dark).toEqual({ accent: '#79ADF2', accentSoft: '#2D3440', rampLo: '#344051', onAccent: '#161617' });
     expect(luminance(derived.dark.accent)).toBeGreaterThan(luminance(derived.light.accent));
     // The soft colours stay near the surface they sit on.
     expect(contrastRatio(derived.light.accentSoft, PALETTE.light.surface)).toBeLessThan(1.3);

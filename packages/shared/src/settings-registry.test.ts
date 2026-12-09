@@ -14,8 +14,8 @@ import {
   simpleSettings,
   workItemTypeProblem,
 } from './settings-registry.js';
-import { DEFAULT_ALLOWED_HOSTS, hostProblem, MAX_ALLOWED_HOSTS, tidyHost } from './hosts.js';
-import { DEFAULT_DEPENDENCY_FILES, DEFAULT_WATCHED_PATHS, MAX_PATH_PATTERNS } from './path-patterns.js';
+import { DEFAULT_ALLOWED_HOSTS, hostProblem, tidyHost } from './hosts.js';
+import { DEFAULT_DEPENDENCY_FILES, DEFAULT_WATCHED_PATHS } from './path-patterns.js';
 
 /**
  * The tests every simple setting is run through, one case for each entry of the registry.
@@ -206,7 +206,9 @@ describe('a list setting', () => {
     for (const wrong of [['https://pypi.org'], ['pypi.org/simple'], ['pypi.org:443'], [''], [5], 'pypi.org', null]) {
       expect(hosts.schema.safeParse(wrong).success, JSON.stringify(wrong)).toBe(false);
     }
-    expect(hosts.schema.safeParse(Array.from({ length: MAX_ALLOWED_HOSTS + 1 }, (_, at) => `host${at}.example.com`)).success).toBe(false);
+    const listOf = (length: number) => Array.from({ length }, (_, at) => `host${at}.example.com`);
+    expect(hosts.schema.safeParse(listOf(200)).success).toBe(true);
+    expect(hosts.schema.safeParse(listOf(201)).success).toBe(false);
   });
 
   it('records a change by how many hosts it lists, with the hosts as its detail', () => {
@@ -233,7 +235,9 @@ describe('the lists of path patterns', () => {
       for (const wrong of [['/etc'], ['a\\b'],[''], ['docs/'], [5], 'docs', null]) {
         expect(entry.schema.safeParse(wrong).success, JSON.stringify(wrong)).toBe(false);
       }
-      expect(entry.schema.safeParse(Array.from({ length: MAX_PATH_PATTERNS + 1 }, (_, at) => `dir${at}`)).success).toBe(false);
+      const listOf = (length: number) => Array.from({ length }, (_, at) => `dir${at}`);
+      expect(entry.schema.safeParse(listOf(100)).success).toBe(true);
+      expect(entry.schema.safeParse(listOf(101)).success).toBe(false);
     }
   });
 

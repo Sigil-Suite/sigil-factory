@@ -27,11 +27,13 @@ describe('logger', () => {
     expect(lines[0]).toMatchObject({ jobId: 'job-1', workItemId: 42, stage: 'plan', msg: 'agent started' });
   });
 
-  it('redacts secrets at the top level and one level down', () => {
+  it('redacts every kind of secret by name, at the top level and one level down, and the session cookie and sign-in header of a logged request', () => {
     const { lines, destination } = capture();
-    createLogger('info', destination).info({ token: 'abc', credential: { pat: 'xyz', name: 'ado' } }, 'saving');
-    expect(lines[0]?.token).toBe('[redacted]');
-    expect(lines[0]?.credential).toEqual({ pat: '[redacted]', name: 'ado' });
+    const secrets = { token: 't', password: 'p', pat: 'a', secret: 's', authorization: 'Basic x' };
+    createLogger('info', destination).info({ ...secrets, nested: { ...secrets, name: 'kept' }, req: { method: 'GET', headers: { authorization: 'Bearer y', cookie: 'sid=z', accept: 'text/html' } } }, 'request');
+
+    const hidden = { token: '[redacted]', password: '[redacted]', pat: '[redacted]', secret: '[redacted]', authorization: '[redacted]' };
+    expect(lines[0]).toMatchObject({ ...hidden, nested: { ...hidden, name: 'kept' }, req: { method: 'GET', headers: { authorization: '[redacted]', cookie: '[redacted]', accept: 'text/html' } } });
   });
 
   it('respects the configured level', () => {

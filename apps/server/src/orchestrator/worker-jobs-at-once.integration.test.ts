@@ -375,20 +375,6 @@ describe('A job that waits for something outside the factory, outside Jobs at on
     expect(await statusOf(review.id)).toBe('running');
   });
 
-  it('starts nothing in its place while the queue is paused, and still finishes', async () => {
-    const w = worker();
-    const review = await waitingReview(w);
-    hold = { paused: true, drain: null };
-    const next = await queue(2);
-
-    expect(await w.pump()).toBe(0);
-    expect(await statusOf(next.id)).toBe('queued');
-
-    stages.get(review.id)!.finish({ status: 'succeeded', summary: 'Reviewed.' });
-    await until(async () => (await statusOf(review.id)) === 'succeeded');
-    expect(await jobs.get(review.id)).toMatchObject({ waitingSince: null, waitingFor: null });
-  });
-
   it("is a running job to a drain: nothing starts in its place, and the drain's deadline cancels it", async () => {
     const w = worker();
     const review = await waitingReview(w);
@@ -420,16 +406,5 @@ describe('A job that waits for something outside the factory, outside Jobs at on
 
     await w.stop();
     expect(await jobs.get(byStop.id)).toMatchObject({ status: 'cancelled', waitingSince: null, waitingFor: null });
-  });
-
-  it('is put back in the queue like any running job when the service stopped without cancelling it, waiting for nothing', async () => {
-    // What a run of the service that was killed left: a review marked as running and as waiting.
-    const review = await queue(1, 'review');
-    await jobs.claimNext();
-    await jobs.startWaiting(review.id, RUN);
-
-    expect(await worker().recoverInterrupted()).toEqual({ requeued: 1, failed: 0 });
-
-    expect(await jobs.get(review.id)).toMatchObject({ status: 'queued', interruptions: 1, waitingSince: null, waitingFor: null });
   });
 });

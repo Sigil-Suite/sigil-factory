@@ -77,7 +77,7 @@ describe('featureRunView', () => {
     expect(view.stories[0]!.jobs.map((each) => [each.id, each.featureRun])).toEqual([['a', { id: 'run-1', featureId: 70, featureTitle: 'Export' }]]);
     expect(view.featureJobs.map((each) => each.id)).toEqual(['f']);
     expect(view.totals).toEqual({ jobs: 2, costUsd: 1.5 });
-    expect(view).toMatchObject({ branch: 'feature/70-export', branchUrl: branchUrl(ORG, 'Contoso Labs', 'Contoso Web', 'feature/70-export'), plan: { id: 90, type: 'Plan', approvedBy: 'owner@example.com', url: `${ORG}/Contoso%20Labs/_workitems/edit/90` }, featureUrl: `${ORG}/Contoso%20Labs/_workitems/edit/70` });
+    expect(view).toMatchObject({ branch: 'feature/70-export', branchUrl: `${ORG}/Contoso%20Labs/_git/Contoso%20Web?version=GBfeature%2F70-export`, plan: { id: 90, type: 'Plan', approvedBy: 'owner@example.com', url: `${ORG}/Contoso%20Labs/_workitems/edit/90` }, featureUrl: `${ORG}/Contoso%20Labs/_workitems/edit/70` });
   });
 
   it('shows a run before implement: no branch, no Plan, its stories as the children give them, and no links without the organization', () => {

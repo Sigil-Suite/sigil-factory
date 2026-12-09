@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { ASSUMED_PER_JOB, LEAST_PER_JOB, machineCapacity, machineResources, MEASURED_JOBS_NEEDED, parseCpuMax, parseMemoryMax, perJobNeeds, RESERVED, type JobFigures, type MachineReading } from './capacity.js';
+import { ASSUMED_PER_JOB, LEAST_PER_JOB, machineCapacity, machineResources, parseCpuMax, parseMemoryMax, perJobNeeds, RESERVED, type JobFigures, type MachineReading } from './capacity.js';
 
 const GB = 2 ** 30;
 const MB = 2 ** 20;
@@ -96,9 +96,9 @@ describe('the recommendation by the starting assumptions', () => {
 });
 
 describe('the recommendation from recent jobs', () => {
-  it(`keeps to the starting assumptions until ${MEASURED_JOBS_NEEDED} jobs have figures`, () => {
-    expect(perJobNeeds(jobs(MEASURED_JOBS_NEEDED - 1, 300, 0.2))).toEqual({ perJob: ASSUMED_PER_JOB, basis: { kind: 'assumed' } });
-    expect(perJobNeeds(jobs(MEASURED_JOBS_NEEDED, 300, 0.2)).basis).toEqual({ kind: 'measured', jobs: MEASURED_JOBS_NEEDED });
+  it('keeps to the starting assumptions until 10 jobs have figures', () => {
+    expect(perJobNeeds(jobs(9, 300, 0.25))).toEqual({ perJob: { cpus: 0.5, memoryMb: 1024 }, basis: { kind: 'assumed' } });
+    expect(perJobNeeds(jobs(10, 300, 0.25))).toEqual({ perJob: { cpus: 0.25, memoryMb: 300 }, basis: { kind: 'measured', jobs: 10 } });
   });
 
   it('takes the memory 9 in 10 of them stayed within, and their average CPU use', () => {

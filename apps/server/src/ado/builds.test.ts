@@ -143,11 +143,29 @@ describe('AdoBuilds', () => {
 
       expect(failed.total).toBe(3);
       expect(failed.steps).toEqual([
-        { step: 'cargo test', job: 'Unit tests windows', errors: ["Bash exited with code '101'."], logTail: lines.slice(-150).map((line) => line.replace(/^\S+ /, '')), logLines: 300 },
+        { step: 'cargo test', job: 'Unit tests windows', errors: ["Bash exited with code '101'."], logTail: Array.from({ length: 150 }, (_, index) => `line ${151 + index}`), logLines: 300, command: null },
         // A step whose parent is not a job it can name, and with no log.
-        { step: 'Publish', job: null, errors: [], logTail: [], logLines: 0 },
+        { step: 'Publish', job: null, errors: [], logTail: [], logLines: 0, command: null },
       ]);
       expect(requests.map((request) => request.url.pathname)).toEqual(['/example/Contoso%20Labs/_apis/build/builds/538/timeline', '/example/Contoso%20Labs/_apis/build/builds/538/logs/9']);
+    });
+
+    it('gives the command the head of the whole log shows, though only its end is passed on (bug 738)', async () => {
+      const lines = [
+        '2026-12-06T23:19:18.4544437Z Generating script.',
+        '2026-12-06T23:19:18.4550821Z Script contents:',
+        '2026-12-06T23:19:18.4552805Z npm run test:browser',
+        '2026-12-06T23:19:18.4554410Z ========================== Starting Command Output ===========================',
+        ...Array.from({ length: 300 }, (_, index) => `2026-12-06T23:19:19.0000000Z line ${index + 1}`),
+      ];
+      const { builds } = buildsWith((request) =>
+        request.url.pathname.endsWith('/timeline') ? { json: { records: [{ id: 't', type: 'Task', name: 'Browser tests', result: 'failed', log: { id: 9 } }] } } : { json: { count: lines.length, value: lines } },
+      );
+
+      const [step] = (await builds.failedSteps(PROJECT, 551, { steps: 5, lines: 150 })).steps;
+      expect(step!.command).toBe('npm run test:browser');
+      expect(step!.logTail).not.toContain('npm run test:browser');
+      expect(await builds.failureLog(PROJECT, 551)).toContain('### Failed step: Browser tests\nCommand, as its log shows it:\nnpm run test:browser\nLog:\n(the last 200 of 304 log lines)\n');
     });
 
     it('gives none for a run that stopped before any step ran, or one with no failed step', async () => {

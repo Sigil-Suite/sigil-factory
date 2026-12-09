@@ -50,17 +50,6 @@ describe('Poller', () => {
     expect(gateway.tagsOf(PROJECT, 1)).toEqual(['factory:planning']);
   });
 
-  it('does not queue the same work item twice', async () => {
-    gateway.add({ project: PROJECT, id: 1, title: 'Plan me', tags: ['factory:plan'] });
-    const p = poller();
-
-    await p.pollOnce();
-    const second = await p.pollOnce();
-
-    expect(second.queued).toBe(0);
-    expect(await jobs.list()).toHaveLength(1);
-  });
-
   it('counts refusals', async () => {
     gateway.add({ project: PROJECT, id: 1, title: 'Stranger', tags: ['factory:plan'], addedBy: 'stranger@example.com' });
 

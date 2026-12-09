@@ -5,7 +5,7 @@ import { createLogger } from '../logger.js';
 import { FACTORY_COMMENT_MARKER, markFactoryComment, stageResultComment } from '../stages/feedback.js';
 import { FakeWorkItemGateway } from './fakes.js';
 import type { PullRequestGateway, PullRequestLocation, ReviewThread, ThreadReply, ThreadStatus, WorkItemGateway } from './ports.js';
-import { signedPullRequests, signedWorkItems, type Replacements } from './signed.js';
+import { replacing, signedPullRequests, signedWorkItems, type Replacements } from './signed.js';
 
 const PROJECT = 'Contoso Labs';
 const SIGNED = 'Questions to the platform team';
@@ -185,15 +185,21 @@ describe('signedPullRequests', () => {
 });
 
 describe('Replacements', () => {
-  it('refuses at compile time a replacement for a method the port does not have, and one of another type', () => {
+  it('refuses at compile time a replacement for a method the port does not have, and one of another type', async () => {
     const renamed: Replacements<WorkItemGateway> = {
       // @ts-expect-error A method renamed in the port cannot keep its signature under its old name.
-      postComment: (original: unknown) => original,
+      postComment: () => async () => Promise.reject(new Error('replaced')),
     };
     const mistyped: Replacements<WorkItemGateway> = {
       // @ts-expect-error The replacement must take and give the method's own type.
       addComment: () => async (project: number) => void project,
     };
-    expect([...Object.keys(renamed), ...Object.keys(mistyped)]).toEqual(['postComment', 'addComment']);
+    void mistyped;
+    const fake = new FakeWorkItemGateway();
+
+    await replacing<FakeWorkItemGateway, WorkItemGateway>(fake, renamed).addComment(PROJECT, 42, 'Hello');
+
+    // At run time a renamed key replaces nothing, and the method goes on unsigned: this is why the type check matters.
+    expect(fake.comments).toEqual([{ id: 42, markdown: 'Hello' }]);
   });
 });

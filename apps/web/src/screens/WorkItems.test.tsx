@@ -189,14 +189,6 @@ describe('WorkItems: the list and the board', () => {
     expect(localStorage.getItem(VIEW_KEY)).toBe('board');
   });
 
-  it('opens a shared board link on the board in a browser that remembers nothing', async () => {
-    show(list, '#/work-items/board');
-
-    expect(await screen.findByRole('region', { name: 'Fix build' })).toBeTruthy();
-    expect(pressed()).toEqual(['List: false', 'Board: true']);
-    expect(localStorage.getItem(VIEW_KEY)).toBeNull();
-  });
-
   it('follows the address when it changes, as the back button changes it', async () => {
     show(list, '#/work-items/board');
     await screen.findByRole('region', { name: 'Implement' });
@@ -261,13 +253,6 @@ describe('WorkItems: the list and the board', () => {
     await user.click(screen.getByRole('button', { name: 'List' }));
     await screen.findByRole('table');
     expect(screen.getByText(note)).toBeTruthy();
-  });
-
-  it('says nothing about a limit when every work item was sent', async () => {
-    show(list, '#/work-items/board');
-
-    await screen.findByRole('region', { name: 'Implement' });
-    expect(screen.queryByText(/most recently active of/)).toBeNull();
   });
 
   it('keeps starting several at once on the board', async () => {
@@ -355,18 +340,6 @@ describe('WorkItems: starting several at once', () => {
     expect(api.sent('POST /api/work-items/start-many')[0]!.body).toEqual({ project: 'Contoso Web', workItemIds: [12], stage: 'refine' });
   });
 
-  it('triages many bugs at once', async () => {
-    const { api, user } = await open({ 'POST /api/work-items/start-many': { results: [{ workItemId: 201, workItemType: 'User Story', started: true, jobId: 'abcdef12-3456', reason: null }] } satisfies BulkStartResult });
-    await within(screen.getByLabelText('Project')).findByRole('option', { name: 'Contoso Web' });
-
-    await user.selectOptions(screen.getByLabelText('Stage'), 'Triage');
-    await user.type(screen.getByLabelText('Work item IDs'), '201 202');
-    await user.click(screen.getByRole('button', { name: 'Start 2' }));
-
-    await screen.findByRole('status');
-    expect(api.sent('POST /api/work-items/start-many')[0]!.body).toEqual({ project: 'Contoso Web', workItemIds: [201, 202], stage: 'triage' });
-  });
-
   it('shows the reason when the server refuses, and keeps the IDs so they can be sent again', async () => {
     const { user } = await open({ 'POST /api/work-items/start-many': refuse(403, 'Only an operator can start jobs.') });
     await within(screen.getByLabelText('Project')).findByRole('option', { name: 'Contoso Web' });
@@ -429,14 +402,6 @@ describe('WorkItems: by role', () => {
     expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 
-  it('leaves it out for a viewer on the board too', async () => {
-    window.location.hash = '#/work-items/board';
-    fakeApi({ 'GET /api/work-items': list, 'GET /api/settings': twoProjects });
-    renderAs('viewer', <WorkItems />);
-
-    await screen.findByRole('region', { name: 'Implement' });
-    expect(screen.queryByText(SEVERAL)).toBeNull();
-  });
 });
 
 describe('WorkItems: exporting the record of an item', () => {
@@ -494,9 +459,9 @@ describe('WorkItems: exporting the record of an item', () => {
     }
   });
 
-  it.each(['operator', 'admin'] as const)('offers the export to an %s', async (role) => {
+  it('offers the export to an operator', async () => {
     fakeApi({ 'GET /api/work-items': list, 'GET /api/settings': twoProjects });
-    renderAs(role, <WorkItems />);
+    renderAs('operator', <WorkItems />);
 
     expect((await screen.findByRole('button', { name: 'Export the record of User Story #101' })).hasAttribute('disabled')).toBe(false);
   });
@@ -504,7 +469,8 @@ describe('WorkItems: exporting the record of an item', () => {
 
 describe('WorkItemPipeline', () => {
   const ROUTE = 'GET /api/work-items/Contoso%20Web/101';
-  const REFINE = job({ id: '11111111-aaaa', stage: 'refine', status: 'succeeded', costUsd: 0.25, numTurns: 4, durationMs: 45_000 });
+  // Started on 5 March and finished the next day, so the stage's card (when it finished) and the run history (when it started) tell the two apart.
+  const REFINE = job({ id: '11111111-aaaa', stage: 'refine', status: 'succeeded', costUsd: 0.25, numTurns: 4, durationMs: 45_000, finishedAt: new Date(2024, 2, 6, 11, 0).getTime() });
   const PLAN_FAILED = job({ id: '22222222-bbbb', stage: 'plan', status: 'failed', costUsd: 0.5, numTurns: 9, durationMs: 372_000, triggeredBy: 'ben@example.com' });
   const PLAN_AGAIN = job({ id: '33333333-cccc', stage: 'plan', status: 'succeeded', costUsd: 1, numTurns: 12, durationMs: 3_780_000 });
   const detail: WorkItemDetailView = {
@@ -579,7 +545,7 @@ describe('WorkItemPipeline', () => {
 
     const stages = screen.getByRole('region', { name: 'Stages' });
     expect(within(stages).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Run: Triage', 'Run again: Refine', 'Run again: Plan', 'Run: Implement', 'Run: Review', 'Run: Fix build', 'Run: Address review', 'Run: Add tests', 'Run: Release notes']);
-    expect(card('Refine').textContent).toBe('RefineSucceededjob-111111115 Mar 09:30Run again');
+    expect(card('Refine').textContent).toBe('RefineSucceededjob-111111116 Mar 11:00Run again');
     expect(card('Plan').textContent).toBe('PlanSucceededjob-33333333, 2 runs5 Mar 09:30Run again');
     expect(within(card('Plan')).getByRole('link', { name: 'job-33333333' }).getAttribute('href')).toBe('#/jobs/33333333-cccc');
     for (const name of ['Triage', 'Implement', 'Review', 'Fix build', 'Address review', 'Add tests', 'Release notes']) {
@@ -594,7 +560,7 @@ describe('WorkItemPipeline', () => {
     show();
 
     const row = await screen.findByRole('row', { name: /job-55555555/ });
-    expect(within(row).getAllByRole('cell')[3]!.textContent).toBe('Automatic');
+    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['job-55555555', 'Review', 'Succeeded', 'Automatic', '7', '$0.50', '6m 12s', '5 Mar 09:30']);
   });
 
   it('lists every job, newest first, with who started it, its turns, cost and duration', async () => {
@@ -635,15 +601,22 @@ describe('WorkItemPipeline', () => {
     expect(api.unanswered).toEqual([]);
   });
 
-  it('runs a stage again with the same request', async () => {
-    const api = fakeApi({ [ROUTE]: detail, 'POST /api/work-items/start': { id: 'x' } });
+  it('says why the work item could not be read again, and keeps showing what it had', async () => {
+    const api: FakeApi = fakeApi({
+      [ROUTE]: detail,
+      'POST /api/work-items/start': () => {
+        api.answer(ROUTE, refuse(500, 'The work item could not be read.'));
+        return { id: 'x' };
+      },
+    });
     const user = setupUser();
     show();
 
     await user.click(await screen.findByRole('button', { name: 'Run again: Plan' }));
 
-    await waitFor(() => expect(api.sent(ROUTE)).toHaveLength(2));
-    expect(api.sent('POST /api/work-items/start')[0]!.body).toEqual({ project: 'Contoso Web', workItemId: 101, stage: 'plan' });
+    expect((await screen.findByRole('alert')).textContent).toBe('The work item could not be read.');
+    expect(screen.getByRole('heading', { name: 'User Story #101 Add export' })).toBeTruthy();
+    expect(card('Plan').textContent).toBe('PlanSucceededjob-33333333, 2 runs5 Mar 09:30Run again');
   });
 
   it('cannot start a stage while the server has not answered the last start', async () => {

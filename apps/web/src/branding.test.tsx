@@ -5,8 +5,7 @@ import { type BrandingView } from '@sigil-factory/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { applyBranding, BrandingProvider, ICON_MEDIA, useBranding } from './branding.js';
-import { deriveAccents } from './colours.js';
+import { applyBranding, BrandingProvider, useBranding } from './branding.js';
 import { Setup } from './screens/Setup.js';
 import { SignIn } from './screens/SignIn.js';
 import { deferred, fakeApi, refuse, type Answer } from './testing.js';
@@ -64,19 +63,19 @@ describe('the page', () => {
   it('takes the title, the icon and the accent colours of both themes from the branding', () => {
     applyBranding(document, ACME);
 
-    const derived = deriveAccents('#1A73E8');
     expect(document.title).toBe('Acme Forge');
     expect(icon().getAttribute('href')).toBe(LOGO_URL);
     // The server says what kind of image the logo is.
     expect(icon().hasAttribute('type')).toBe(false);
     expect(style('--brand-accent')).toBe('#1A73E8');
-    expect(style('--brand-accent-soft')).toBe(derived.light.accentSoft);
-    expect(style('--brand-ramp-lo')).toBe(derived.light.rampLo);
-    expect(style('--brand-on-accent')).toBe(derived.light.onAccent);
-    expect(style('--brand-dark-accent')).toBe(derived.dark.accent);
-    expect(style('--brand-dark-accent-soft')).toBe(derived.dark.accentSoft);
-    expect(style('--brand-dark-ramp-lo')).toBe(derived.dark.rampLo);
-    expect(style('--brand-dark-on-accent')).toBe(derived.dark.onAccent);
+    // The family derived from it: see colours.test.ts for how.
+    expect(style('--brand-accent-soft')).toBe('#E8F1FD');
+    expect(style('--brand-ramp-lo')).toBe('#D6E6FB');
+    expect(style('--brand-on-accent')).toBe('#FFFFFF');
+    expect(style('--brand-dark-accent')).toBe('#79ADF2');
+    expect(style('--brand-dark-accent-soft')).toBe('#2D3440');
+    expect(style('--brand-dark-ramp-lo')).toBe('#344051');
+    expect(style('--brand-dark-on-accent')).toBe('#161617');
     // Nothing but the accent family: the stylesheet's own variables are not written here.
     expect(Array.from(document.documentElement.style).every((name) => name.startsWith('--brand-'))).toBe(true);
     expect(document.documentElement.style).toHaveLength(8);
@@ -111,7 +110,6 @@ describe('the page', () => {
       [DARK_URL, '(prefers-color-scheme: dark)'],
       [LOGO_URL, '(prefers-color-scheme: light)'],
     ]);
-    expect(ICON_MEDIA).toEqual({ light: '(prefers-color-scheme: light)', dark: '(prefers-color-scheme: dark)' });
     expect([...document.querySelectorAll('link[rel="icon"]')].every((link) => !link.hasAttribute('type'))).toBe(true);
 
     // With the logo for dark mode removed, one icon again, for every browser.

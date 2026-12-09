@@ -1,9 +1,8 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { AUTOMATIC_REVIEW_HEADING } from './definitions.js';
 import type { Finding } from './findings.js';
-import { EVERY_FINDING, findingPlace, heldBackFindings, postBar, postedFindings, reviewBarParagraph, reviewedLead, reviewPostsEvery, reviewReport, UNREADABLE_AUTOMATIC_REVIEW_NOTE, wholeReviewComment, withReviewBar, type PostBar } from './review.js';
+import { EVERY_FINDING, findingPlace, heldBackFindings, postBar, postedFindings, reviewBarParagraph, reviewedLead, reviewPostsEvery, reviewReport, wholeReviewComment, withReviewBar, type PostBar } from './review.js';
 
 const PR = { id: 7, url: 'https://dev.azure.com/example/_git/repo/pullrequest/7', targetBranch: 'main' };
 
@@ -120,12 +119,8 @@ describe('which findings a review posts', () => {
     expect(reviewPostsEvery(true)).toBe('The repo is safety-critical, so every finding is posted.');
     expect(reviewPostsEvery(false)).toBe('');
     expect(reviewedLead(PR, 'Note.', 'Pipeline note.', true)).toBe(`Pull request [!7](${PR.url}): Note. The repo is safety-critical, so every finding is posted. Pipeline note.`);
-    expect(reviewedLead(PR, 'Note.', 'Pipeline note.', false)).toBe(reviewedLead(PR, 'Note.', 'Pipeline note.'));
-  });
-
-  it('says on the work item when an automatic review could not be read, under a heading that says it was automatic', () => {
-    expect(AUTOMATIC_REVIEW_HEADING).toBe('Automatic review');
-    expect(UNREADABLE_AUTOMATIC_REVIEW_NOTE).toBe('The review could not be read as a list of findings, so nothing was posted on the pull request. It is given below as the agent wrote it.');
+    expect(reviewedLead(PR, 'Note.', 'Pipeline note.', false)).toBe(`Pull request [!7](${PR.url}): Note. Pipeline note.`);
+    expect(reviewedLead(PR, 'Note.', 'Pipeline note.')).toBe(`Pull request [!7](${PR.url}): Note. Pipeline note.`);
   });
 });
 

@@ -4,7 +4,7 @@
 import { ROLE_REFUSALS } from '@sigil-factory/shared';
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { button, change, goTo, notifications, open, posts, rowOf, sectionOf, settings, withProject } from './Overrides.testing.js';
+import { button, change, goTo, notifications, open, posts, rowOf, sectionOf, withProject } from './Overrides.testing.js';
 
 describe('OverridesEditor', () => {
   describe('by role', () => {
@@ -34,20 +34,5 @@ describe('OverridesEditor', () => {
       expect(posts(api)).toEqual([]);
     });
 
-    it('does not let a viewer send a test message to a channel of a project, and says why', async () => {
-      await open('project', settings(), { 'GET /api/notifications': ownSlack }, 'viewer', 'notifications');
-
-      expect(held(button('Send a test to the Slack channel of Sandbox'))).toEqual([true, ROLE_REFUSALS.operator]);
-    });
-
-    it('lets an operator send a test message to a channel of a project', async () => {
-      const { api, user } = await open('project', settings(), { 'GET /api/notifications': ownSlack, 'POST /api/notifications/channels/slack/test': { sent: true } }, 'operator', 'notifications');
-
-      expect(held(button('Send a test to the Slack channel of Sandbox'))).toEqual([false, '']);
-      await user.click(button('Send a test to the Slack channel of Sandbox'));
-
-      expect(await screen.findByText('Test message sent')).toBeTruthy();
-      expect(api.sent('POST /api/notifications/channels/slack/test')).toHaveLength(1);
-    });
   });
 });

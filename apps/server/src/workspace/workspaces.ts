@@ -384,6 +384,34 @@ export class WorkspaceManager {
   }
 
   /**
+   * Whether the workspace's head holds `commit`: it is the head or one of its ancestors. False
+   * when it is not, and when the clone does not have the commit at all, as after a branch was
+   * rewritten and the commit was never fetched (bug 739). Any other failure throws.
+   */
+  async holdsCommit(target: WorkspaceTarget, commit: string): Promise<boolean> {
+    const workspace = this.workspacePath(target.jobId);
+    const local = { cwd: workspace, env: this.localEnv() };
+    // `cat-file -e` fails on a commit the clone lacks, where `--is-ancestor` would fail as on any other error.
+    const known = await this.git(['cat-file', '-e', `${commit}^{commit}`], local).then(
+      () => true,
+      () => false,
+    );
+    if (!known) {
+      return false;
+    }
+    // Exit 0: the head holds it; exit 1: it does not; anything else is a failure.
+    return this.git(['merge-base', '--is-ancestor', commit, 'HEAD'], local).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof GitError && error.exitCode === 1) {
+          return false;
+        }
+        throw error;
+      },
+    );
+  }
+
+  /**
    * Pushes the workspace's head to `branch` on the remote, using the credential for this
    * command only. `signal` is the job's: a cancel kills the push.
    */

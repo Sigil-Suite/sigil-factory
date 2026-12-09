@@ -103,11 +103,16 @@ describe('Periodic', () => {
 
     periodic.start(1_000);
     periodic.start(1_000);
+    expect(vi.getTimerCount()).toBe(1);
     held.release();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(held.starts()).toBe(2);
     held.release();
     await periodic.stop();
+
+    // Nothing runs after the stop: a second timer left behind would start a third run.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(held.starts()).toBe(2);
   });
 
   it('is free again after a run that failed', async () => {

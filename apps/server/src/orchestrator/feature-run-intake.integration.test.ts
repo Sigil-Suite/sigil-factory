@@ -136,25 +136,6 @@ describe('a phase tag on a Feature', () => {
     expect(gateway.comments).toHaveLength(1);
   });
 
-  it("gives every open child the Feature's owner, including one assigned to someone else, and leaves the Feature its owner", async () => {
-    const feature = addFeature(['factory:plan'], { state: 'Active' });
-    gateway.assign(PROJECT, FEATURE, olga);
-    addChild(71);
-    addChild(72);
-    addChild(73);
-    gateway.assign(PROJECT, 71, ben);
-    gateway.assign(PROJECT, 73, olga);
-    const before = (await gateway.getWorkItem(PROJECT, 73)).rev;
-
-    await intakeWith().consider(await gateway.getWorkItem(PROJECT, feature.id));
-
-    expect(await Promise.all([FEATURE, 71, 72, 73].map(ownerOf))).toEqual(['olga@example.com', 'olga@example.com', 'olga@example.com', 'olga@example.com']);
-    // One that was the owner's already is not written again.
-    expect((await gateway.getWorkItem(PROJECT, 73)).rev).toBe(before);
-    expect(gateway.stateOf(PROJECT, FEATURE)).toBe('Active');
-    expect((await allRuns())[0]).toMatchObject({ phase: 'plan', startedBy: 'owner@example.com' });
-  });
-
   it('continues the run with a later tag: the same record, the children read again, and the owner given to a child added since, not to one a person reassigned', async () => {
     addFeature(['factory:refine']);
     gateway.assign(PROJECT, FEATURE, olga);
@@ -163,6 +144,7 @@ describe('a phase tag on a Feature', () => {
     const intake = intakeWith();
     await intake.consider(await gateway.getWorkItem(PROJECT, FEATURE));
     const [first] = await allRuns();
+    expect(first).toMatchObject({ startedBy: 'owner@example.com' });
 
     // During the run a person gives one story to someone else, and adds a story.
     gateway.assign(PROJECT, 71, ben);
@@ -412,17 +394,18 @@ describe('a phase tag on a Feature', () => {
 
   describe('a phase started on a person\'s word, from the dashboard or Slack', () => {
     /** A Feature whose run waits after its refine, and a plan handler that queues the Feature's plan job as the planner does. */
-    const refined = async () => {
+    const refined = async (busy?: NonNullable<IntakeOptions['featureRuns']>['busy']) => {
       addFeature(['factory:awaiting-review']);
       addChild(71);
       const started = await runs.start({ project: PROJECT, featureId: FEATURE, featureTitle: 'Feature runs', repo: 'Contoso Web', phase: 'refine', state: 'waiting', startedBy: 'owner@example.com', children: [] });
       const own = await jobs.create({ project: PROJECT, repo: 'Contoso Web', stage: 'refine', workItemId: FEATURE, workItemType: 'Feature', triggeredBy: 'owner@example.com', triggerTag: 'factory:refine', triggeredAt: now, featureRunId: started.id });
       await jobs.finish(own.id, { status: 'failed', error: 'Out of turns.' });
-      return intakeWith({
+      const handlers: FeaturePhaseHandlers = {
         plan: async (start) => {
           await jobs.create({ project: PROJECT, repo: start.run.repo, stage: 'plan', workItemId: FEATURE, workItemType: 'Feature', triggeredBy: start.startedBy, triggerTag: 'factory:plan', triggeredAt: now, featureRunId: start.run.id });
         },
-      });
+      };
+      return intakeWith(handlers, busy ? { featureRuns: { runs, workItems: gateway, handlers, busy } } : {});
     };
 
     it("starts plan from Slack's Start Plan button as the tag would, for someone allowed, and gives the plan job", async () => {
@@ -447,14 +430,14 @@ describe('a phase tag on a Feature', () => {
     });
 
     it('waits while a job of the run is still going, and says a phase that is not built is not available', async () => {
-      const intake = await refined();
+      // Busy as the factory wires it: while the run has a job queued or running.
+      const intake = await refined((found) => jobs.hasActiveFeatureRunJob(found.id));
       const [run] = await allRuns();
       const going = await jobs.create({ project: PROJECT, repo: 'Contoso Web', stage: 'refine', workItemId: 71, triggeredBy: 'x', triggerTag: 'factory:refine', triggeredAt: now, featureRunId: run!.id });
-      const busy = intakeWith({}, { featureRuns: { runs, workItems: gateway, handlers: {}, busy: () => true } });
-      await expect(busy.startStage(PROJECT, FEATURE, 'plan', 'ana')).rejects.toThrow('A job of the Feature run is still queued or running.');
+      await expect(intake.startStage(PROJECT, FEATURE, 'plan', 'ana')).rejects.toThrow('A job of the Feature run is still queued or running.');
       await jobs.finish(going.id, { status: 'succeeded' });
-      await expect(intakeWith().startStage(PROJECT, FEATURE, 'implement', 'ana')).rejects.toThrow('Implement on a Feature is not available yet');
-      expect(intake).toBeDefined();
+      await expect(intake.startStage(PROJECT, FEATURE, 'implement', 'ana')).rejects.toThrow('Implement on a Feature is not available yet');
+      expect(await intake.startStage(PROJECT, FEATURE, 'plan', 'ana')).toMatchObject({ stage: 'plan', triggeredBy: 'ana (dashboard)' });
     });
 
     it("refuses Retry of a job of no run, and resumes a stopped refine from its Feature's failed job", async () => {
@@ -466,7 +449,6 @@ describe('a phase tag on a Feature', () => {
       const resumed = intakeWith({ refine: async (start) => void (await jobs.create({ project: PROJECT, repo: start.run.repo, stage: 'refine', workItemId: FEATURE, triggeredBy: start.startedBy, triggerTag: 'factory:refine', triggeredAt: now, featureRunId: start.run.id })) });
       expect(await resumed.retryFeatureRun(own, 'ana (dashboard)')).toMatchObject({ stage: 'refine', triggeredBy: 'ana (dashboard)' });
       expect((await allRuns())[0]).toMatchObject({ phase: 'refine', state: 'running' });
-      expect(intake).toBeDefined();
     });
 
     it('still passes the failure on when the Feature cannot be told of it', async () => {

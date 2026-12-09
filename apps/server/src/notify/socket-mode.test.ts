@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { ackFor, LINK_DISABLED_DELAY_MS, MAX_RECONNECT_MS, readFrame, reconnectDelay, socketUrlProblem, stepFor } from './socket-mode.js';
+import { ackFor, MAX_RECONNECT_MS, readFrame, reconnectDelay, socketUrlProblem, stepFor } from './socket-mode.js';
 
 describe("Slack's Socket Mode frames", () => {
   it('reads hello, disconnect and an envelope as Slack documents them', () => {
@@ -38,7 +38,7 @@ describe('what the client does with each frame', () => {
   it('is ready on hello, connects again at once when Slack asks, and after a long wait when it turned Socket Mode off', () => {
     expect(stepFor({ kind: 'hello', appId: 'A1', connections: 1 }, never)).toEqual({ do: 'ready', appId: 'A1' });
     expect(stepFor({ kind: 'disconnect', reason: 'warning' }, never)).toEqual({ do: 'reconnect', delayMs: 0, why: 'Slack asked for a new connection (warning)' });
-    expect(stepFor({ kind: 'disconnect', reason: 'link_disabled' }, never)).toMatchObject({ do: 'reconnect', delayMs: LINK_DISABLED_DELAY_MS, why: expect.stringContaining('link_disabled') });
+    expect(stepFor({ kind: 'disconnect', reason: 'link_disabled' }, never)).toEqual({ do: 'reconnect', delayMs: 300_000, why: "Slack turned Socket Mode off for the app (link_disabled): turn it on again on the app's Socket Mode page" });
   });
 
   it('ignores what it does not know', () => {

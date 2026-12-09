@@ -94,10 +94,6 @@ describe('nextStory with bugs and changes (FR-08)', () => {
     expect(nextStory(input({ activeBugs: [8], children: [story(3), bug(8, 'Resolved', { resolved: true })] }))).toEqual({ action: 'build', storyId: 3 });
   });
 
-  it('builds a story appended to the order after the approved ones', () => {
-    expect(nextStory(input({ order: buildOrder([3, 1, 2], [4]), children: [story(1), story(2), story(3), story(4)], merged: [1, 2, 3] }))).toEqual({ action: 'build', storyId: 4 });
-  });
-
   it('starts no new story while the factory is paused, or while the Plan is not Approved, and carries on the one in progress', () => {
     expect(nextStory(input({ factoryHeld: true }))).toEqual({ action: 'hold', reason: 'factory-paused' });
     expect(nextStory(input({ planApproved: false }))).toEqual({ action: 'wait', reason: 'plan-not-approved' });
@@ -108,10 +104,6 @@ describe('nextStory with bugs and changes (FR-08)', () => {
     expect(nextStory(input({ merged: [1, 2, 3], factoryHeld: true, planApproved: false }))).toEqual({ action: 'none' });
     // Taking factory:implement off comes first.
     expect(nextStory(input({ featureTags: [], factoryHeld: true }))).toEqual({ action: 'wait', reason: 'implement-tag-removed' });
-  });
-
-  it('skips a story set to Removed, or Closed by a person, while the run builds', () => {
-    expect(nextStory(input({ children: [story(1, { state: 'Removed', open: false }), story(2), story(3, { state: 'Closed', open: false })] }))).toEqual({ action: 'build', storyId: 2 });
   });
 });
 

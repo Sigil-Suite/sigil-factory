@@ -128,3 +128,29 @@ export const failedSteps = ({ client, project, builds }: AdoLiveContext): Check 
     return `run ${name}: ${read.total} failed ${read.total === 1 ? 'step' : 'steps'}; the first, "${first.step}" in job "${first.job}", with ${first.logTail.length} of ${first.logLines} log lines kept and ${first.errors.length} ${first.errors.length === 1 ? 'error' : 'errors'}`;
   },
 });
+
+export const failedStepCommand = ({ client, project, builds }: AdoLiveContext): Check => ({
+  id: 'failed-step-command',
+  service,
+  title: "A failed pipeline step's command is read from the head of its log, where its log shows it (bug 738)",
+  run: async () => {
+    const failed = await client.get<{ value: { id: number; buildNumber?: string }[] }>('build/builds', { project, query: { statusFilter: 'completed', resultFilter: 'failed', $top: 25, 'api-version': API } });
+    const seen: string[] = [];
+    for (const build of failed.value) {
+      const read = await builds.failedSteps(project, build.id, FAILED_STEP_LIMITS);
+      for (const step of read.steps) {
+        const name = `run ${build.buildNumber ?? build.id}, "${step.step}"`;
+        if (step.command === null) {
+          seen.push(`${name}: none shown`);
+          continue;
+        }
+        // What the factory reads must be the script, not the log's own lines around it.
+        if (/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /m.test(step.command) || /^(?:\[command\]|=+ Starting Command Output)/m.test(step.command) || /^Script contents:/m.test(step.command)) {
+          throw new Error(`${name}: the command read holds the log's own lines: ${JSON.stringify(step.command.slice(0, 200))}`);
+        }
+        return `${name}: ${JSON.stringify(step.command.split('\n')[0]!.slice(0, 120))}${step.command.includes('\n') ? ' and more lines' : ''}${seen.length > 0 ? `; before it, ${seen.join('; ')}` : ''}`;
+      }
+    }
+    throw new Skip(`no failed step among the ${failed.value.length} latest failed runs in ${project} shows its command in its log${seen.length > 0 ? ` (${seen.join('; ')})` : ''}`);
+  },
+});

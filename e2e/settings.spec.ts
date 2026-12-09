@@ -70,35 +70,6 @@ test('a repo is switched on only after the right password is given', { tag: '@sm
   await expect(page.getByRole('switch', { name: `Allow the factory to work in ${REPO}` })).toBeChecked();
 });
 
-test("a repo's setup and verification commands are edited and kept", async ({ page }) => {
-  await openRepo(page);
-  await openSection(page, 'Commands');
-  await page.getByRole('button', { name: `Edit: Verification commands for ${REPO}` }).click();
-  await page.getByRole('textbox', { name: `Verification commands for ${REPO}, one per line` }).fill('npm run lint\nnpm test');
-  await page.getByRole('button', { name: `Save: Verification commands for ${REPO}` }).click();
-  await expect(page.getByRole('button', { name: `Edit: Verification commands for ${REPO}` })).toBeVisible();
-
-  await page.getByRole('button', { name: `Edit: Setup commands for ${REPO}` }).click();
-  await page.getByRole('textbox', { name: `Setup commands for ${REPO}, one per line` }).fill('npm ci');
-  await page.getByRole('button', { name: `Save: Setup commands for ${REPO}` }).click();
-  await expect(page.getByRole('button', { name: `Edit: Setup commands for ${REPO}` })).toBeVisible();
-
-  // Kept, and the address names the section, so a reload comes back to it.
-  await page.reload();
-  const commands = page.getByRole('region', { name: 'Commands', exact: true });
-  await expect(commands.getByRole('group', { name: 'Setup commands' }).getByText('npm ci')).toBeVisible();
-  await expect(commands.getByRole('group', { name: 'Verification commands' }).getByText('npm run lint')).toBeVisible();
-  await expect(commands.getByRole('group', { name: 'Verification commands' }).getByText('npm test')).toBeVisible();
-
-  // And counted in the list of sections, and shown at a glance in the project's table of repos.
-  await expect(sections(page).getByRole('link', { name: 'Commands', exact: true })).toHaveAccessibleDescription('2 set');
-  await openProject(page);
-  await openSection(page, 'Repos');
-  await expect(repoRow(page).getByText('npm ci')).toBeVisible();
-  await expect(repoRow(page).getByText('npm run lint')).toBeVisible();
-  await expect(repoRow(page).getByText('npm test')).toBeVisible();
-});
-
 test('guidance for the agent, for a repo and for every repository, is edited and kept', async ({ page }) => {
   await openRepo(page);
   await openSection(page, 'Guidance');

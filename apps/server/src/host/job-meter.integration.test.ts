@@ -66,8 +66,8 @@ describe('the job meter', () => {
     await running(200, FACTORY, { self: 400, children: 220, rssKb: 450_000, cwd: workspace });
 
     const used = await job.stop();
-    // At most 400 000 + 100 000 + 300 000 kB at once; 400 ticks of its own and 220 of its children's.
-    expect(used).toEqual({ peakMemoryMb: Math.round(800_000 / 1024), cpuSeconds: 6.2 });
+    // At most 400 000 + 100 000 + 300 000 kB at once, 781.25 MB; 400 ticks of its own and 220 of its children's.
+    expect(used).toEqual({ peakMemoryMb: 781, cpuSeconds: 6.2 });
   });
 
   it('measures nothing for a job none of whose processes it saw', async () => {

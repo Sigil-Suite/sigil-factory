@@ -75,8 +75,8 @@ describe('what a job used', () => {
     let state = observe(NO_USAGE, [proc(200, 100, 0, 0, 300_000), proc(210, 200, 0, 0, 100_000)]);
     state = observe(state, [proc(200, 100, 0, 0, 350_000), proc(210, 200, 0, 0, 400_000), proc(220, 210, 0, 0, 300_000)]);
     state = observe(state, [proc(200, 100, 0, 0, 320_000)]);
-    // 350 000 + 400 000 + 300 000 kB.
-    expect(usageOf(state)?.peakMemoryMb).toBe(Math.round(1_050_000 / 1024));
+    // 350 000 + 400 000 + 300 000 kB: 1 050 000 kB, 1025.4 MB.
+    expect(usageOf(state)?.peakMemoryMb).toBe(1025);
     expect(membersOf(state)).toEqual(new Set(['200/1000', '210/1000', '220/1000']));
   });
 

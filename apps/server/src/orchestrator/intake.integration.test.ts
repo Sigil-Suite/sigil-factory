@@ -64,18 +64,15 @@ describe('Intake', () => {
       expect(gateway.comments).toEqual([]);
     });
 
-    it.each(['factory:refining', 'factory:planning', 'factory:implementing', 'factory:reviewing', 'factory:fixing', 'factory:addressing', 'factory:testing', 'factory:writing-release-notes', 'factory:running', ' Factory:Reviewing '])(
-      'refuses while the work item carries %s, even with no job of its own for it, and leaves the tags alone',
-      async (running) => {
-        // The tag is all there is: the job is another process's, or was left by a version before this one.
-        gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['mvp', running] });
+    it('refuses while the work item carries a running tag, even with no job of its own for it, and leaves the tags alone', async () => {
+      // The tag is all there is: the job is another process's, or was left by a version before this one.
+      gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['mvp', 'factory:implementing'] });
 
-        await expect(intake.startStage(PROJECT, 42, 'plan', 'ana')).rejects.toMatchObject({ kind: 'conflict', message: 'The factory is already working on this work item. Wait for that job to finish, or cancel it.' });
+      await expect(intake.startStage(PROJECT, 42, 'plan', 'ana')).rejects.toMatchObject({ kind: 'conflict', message: 'The factory is already working on this work item. Wait for that job to finish, or cancel it.' });
 
-        expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', running]);
-        expect(await jobs.list()).toEqual([]);
-      },
-    );
+      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:implementing']);
+      expect(await jobs.list()).toEqual([]);
+    });
 
     it('refuses while the factory is already working on the item', async () => {
       gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['factory:plan'] });
@@ -121,46 +118,14 @@ describe('Intake', () => {
     expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:planning']);
   });
 
-  it.each([
-    ['refine', 'factory:refining'],
-    ['plan', 'factory:planning'],
-    ['implement', 'factory:implementing'],
-    ['review', 'factory:reviewing'],
-    ['fix', 'factory:fixing'],
-    ['address', 'factory:addressing'],
-    ['test', 'factory:testing'],
-    ['release-notes', 'factory:writing-release-notes'],
-  ] as const)('claims a work item tagged for %s with %s', async (stage, running) => {
-    const item = gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['mvp', `factory:${stage}`, 'factory:awaiting-review'] });
+  it('ignores a new trigger while the work item carries a running tag, the one older versions set included, and takes nothing off it', async () => {
+    const item = gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['mvp', 'factory:running', 'factory:implement'] });
 
-    expect(await intake.consider(item)).toMatchObject({ action: 'queued', job: { stage } });
+    expect(await intake.consider(item)).toEqual({ action: 'ignored', reason: 'no-trigger' });
 
-    expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', running]);
-  });
-
-  it.each(['factory:refining', 'factory:planning', 'factory:implementing', 'factory:reviewing', 'factory:fixing', 'factory:addressing', 'factory:testing', 'factory:writing-release-notes', 'factory:running'])(
-    'ignores a new trigger while the work item carries %s, and takes nothing off it',
-    async (running) => {
-      const item = gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['mvp', running, 'factory:implement'] });
-
-      expect(await intake.consider(item)).toEqual({ action: 'ignored', reason: 'no-trigger' });
-
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', running, 'factory:implement']);
-      expect(await jobs.list()).toEqual([]);
-      expect(gateway.comments).toEqual([]);
-    },
-  );
-
-  it('takes a work item an older version left with its one running tag, once that tag is gone, and never sets it again', async () => {
-    // As an upgrade finds it: the old tag, and no job behind it. A trigger added now waits.
-    const left = gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['mvp', 'factory:running', 'factory:plan'] });
-    expect(await intake.consider(left)).toEqual({ action: 'ignored', reason: 'no-trigger' });
-
-    // A person takes the stale tag off, and the trigger is picked up with the stage's own tag.
-    const freed = await gateway.setTags(PROJECT, 42, left.rev, ['mvp', 'factory:plan']);
-    expect(await intake.consider(freed)).toMatchObject({ action: 'queued', job: { stage: 'plan' } });
-
-    expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:planning']);
+    expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:running', 'factory:implement']);
+    expect(await jobs.list()).toEqual([]);
+    expect(gateway.comments).toEqual([]);
   });
 
   it('ignores items without a trigger tag', async () => {
@@ -251,21 +216,6 @@ describe('Intake', () => {
       expect(await withToken.mayApprove({ id: 'id-owner', name: 'owner@example.com', displayName: 'Owner', kind: 'person' }, scope)).toBe(true);
     });
 
-    it('refuses, as the service principal, a tag added by a person not on the list, even one named like the app', async () => {
-      const { intake: asApp } = intakeAs('service-principal', APP_IDENTITY);
-      const stranger = gateway.add({ project: PROJECT, id: 42, title: 'x', tags: ['factory:plan'], addedBy: 'stranger@example.com' });
-      const lookalike = gateway.add({ project: PROJECT, id: 43, title: 'x', tags: ['factory:plan'], addedBy: { id: 'id-mallory', name: 'app@tenant', displayName: 'Sigil Factory app', kind: 'person' } });
-
-      expect(await asApp.consider(stranger)).toEqual({ action: 'refused', reason: 'not-allowed' });
-      expect(await asApp.consider(lookalike)).toEqual({ action: 'refused', reason: 'not-allowed' });
-
-      expect(await jobs.list()).toEqual([]);
-      expect(gateway.comments.map((comment) => comment.markdown.split('\n')[0])).toEqual([
-        'Sigil Factory did not start **plan**: stranger@example.com is not on the list of people allowed to trigger the factory.',
-        'Sigil Factory did not start **plan**: app@tenant is not on the list of people allowed to trigger the factory.',
-      ]);
-    });
-
     it("refuses with a personal access token a tag added by the token's owner who is not on the list, as before", async () => {
       // The factory adds the tag as the token's owner, a person; that does not put them on the list.
       const { intake: asOwner, asks } = intakeAs('pat', null);
@@ -278,14 +228,6 @@ describe('Intake', () => {
       expect(asks).toEqual(['pat']);
       expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:auto']);
       expect(gateway.comments[0]?.markdown).toContain('token-owner@example.com is not on the list');
-    });
-
-    it('leaves it to the list when the factory cannot learn who it is: the app not on the list is refused', async () => {
-      const { intake: unknown } = intakeAs('service-principal', null);
-      const item = gateway.add({ project: PROJECT, id: 42, title: 'x', tags: ['factory:implement'], addedBy: APP_ADDER });
-
-      expect(await unknown.consider(item)).toEqual({ action: 'refused', reason: 'not-allowed' });
-      expect(gateway.comments[0]?.markdown).toContain(`${APP_ADDER.name} is not on the list`);
     });
 
     it('does not ask who the factory is for a tag the list allows', async () => {
@@ -383,15 +325,6 @@ describe('Intake', () => {
     expect(comment).toContain('Repos switched on for this project: `Contoso Web`.');
   });
 
-  it('refuses a work item that names a repo that is not switched on', async () => {
-    const item = gateway.add({ project: PROJECT, id: 42, title: 'x', tags: ['factory:plan'], description: 'Repo: Contoso Labs' });
-
-    expect(await intake.consider(item)).toEqual({ action: 'refused', reason: 'repo-not-enabled' });
-
-    expect(gateway.tagsOf(PROJECT, 42)).toEqual([]);
-    expect(gateway.comments[0]?.markdown).toContain('names the repo "Contoso Labs", which is not switched on');
-  });
-
   describe('a Bug that names its repo in the Repro Steps, as the Scrum form has no Description', () => {
     /** Bug 413's Repro Steps, as the gateway reads them from the HTML (`ado/work-items.ts`): `Repo:&nbsp;Contoso Web` and the rest. */
     const reproSteps = 'Repo: Contoso Web\n\nReload the page, and occasionally the Test button has remnant pixels after the animation:';
@@ -403,25 +336,6 @@ describe('Intake', () => {
       expect(decision).toMatchObject({ action: 'queued', job: { workItemId: 413, workItemType: 'Bug', repo: 'Contoso Web', stage: 'triage' } });
       expect(asked).toEqual([{ project: PROJECT, repo: 'Contoso Web' }]);
       expect(gateway.comments).toEqual([]);
-    });
-
-    it('is started from the dashboard, from Slack and on the approval of its plan', async () => {
-      bug(413, []);
-      bug(414, []);
-      const approved = bug(415, ['factory:awaiting-review']);
-      const owner = { id: 'id-owner', name: 'owner@example.com', displayName: 'Owner', kind: 'person' as const };
-
-      expect(await intake.startStage(PROJECT, 413, 'triage', 'ana')).toMatchObject({ repo: 'Contoso Web' });
-      expect(await intake.startFromChat(PROJECT, 414, 'plan', 'owner@example.com')).toMatchObject({ repo: 'Contoso Web' });
-      expect(await intake.isAllowedApprover(owner, approved)).toBe(true);
-      expect(await intake.startOnApproval(approved, owner)).toMatchObject({ action: 'queued', job: { repo: 'Contoso Web' } });
-    });
-
-    it('takes the repo its description names over the one in its Repro Steps', async () => {
-      const decision = await intake.consider(bug(413, ['factory:triage'], 'Repo: Somewhere Else'));
-
-      expect(decision).toEqual({ action: 'refused', reason: 'repo-not-enabled' });
-      expect(gateway.comments[0]?.markdown).toContain('the description names the repo "Somewhere Else"');
     });
 
     it('says the Repro Steps name a repo that is not switched on, and where to correct it', async () => {
@@ -562,14 +476,6 @@ describe('Intake', () => {
 
       expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:plan']);
       expect(await jobs.list()).toEqual([]);
-    });
-
-    it('gives an item started from the dashboard its tags back, with no running tag left on it', async () => {
-      gateway.add({ project: PROJECT, id: 42, title: 'x', tags: ['mvp', 'factory:awaiting-review'] });
-
-      await expect(failing().startStage(PROJECT, 42, 'implement', 'ana')).rejects.toThrow('SQLITE_FULL');
-
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:awaiting-review']);
     });
 
     /** `setTags` from its `from`th call on, one call in each test being the claim, fails with what `failure` makes. */

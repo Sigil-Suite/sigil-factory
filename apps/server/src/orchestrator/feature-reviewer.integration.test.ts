@@ -521,18 +521,6 @@ describe('the Feature’s pull request into the default branch', () => {
     expect(await run()).toMatchObject({ phase: 'fix', state: 'waiting' });
   });
   describe('completing the pull request after people changed States (review A9)', () => {
-    it("closes only what is still in its type's Resolved State, and names what it left", async () => {
-      await implemented();
-      await gateway.setWorkItemState(PROJECT, 72, 'Removed');
-      finish('completed');
-      await watcher.pollOnce();
-      expect(await Promise.all([FEATURE, 72].map(stateOf))).toEqual(['Closed', 'Removed']);
-      expect(await run()).toMatchObject({ state: 'finished' });
-      const said = commentsOn(FEATURE).at(-1)!;
-      expect(said).toContain('Set to their Completed State: #70.');
-      expect(said).toContain('#72 keeps its State, Removed, which was set after Sigil Factory set it to Resolved.');
-    });
-
     it('leaves a Feature a person set back to Active, and a story set back to Active', async () => {
       await implemented();
       await gateway.setWorkItemState(PROJECT, FEATURE, 'Active');

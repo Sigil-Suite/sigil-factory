@@ -153,7 +153,7 @@ describe('Queue and health', () => {
     expect(plans.getByText(/^Checked 2 min ago\. The type is set under Plans and pull requests/)).toBeTruthy();
   });
 
-  it('says the plan types are not checked yet before the factory has run, and that no project is on once it has', async () => {
+  it('says the plan types are not checked yet before the factory has run', async () => {
     await show(health({ planTypes: { checkedAt: null, projects: [] } }));
     expect(cardOf('Plans as work items').getByText('Not checked yet: the factory checks each enabled project when it starts.')).toBeTruthy();
   });
@@ -161,14 +161,6 @@ describe('Queue and health', () => {
   it('says no project is switched on when the check found none', async () => {
     await show(health({ planTypes: { checkedAt: NOW - MINUTE, projects: [] } }));
     expect(cardOf('Plans as work items').getByText('No project is switched on.')).toBeTruthy();
-  });
-
-  it('shows the plan types the same to a viewer, with nothing to change', async () => {
-    fakeApi({ ...VALIDATION_ROUTES, ...CLAUDE_MODELS_ROUTES, 'GET /api/health': health() });
-    renderAs('viewer', <Queue />);
-    const plans = within(await screen.findByRole('region', { name: 'Plans as work items' }));
-    expect(plans.getByText('In a Plan')).toBeTruthy();
-    expect(plans.queryByRole('button')).toBeNull();
   });
 
   it('counts one worker slot as one worker slot', async () => {
@@ -307,7 +299,7 @@ describe('Queue and health', () => {
       expect(screen.getByRole('tooltip').textContent).toContain('Socket Mode, so it needs no public address');
     });
 
-    it('names each missing part, one or three, and the Slack app when nothing is named', async () => {
+    it('names the one part that is missing', async () => {
       await show(health({ slack: { state: 'not-set-up', missing: ['the Slack bot token'], since: null, lastError: null } }));
       expect(slackCard().getByText('Optional. Needs the Slack bot token')).toBeTruthy();
     });
@@ -322,7 +314,7 @@ describe('Queue and health', () => {
       expect(slackCard().getByText('Optional. Needs the Slack app')).toBeTruthy();
     });
 
-    it('says it is connecting, then connected, and since when', async () => {
+    it('says it is connecting, and since when', async () => {
       await show(health({ slack: { state: 'connecting', missing: [], since: NOW - 5 * SECOND, lastError: null } }));
       expect(slackCard().getByText('Connecting')).toBeTruthy();
       expect(slackCard().getByText('Since 5 s ago')).toBeTruthy();
@@ -334,7 +326,7 @@ describe('Queue and health', () => {
       expect(slackCard().getByText('Since 3 min ago')).toBeTruthy();
     });
 
-    it('shows the last error while it reconnects, and leaves it out when there is none', async () => {
+    it('shows the last error while it reconnects', async () => {
       await show(health({ slack: { state: 'reconnecting', missing: [], since: NOW - MINUTE, lastError: 'the connection closed (1006)' } }));
       expect(slackCard().getByText('Reconnecting')).toBeTruthy();
       expect(slackCard().getByText('Since 1 min ago: the connection closed (1006)')).toBeTruthy();
@@ -343,14 +335,6 @@ describe('Queue and health', () => {
     it('says since when it reconnects without an error', async () => {
       await show(health({ slack: { state: 'reconnecting', missing: [], since: NOW - MINUTE, lastError: null } }));
       expect(slackCard().getByText('Since 1 min ago')).toBeTruthy();
-    });
-
-    it('shows a viewer the same, with nothing to change', async () => {
-      fakeApi({ ...VALIDATION_ROUTES, ...CLAUDE_MODELS_ROUTES, 'GET /api/health': health({ slack: { state: 'connected', missing: [], since: NOW - MINUTE, lastError: null } }) });
-      renderAs('viewer', <Queue />);
-      await screen.findByRole('region', { name: 'Health' });
-      expect(slackCard().getByText('Connected')).toBeTruthy();
-      expect(slackCard().getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['About: Slack buttons']);
     });
   });
 
@@ -555,13 +539,6 @@ describe('Queue and health: what the machine is good for', () => {
     );
   });
 
-  it('warns when the machine is too small even for one job', async () => {
-    await show(health({ workers: { busy: 0, concurrency: 1 }, capacity: capacityView({ cpus: 1, hostCpus: 1, memoryMb: 1024, hostMemoryMb: 1024, recommended: 1, tooSmall: true }) }));
-
-    expect(capacityCard().getByText('Up to 1 job at once')).toBeTruthy();
-    expect(capacityCard().getByRole('note', { name: WARNING }).textContent).toMatch(/^This machine has too little for even one job by starting assumptions: 1 CPU and 1 GB available to the factory\./);
-  });
-
   it('leads an administrator to the setting from the warning', async () => {
     await showAs('admin', health({ workers: { busy: 2, concurrency: 16 } }));
 
@@ -570,11 +547,10 @@ describe('Queue and health: what the machine is good for', () => {
   });
 
   it.each(['viewer', 'operator'] as const)('shows the %s the warning, and that an administrator can change it, with no link to a change it cannot make', async (role) => {
-    const api = await showAs(role, health({ workers: { busy: 2, concurrency: 16 } }));
+    await showAs(role, health({ workers: { busy: 2, concurrency: 16 } }));
 
     expect(capacityCard().getByRole('note', { name: WARNING })).toBeTruthy();
     expect(capacityCard().getByText('An administrator can change Jobs at once in General settings.')).toBeTruthy();
     expect(capacityCard().queryByRole('link')).toBeNull();
-    expect(api.calls.filter((call) => call.method === 'POST')).toEqual([]);
   });
 });

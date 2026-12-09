@@ -25,6 +25,7 @@ describe('sensitive changes and the audit log', () => {
   let app: FastifyInstance;
   let cookie: string;
   let clock: number;
+  let secret: string;
 
   const get = (url: string) => app.inject({ method: 'GET', url, headers: { cookie } });
   const post = (url: string, payload: object = {}) => app.inject({ method: 'POST', url, payload, headers: { cookie, [CSRF_HEADER]: '1' } });
@@ -35,7 +36,7 @@ describe('sensitive changes and the audit log', () => {
     clock = Date.now();
     const masterKey = generateKey();
     accounts = new Accounts(handle.db, masterKey, () => clock, TEST_PASSWORD_COST);
-    const secret = (await accounts.create('ana', PASSWORD)).totpSecret;
+    secret = (await accounts.create('ana', PASSWORD)).totpSecret;
     settings = new SettingsRepository(handle.db);
     await settings.addRepo(PROJECT, 'Contoso Web');
     app = buildApp({ db: handle.db, logger: createLogger('silent'), credentials: new CredentialStore(handle.db, masterKey), accounts });
@@ -123,22 +124,11 @@ describe('sensitive changes and the audit log', () => {
     const newest = async () => (await get('/api/audit')).json().entries[0] as { action: string; target: string; detail?: unknown };
 
     // Each change, whether it asks for the password, and the entry it leaves: the action name, target and detail the per-setting route always recorded.
+    // The simple settings are taken through this path in simple-settings.integration.test.ts; these are the ones checked by hand.
     const cases: [overrides: object, asks: boolean, entry: { action: string; target: string; detail?: unknown }][] = [
       [{ allowAnyone: true }, true, { action: 'settings.allow-anyone', target: 'anyone may start jobs on', detail: { allowed: true } }],
       [{ allowAnyone: false }, false, { action: 'settings.allow-anyone', target: 'anyone may start jobs off', detail: { allowed: false } }],
       [{ allowedUsers: ['Owner@Example.com'] }, true, { action: 'settings.allow-user', target: 'owner@example.com' }],
-      [{ maxCostPerJobUsd: 5, dailyCostCapUsd: null }, false, { action: 'settings.limits', target: 'limits', detail: { maxCostPerJobUsd: 5, dailyCostCapUsd: null } }],
-      [{ planApproval: false }, true, { action: 'settings.plan-approval', target: 'plan approval off', detail: { required: false } }],
-      [{ planApproval: true }, false, { action: 'settings.plan-approval', target: 'plan approval on', detail: { required: true } }],
-      [{ planTasks: true }, true, { action: 'settings.plan-tasks', target: 'plan tasks on', detail: { enabled: true } }],
-      [{ planTasks: false }, false, { action: 'settings.plan-tasks', target: 'plan tasks off', detail: { enabled: false } }],
-      [{ autoReview: true }, true, { action: 'settings.auto-review', target: 'automatic review on', detail: { enabled: true } }],
-      [{ autoReview: false }, false, { action: 'settings.auto-review', target: 'automatic review off', detail: { enabled: false } }],
-      [{ autoAddress: true }, true, { action: 'settings.auto-address', target: 'automatic address on', detail: { enabled: true } }],
-      [{ autoAddress: false }, false, { action: 'settings.auto-address', target: 'automatic address off', detail: { enabled: false } }],
-      [{ prReviewer: 'required' }, false, { action: 'settings.pr-reviewer', target: 'pull request reviewer required', detail: { mode: 'required' } }],
-      [{ prOpenAs: 'ready' }, false, { action: 'settings.pr-open-as', target: 'pull requests opened ready for review', detail: { mode: 'ready' } }],
-      [{ prOpenAs: 'draft' }, false, { action: 'settings.pr-open-as', target: 'pull requests opened as drafts', detail: { mode: 'draft' } }],
       [{ models: { review: 'claude-sonnet-5-5' } }, false, { action: 'settings.model', target: 'review', detail: { model: 'claude-sonnet-5-5' } }],
       [{ models: { review: null } }, false, { action: 'settings.model', target: 'review', detail: { model: 'default' } }],
       [{ notifyEvents: { 'job-cancelled': true } }, false, { action: 'notifications.event', target: 'job-cancelled', detail: { enabled: true } }],
@@ -181,15 +171,6 @@ describe('sensitive changes and the audit log', () => {
         ['settings.allow-user', 'cy@example.com'],
       ]);
     });
-
-    it('refuses "inherit" for the whole factory, which has nothing above it, and changes nothing', async () => {
-      const before = await settings.factoryValues();
-      const refused = await factory({ prOpenAs: 'inherit' });
-
-      expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toEqual({ error: 'The whole factory is the top level, so there is nothing to inherit: give prOpenAs a value.' });
-      expect(await settings.factoryValues()).toEqual(before);
-    });
   });
 
   it('lets narrowing and routine changes through without the password', async () => {
@@ -200,12 +181,22 @@ describe('sensitive changes and the audit log', () => {
   });
 
   it('forgets the confirmation after a few minutes, and keeps it to the one session', async () => {
+    // The same person signed in a second time, half a minute on, for a code of its own.
+    clock += 30_000;
+    const again = await app.inject({ method: 'POST', url: '/api/auth/sign-in', payload: { username: 'ana', password: PASSWORD, code: totpCode(secret, totpStep(clock)) }, headers: { [CSRF_HEADER]: '1' } });
+    expect(again.statusCode).toBe(200);
+    const other = String(again.headers['set-cookie']).split(';')[0]!;
+    expect(other).not.toBe(cookie);
+
     await post('/api/auth/confirm', { password: PASSWORD });
     expect((await post('/api/settings/projects', { project: PROJECT, enabled: true })).statusCode).toBe(200);
+    // The first session confirmed; the second did not.
+    const fromOther = await app.inject({ method: 'POST', url: '/api/settings/repos', payload: { project: PROJECT, repo: 'Contoso Web', enabled: true }, headers: { cookie: other, [CSRF_HEADER]: '1' } });
+    expect(fromOther.statusCode).toBe(403);
+    expect((await post('/api/settings/repos', { project: PROJECT, repo: 'Contoso Web', enabled: true })).statusCode).toBe(200);
 
     clock += CONFIRMATION_MS + 1;
     expect((await post('/api/settings/repos', { project: PROJECT, repo: 'Contoso Web', enabled: true })).statusCode).toBe(403);
-    expect(await accounts.recentlyConfirmed('some-other-token')).toBe(false);
     expect(await accounts.recentlyConfirmed(undefined)).toBe(false);
   });
 

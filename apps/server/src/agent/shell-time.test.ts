@@ -2,20 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { STAGES } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
-import { OPEN_SHELL_STAGES } from './sandbox.js';
-import { SHELL_DEFAULT_MINUTES, shellTimeEnvironment, shellTimeLimits } from './shell-time.js';
+import { shellTimeEnvironment, shellTimeLimits } from './shell-time.js';
 
 describe('shellTimeLimits', () => {
   it('limits the stages that run any command they choose, and no other', () => {
-    for (const stage of STAGES) {
-      expect(shellTimeLimits(stage, 30) !== null, stage).toBe(OPEN_SHELL_STAGES.includes(stage));
-    }
-    expect(OPEN_SHELL_STAGES).toEqual(['implement', 'fix', 'address', 'test']);
+    expect(STAGES.filter((stage) => shellTimeLimits(stage, 30) !== null)).toEqual(['implement', 'fix', 'address', 'test']);
   });
 
-  it('gives a command with no time of its own the default, or the most when that is shorter', () => {
-    expect(shellTimeLimits('implement', 45)).toEqual({ defaultMinutes: SHELL_DEFAULT_MINUTES, maxMinutes: 45 });
-    expect(shellTimeLimits('fix', SHELL_DEFAULT_MINUTES)).toEqual({ defaultMinutes: SHELL_DEFAULT_MINUTES, maxMinutes: SHELL_DEFAULT_MINUTES });
+  it('gives a command with no time of its own 10 minutes, or the most when that is shorter', () => {
+    expect(shellTimeLimits('implement', 45)).toEqual({ defaultMinutes: 10, maxMinutes: 45 });
+    expect(shellTimeLimits('fix', 10)).toEqual({ defaultMinutes: 10, maxMinutes: 10 });
     expect(shellTimeLimits('test', 2)).toEqual({ defaultMinutes: 2, maxMinutes: 2 });
   });
 });

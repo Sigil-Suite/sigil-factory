@@ -8,9 +8,10 @@ import { catchUpTask } from './catch-up.js';
 import { mergeTask, type MergeDone } from './merge.js';
 import { dependencyTask, NO_DEPENDENCY_CHANGES, type DependencyReport } from './dependency-changes.js';
 import { earlierFindingsTask, type EarlierFinding } from './earlier-findings.js';
+import { changesCheckTask, FULL_REVIEW, type ReviewScope } from './review-scope.js';
 import { watchedTask, type WatchedHit } from './path-checks.js';
 import { planTask, type BuiltFrom } from './plan-items.js';
-import { addressPipelineTask } from './pipeline.js';
+import { addressPipelineTask, RUN_FAILED_STEPS } from './pipeline.js';
 import { threadWord } from './wording.js';
 
 /**
@@ -72,6 +73,8 @@ export interface TaskParts {
   dependencies?: DependencyReport;
   /** For a review: the findings of earlier reviews of the pull request whose threads are still open. */
   earlierFindings?: EarlierFinding[];
+  /** For a review: a full review, or a check of the changes since the last review, with that review's commit and answer (bug 739). A full review when left out. */
+  reviewScope?: ReviewScope;
   /** For the catch-up job of a Feature run: the Feature branch it merges the default branch into. */
   catchUp?: string;
   /** For implement: the plan's work item it builds from, when the work item has one. */
@@ -128,13 +131,14 @@ type DefusedParts = Omit<TaskParts, 'base' | 'kind' | 'rerun'>;
 const STARTS_FROM: Record<StageKind, (parts: DefusedParts) => string> = {
   read: () => '',
   write: ({ branch, resumed, plan }) => [resumed ? `\nThe branch \`${branch}\` already holds earlier work for this item. Continue from it.` : '', plan ? planTask(plan) : ''].join(''),
-  review: ({ branch, pullRequest, watched, dependencies, earlierFindings }) =>
+  review: ({ branch, pullRequest, watched, dependencies, earlierFindings, reviewScope }) =>
     pullRequest
       ? [
           `\nPull request ${pullRequest.id} merges the branch \`${branch}\`, which is checked out here, into \`${pullRequest.targetBranch}\`. See the change with \`git diff origin/${pullRequest.targetBranch}...HEAD\`.`,
           watchedTask(watched ?? []),
           dependencyTask(dependencies ?? NO_DEPENDENCY_CHANGES),
           earlierFindingsTask(earlierFindings ?? []),
+          changesCheckTask(reviewScope ?? FULL_REVIEW, pullRequest.targetBranch),
         ].join('')
       : '',
   fix: ({ branch, pullRequest, failure, merge, catchUp }) =>
@@ -148,6 +152,8 @@ const STARTS_FROM: Record<StageKind, (parts: DefusedParts) => string> = {
                 defuseBlocks(`Pipeline "${failure.build.pipeline}" run ${failure.build.number} failed (${failure.build.result}) for pull request ${pullRequest.id}, which merges the branch \`${branch}\`, checked out here, into \`${pullRequest.targetBranch}\`.`),
                 '',
                 untrustedBlock('pipeline_output', failure.log),
+                '',
+                RUN_FAILED_STEPS,
               ].join('\n')
             : '',
           mergeTask(merge, pullRequest, failure !== null),

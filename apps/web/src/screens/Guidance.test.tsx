@@ -124,6 +124,7 @@ describe('GuidanceEditor', () => {
     expect(screen.getByRole('status').textContent).toBe('');
     pending.resolve(refuse(403, 'Only an administrator can do this.'));
     await waitFor(() => expect(save().disabled).toBe(false));
+    expect(screen.getByRole('status').textContent).toBe('');
 
     await user.type(form().getByLabelText('Every stage'), ' Ever.');
     expect(screen.getByRole('status').textContent).toBe('');

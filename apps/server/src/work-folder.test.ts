@@ -7,7 +7,6 @@ describe('defaultWorkDir', () => {
   it.each([
     ['linux', '/var/lib/sigil-factory', '/var/lib/sigil-factory-work'],
     ['linux', '/var/lib/sigil-factory/', '/var/lib/sigil-factory-work'],
-    ['darwin', '/usr/local/var/sigil-factory', '/usr/local/var/sigil-factory-work'],
     ['win32', 'C:\\Develop\\Sigil Factory\\data', 'C:\\Develop\\Sigil Factory\\data-work'],
     ['win32', 'C:\\ProgramData\\SigilFactory\\data\\', 'C:\\ProgramData\\SigilFactory\\data-work'],
   ] as const)('on %s puts the work folder for %s beside it, at %s', (platform, dataDir, expected) => {

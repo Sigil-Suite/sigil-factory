@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildInfo, FailedBuildStep } from '../orchestrator/ports.js';
 import { isFactoryComment, stageResultComment } from './feedback.js';
-import { addressPipelineTask, CANCELLED_WAITING_FOR_PIPELINE, FAILED_LOG_CHARS, FAILED_STEP_LIMITS, FAILURE_FINDING_STEPS, failedStepsTask, HIDDEN_FAILURES_NOTE, logTailWithin, MAX_ISSUE_CHARS, MERGE_AFTER_PIPELINE_NOTE, MIN_COMMIT_PREFIX, PIPELINE_WAIT_MAX_MS, PIPELINE_WAIT_POLL_MS, pipelineFailureFinding, pipelineFound, pipelineResultPending, pipelineWaitMs, pipelineSeenNote, pipelineVerdict, pipelineWaitingFor, pipelineWaitStep, renderFailedSteps, runFailed, runIsForCommit, sameCommit, sameWaitingFor, stillRunningComment, UNMATCHED_RUN_NOTE, waitedFor, type ReviewPipeline } from './pipeline.js';
+import { addressPipelineTask, buildRefs, FAILED_LOG_CHARS, FAILURE_FINDING_STEPS, failedStepSection, failedStepThread, failedStepsTask, HIDDEN_FAILURES_NOTE, logTailWithin, MAX_ISSUE_CHARS, MERGE_AFTER_PIPELINE_NOTE, MIN_COMMIT_PREFIX, PIPELINE_WAIT_MAX_MS, PIPELINE_WAIT_POLL_MS, pipelineFailureFinding, pipelineFound, pipelineResultPending, pipelineWaitMs, pipelineSeenNote, pipelineVerdict, pipelineWaitingFor, pipelineWaitStep, renderFailedSteps, runFailed, runIsForCommit, sameCommit, sameWaitingFor, stillRunningComment, UNMATCHED_RUN_NOTE, waitedFor, type ReviewPipeline } from './pipeline.js';
 import { reviewedLead } from './review.js';
 import { taskMessage } from './task.js';
 import { stageComment, stageFooter } from './wording.js';
@@ -50,7 +50,7 @@ describe("the pull request's pipeline result, for a review", () => {
   });
 
   describe("the factory's own finding of a failed run", () => {
-    const failedStep = (step: string, job: string | null): FailedBuildStep => ({ step, job, errors: ['Bash exited with code 101.'], logTail: ['error: test failed'], logLines: 1 });
+    const failedStep = (step: string, job: string | null): FailedBuildStep => ({ step, job, errors: ['Bash exited with code 101.'], logTail: ['error: test failed'], logLines: 1, command: null });
 
     it('names the run and its failed steps, and leaves the logs to the address job', () => {
       const own = pipelineFailureFinding({ state: 'finished', build: FAILED, failed: { total: 2, steps: [failedStep('Unit tests', 'Desktop (Windows)'), failedStep('Clippy', null)] } });
@@ -243,7 +243,6 @@ describe("the pull request's pipeline result, for a review", () => {
       for (const build of [RUNNING, DONE, null]) {
         expect(pipelineWaitStep(build, 20_000, true, LIMITS)).toEqual({ action: 'cancelled' });
       }
-      expect(CANCELLED_WAITING_FOR_PIPELINE).toBe("The job was cancelled while it waited for the pull request's pipeline run to finish.");
     });
 
     describe('what the review is recorded as waiting for', () => {
@@ -321,8 +320,6 @@ describe("the pull request's pipeline result, for a review", () => {
           '_Sigil Factory review._',
         ].join('\n\n'),
       );
-      // Not a finding: no severity, so no address job or Feature run takes it for one.
-      expect(stillRunningComment({ state: 'unfinished', build: running, waitedMs: 600_000 }, 'Sigil Factory')).not.toContain('severity');
       expect(stillRunningComment({ state: 'unfinished', build: running }, 'Sigil Factory')).toBeNull();
       expect(stillRunningComment({ state: 'unfinished', build: running, waitedMs: 0 }, 'Sigil Factory')).toBeNull();
       expect(stillRunningComment({ state: 'stale', build: FAILED, commit: HEAD, waitedMs: 600_000 }, 'Sigil Factory')).toBeNull();
@@ -360,7 +357,7 @@ describe('pipelineVerdict', () => {
 });
 
 describe("a failed run's failed steps, for an address job (story 712)", () => {
-  const step = (overrides: Partial<FailedBuildStep> = {}): FailedBuildStep => ({ step: 'Unit tests', job: 'Desktop (Windows)', errors: ['Bash exited with code 101.'], logTail: ['test saves ... FAILED', 'error: test failed'], logLines: 2, ...overrides });
+  const step = (overrides: Partial<FailedBuildStep> = {}): FailedBuildStep => ({ step: 'Unit tests', job: 'Desktop (Windows)', errors: ['Bash exited with code 101.'], logTail: ['test saves ... FAILED', 'error: test failed'], logLines: 2, command: null, ...overrides });
 
   it('reads the steps of a finished run that failed, not of one that passed, is going, or was cancelled', () => {
     expect(runFailed(FAILED)).toBe(true);
@@ -368,10 +365,6 @@ describe("a failed run's failed steps, for an address job (story 712)", () => {
     expect(runFailed({ ...FAILED, finished: false, result: 'inProgress' })).toBe(false);
     expect(runFailed({ ...FAILED, result: 'canceled' })).toBe(false);
     expect(runFailed({ ...FAILED, result: 'Canceled' })).toBe(false);
-  });
-
-  it('asks for at most five steps and 150 lines of each log', () => {
-    expect(FAILED_STEP_LIMITS).toEqual({ steps: 5, lines: 150 });
   });
 
   describe('the end of a log within a number of characters', () => {
@@ -403,19 +396,25 @@ describe("a failed run's failed steps, for an address job (story 712)", () => {
   describe('rendering', () => {
     it('gives each step with its job, its errors and its whole log', () => {
       expect(renderFailedSteps({ total: 1, steps: [step()] })).toBe(
-        'Job "Desktop (Windows)", step "Unit tests": failed\nErrors:\n- Bash exited with code 101.\nIts log, all 2 lines:\ntest saves ... FAILED\nerror: test failed',
+        `Job "Desktop (Windows)", step "Unit tests": failed\nErrors:\n- Bash exited with code 101.\nIts log does not show its command: find the step by its name in the repo's pipeline definition.\nIts log, all 2 lines:\ntest saves ... FAILED\nerror: test failed`,
+      );
+    });
+
+    it('gives the command its log shows the step ran, to run before pushing (bug 738)', () => {
+      expect(renderFailedSteps({ total: 1, steps: [step({ errors: [], command: 'cargo test -p contoso-app --test e2e_web' })] })).toBe(
+        'Job "Desktop (Windows)", step "Unit tests": failed\nIts command, as its log shows it:\ncargo test -p contoso-app --test e2e_web\nIts log, all 2 lines:\ntest saves ... FAILED\nerror: test failed',
       );
     });
 
     it('says how much of a longer log it kept, and when the characters cut it short', () => {
-      expect(renderFailedSteps({ total: 1, steps: [step({ logLines: 358 })] })).toContain('The last 2 lines of its log of 358:\ntest saves');
+      expect(renderFailedSteps({ total: 1, steps: [step({ logLines: 358, command: null })] })).toContain('The last 2 lines of its log of 358:\ntest saves');
       const long = Array.from({ length: 150 }, () => 'z'.repeat(99));
 
       expect(renderFailedSteps({ total: 1, steps: [step({ logTail: long, logLines: 400 })] })).toContain(`The last 100 lines of its log of 400, shortened to ${FAILED_LOG_CHARS} characters:`);
     });
 
     it('names no job when Azure DevOps names none, and says when a step has no log and no errors', () => {
-      expect(renderFailedSteps({ total: 1, steps: [step({ job: null, errors: [], logTail: [], logLines: 0 })] })).toBe('Step "Unit tests": failed\nIt has no log.');
+      expect(renderFailedSteps({ total: 1, steps: [step({ job: null, errors: [], logTail: [], logLines: 0, command: null })] })).toBe(`Step "Unit tests": failed\nIts log does not show its command: find the step by its name in the repo's pipeline definition.\nIt has no log.`);
     });
 
     it('shortens a long error, and says how many failed steps are not shown', () => {
@@ -461,5 +460,45 @@ describe("a failed run's failed steps, for an address job (story 712)", () => {
       expect(task).toMatch(/^The latest pipeline run for pull request 7 failed on the commit checked out here\. Where a thread is about the failure, fix its cause/);
       expect(task).toContain('<failed_step_logs>');
     });
+  });
+});
+
+describe('whether a fix or an address ran the failed step before it pushed (bug 738)', () => {
+  it("reads the section of a fix's answer, up to the next section", () => {
+    const answer = [
+      '**Cause.** The window was too small.',
+      '',
+      '**Fix.** `tests/e2e_web.rs`: a larger window.',
+      '',
+      `**Failed pipeline step.** Could not run \`cargo test -p contoso-app --test e2e_web\`: no Chrome or ChromeDriver here.`,
+      'The three browser tests return at once without them.',
+      '',
+      '**For the reviewer.** Check the window size.',
+    ].join('\n');
+
+    expect(failedStepSection(answer)).toBe('Could not run `cargo test -p contoso-app --test e2e_web`: no Chrome or ChromeDriver here.\nThe three browser tests return at once without them.');
+  });
+
+  it('reads it as a heading or a numbered item too, keeping a bolded command inside it, and up to the end of the answer', () => {
+    expect(failedStepSection(`## Failed pipeline step\n\n**\`npm run test:browser\`**: 12 passed.\n`)).toBe('**`npm run test:browser`**: 12 passed.');
+    expect(failedStepSection(`3. **Failed pipeline step:** ran \`make test\`, passed.\n4. **Verification.** All green.`)).toBe('ran `make test`, passed.');
+  });
+
+  it('finds none in an answer without it, or with it empty', () => {
+    expect(failedStepSection('**Cause.** x\n\n**Verification.** npm test passed.')).toBeNull();
+    expect(failedStepSection(`**Failed pipeline step.**\n\n**Verification.** done`)).toBeNull();
+  });
+
+  it('posts what the job said, or that it said nothing, so that no push is taken for a tried fix', () => {
+    expect(failedStepThread('address', 'Ran `npm test`: passed.')).toBe(`**Failed pipeline step.** What the address job said of running the failed step's command here before it pushed:\n\nRan \`npm test\`: passed.`);
+    expect(failedStepThread('fix', null)).toBe(
+      `**Failed pipeline step.** The fix job did not say whether it ran the failed step's command here before it pushed, so only the next pipeline run will show whether its change fixes the step.`,
+    );
+  });
+});
+
+describe('buildRefs', () => {
+  it('looks for the run on the branch and on the merge ref', () => {
+    expect(buildRefs(BRANCH, 7)).toEqual(['refs/heads/factory/wi-42', 'refs/pull/7/merge']);
   });
 });

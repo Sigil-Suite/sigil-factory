@@ -31,8 +31,9 @@ describe('SignIn', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('sends what was typed and tells the app who signed in', async () => {
-    const api = fakeApi({ 'POST /api/auth/sign-in': { username: 'ana' } });
+  it('sends what was typed and tells the app who signed in, by the name the server gives', async () => {
+    // The server names the account as it is stored, which need not be as it was typed.
+    const api = fakeApi({ 'POST /api/auth/sign-in': { username: 'Ana' } });
     const user = setupUser();
     const { onSignedIn } = show();
 
@@ -40,7 +41,7 @@ describe('SignIn', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
     expect(api.sent('POST /api/auth/sign-in')).toEqual([{ method: 'POST', path: '/api/auth/sign-in', body: { username: 'ana', password: 'correct horse battery', code: '123456' } }]);
-    expect(onSignedIn).toHaveBeenCalledWith('ana');
+    expect(onSignedIn).toHaveBeenCalledWith('Ana');
   });
 
   it('says it is signing in while the server has not answered', async () => {

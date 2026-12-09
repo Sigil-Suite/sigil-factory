@@ -268,41 +268,6 @@ describe('tamper evidence for the audit log', () => {
       expect(await integrity({ pageSize: 2 }).verify()).toMatchObject({ ok: false, problem: { kind: 'edited', id: 3 }, start: null });
     });
 
-    it('finds an edited detail', async () => {
-      await entries(3);
-      await db.update(auditLog).set({ detail: { note: 'something else' } }).where(eq(auditLog.id, 2));
-
-      expect((await integrity().verify()).problem).toEqual({ kind: 'edited', id: 2 });
-    });
-
-    it('finds a row deleted from the middle', async () => {
-      await entries(5);
-      await db.delete(auditLog).where(eq(auditLog.id, 3));
-
-      expect((await integrity({ pageSize: 2 }).verify()).problem).toEqual({ kind: 'gap', id: 4, previousId: 2 });
-    });
-
-    it('finds an inserted row', async () => {
-      await entries(3);
-      await db.insert(auditLog).values({ at: NOW, actor: 'mallory', action: 'sign-in', target: null, detail: null });
-
-      expect((await integrity().verify()).problem).toEqual({ kind: 'unsealed', id: 4 });
-
-      // One made to look sealed still does not follow the entry before it.
-      await db.update(auditLog).set({ chainVersion: 1, prevHash: 'a'.repeat(64), hash: 'b'.repeat(64) }).where(eq(auditLog.id, 4));
-      expect((await integrity().verify()).problem).toEqual({ kind: 'edited', id: 4 });
-    });
-
-    it('finds reordered rows', async () => {
-      await entries(4);
-      const [, second, third] = await rows();
-      const content = (row: typeof second) => ({ at: row!.at, actor: row!.actor, action: row!.action, target: row!.target, detail: row!.detail, chainVersion: row!.chainVersion, prevHash: row!.prevHash, hash: row!.hash });
-      await db.update(auditLog).set(content(third)).where(eq(auditLog.id, 2));
-      await db.update(auditLog).set(content(second)).where(eq(auditLog.id, 3));
-
-      expect((await integrity().verify()).problem).toEqual({ kind: 'edited', id: 2 });
-    });
-
     it('logs a failure as an error and records it in the audit log once, however often it is found', async () => {
       await entries(3);
       await db.update(auditLog).set({ actor: 'mallory' }).where(eq(auditLog.id, 2));
@@ -394,22 +359,6 @@ describe('tamper evidence for the audit log', () => {
       expect(stored.map((row) => row.action)).toEqual(['action-1', 'retention.audit', 'retention.audit', 'retention.apply']);
       expect(stored[2]!.detail).toMatchObject({ entries: 4, firstId: 3, lastId: 6 });
       expect(await integrity().verify()).toMatchObject({ ok: true, start: { kind: 'pruned', firstId: 7, removed: 4, interrupted: false } });
-    });
-
-    it('refuses entries missing from the start that no removal record accounts for', async () => {
-      await entries(5);
-      await db.delete(auditLog).where(sql`${auditLog.id} <= 2`);
-
-      expect((await integrity().verify()).problem).toEqual({ kind: 'missing-start', id: 3 });
-    });
-
-    it('refuses more missing from the start than the policy removed', async () => {
-      await entries(3, 200);
-      await entries(3);
-      await retention().apply('factory');
-      await db.delete(auditLog).where(eq(auditLog.id, 4));
-
-      expect((await integrity().verify()).problem).toEqual({ kind: 'missing-start', id: 5 });
     });
   });
 

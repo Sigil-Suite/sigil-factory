@@ -17,7 +17,7 @@ describe('OverridesEditor', () => {
       const list = section('Models').getByLabelText('Plan: A model ID').getAttribute('list');
       // The box offers the models of the section's own list.
       expect(document.querySelectorAll(`datalist[id="${list}"]`)).toHaveLength(1);
-      expect(document.querySelector(`datalist[id="${list}"]`)!.querySelectorAll('option').length).toBeGreaterThan(0);
+      expect([...document.querySelector(`datalist[id="${list}"]`)!.querySelectorAll('option')].map((option) => option.value)).toEqual(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
       expect(screen.getByRole('region', { name: 'Models' }).querySelector(`datalist[id="${list}"]`)).not.toBeNull();
     });
 

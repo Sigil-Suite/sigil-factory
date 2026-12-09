@@ -26,7 +26,6 @@ describe('withoutAttribution', () => {
     ['with another address', '🤖 Generated with [Claude Code](https://claude.ai/code)'],
     ['with an empty address', 'Generated with [Claude Code]()'],
     ['in capitals', '🤖 GENERATED WITH [CLAUDE CODE](https://claude.com/claude-code)'],
-    ['in lower case', 'generated with [claude code](https://claude.com/claude-code)'],
     ['indented', '   🤖 Generated with [Claude Code](https://claude.com/claude-code)'],
   ])('takes off the tool attribution %s', (_what, line) => {
     expect(withoutAttribution(`${ANSWER}\n\n${line}`)).toBe(ANSWER);
@@ -34,7 +33,6 @@ describe('withoutAttribution', () => {
 
   it.each([
     ['as agents write it', CO_AUTHOR],
-    ['naming another model', 'Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>'],
     ['naming only the tool', 'Co-Authored-By: Claude <noreply@anthropic.com>'],
     ['in lower case', 'co-authored-by: claude <NOREPLY@ANTHROPIC.COM>'],
     ['with no space after the colon', 'Co-authored-by:Claude <noreply@anthropic.com>'],

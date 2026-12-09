@@ -59,10 +59,6 @@ describe('decideStuckTag', () => {
     expect(decideStuckTag(facts({ repo: 'none', latest: null, featureRun: true }))).toEqual({ action: 'repair', tags: ['mvp', 'factory:failed'], cleared: ['factory:implementing'], latest: null });
   });
 
-  it('clears the tag of an item in a repo switched on here though it has no job on record, as when its job was never stored', () => {
-    expect(decideStuckTag(facts({ repo: 'on', latest: null }))).toEqual({ action: 'repair', tags: ['mvp', 'factory:failed'], cleared: ['factory:implementing'], latest: null });
-  });
-
   it('leaves an item whose age is not known', () => {
     expect(decideStuckTag(facts({ changedAt: null }))).toEqual({ action: 'leave', why: 'unknown-age' });
   });

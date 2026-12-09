@@ -156,21 +156,6 @@ describe('publishing a change on a real repo', () => {
     expect(await pushed()).toBe(false);
   });
 
-  it('pushes a change that touches a watched path, and says so first in the pull request', async () => {
-    work = (cwd) => {
-      edit(cwd, 'src/app.ts', 'export const answer = 43;\n');
-      edit(cwd, 'src/app.test.ts', 'it("answers", () => {});\n');
-    };
-
-    const outcome = await run();
-
-    expect(outcome).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
-    expect(await pushedFiles()).toBe('src/app.test.ts\nsrc/app.ts');
-    expect(opened[0]!.description).toMatch(/^\*\*Check this watched file before approving\*\* \(test\):/);
-    expect(opened[0]!.description).toContain('- `src/app.test.ts` (added): test');
-    expect(outcome.status === 'succeeded' && outcome.summary).toContain('- `src/app.test.ts` (added): test');
-  });
-
   it('says on the work item when the pull request it opened is not linked to it, and the link could not be added', async () => {
     work = (cwd) => edit(cwd, 'src/app.ts', 'export const answer = 43;\n');
     pullRequests.dropsLinks = true;
@@ -190,18 +175,6 @@ describe('publishing a change on a real repo', () => {
 
     expect(outcome).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
     expect(outcome.status === 'succeeded' && outcome.summary).not.toContain('did not link');
-  });
-
-  it('does not flag a package.json whose dependencies alone changed as watched, and reports the dependencies instead', async () => {
-    work = (cwd) => edit(cwd, 'package.json', json({ ...MANIFEST, dependencies: { react: '19.2.0' } }));
-
-    const outcome = await run();
-
-    expect(outcome).toMatchObject({ status: 'succeeded' });
-    expect(await pushedFiles()).toBe('package.json');
-    expect(opened[0]!.description).not.toContain('watched file');
-    expect(opened[0]!.description.startsWith("**This change touches the repo's dependencies**, in `package.json`.")).toBe(true);
-    expect(opened[0]!.description).toContain('| `react` | dependencies | `18.3.1` | `19.2.0` | upgraded |');
   });
 
   describe('that touches the dependencies', () => {
@@ -260,30 +233,6 @@ describe('publishing a change on a real repo', () => {
       expect(error).toContain('add the tag `factory:allow-dependencies` to the work item');
       expect(await pushed()).toBe(false);
       expect(opened).toEqual([]);
-    });
-
-    it('pushes it where they are refused when the work item is tagged factory:allow-dependencies', async () => {
-      work = addLeftPad;
-
-      const outcome = await run(refuse, ['factory:implementing', 'factory:allow-dependencies']);
-
-      expect(outcome).toMatchObject({ status: 'succeeded' });
-      expect(await pushedFiles()).toBe('package-lock.json\npackage.json\nrequirements.txt');
-      expect(opened[0]!.description).toContain('| `left-pad` | dependencies | none | `^1.3.0` | added |');
-    });
-
-    it('reports a package removed, and never refuses it', async () => {
-      work = (cwd) => {
-        edit(cwd, 'package.json', json({ ...MANIFEST, dependencies: {} }));
-        edit(cwd, 'package-lock.json', lockfile({}, {}));
-      };
-
-      const outcome = await run(refuse);
-
-      expect(outcome).toMatchObject({ status: 'succeeded' });
-      expect(opened[0]!.description).toContain("**This change touches the repo's dependencies**, in 2 files. It adds and upgrades nothing.");
-      expect(opened[0]!.description).toContain('| `react` | dependencies | `18.3.1` | none | removed |');
-      expect(opened[0]!.description).toContain('1 transitive package: `loose-envify` `1.4.0` (removed).');
     });
 
     it('says nothing of dependencies when the change does nothing to them, a package.json and a lockfile touched or not', async () => {

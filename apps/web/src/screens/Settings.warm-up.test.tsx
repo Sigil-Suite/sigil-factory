@@ -2,7 +2,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { ROLE_REFUSALS, type WarmCacheView, type WarmUp, type WarmUpRunView } from '@sigil-factory/shared';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { aboutText, refuse } from '../testing.js';
 import { button, post, posts, project, region, repo, sections, settings, showRepo } from './Settings.testing.js';
@@ -214,8 +214,9 @@ describe('Settings', () => {
       await user.click(button('Remove the warm caches of sandbox-api now'));
 
       expect(api.sent('POST /api/warm-caches/remove')).toEqual(post('/api/warm-caches/remove', { project: 'Sandbox', repo: 'sandbox-api' }));
-      await screen.findByText('rustc -V');
-      expect(screen.queryByRole('region', { name: 'Warm caches of sandbox-api' })).toBeNull();
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Warm caches of sandbox-api' })).toBeNull());
+      // The rest of the repo's warm-up is still shown.
+      expect(screen.getByText('rustc -V')).toBeTruthy();
     });
 
     it('sends nothing when removing is cancelled, and shows why the server refused', async () => {

@@ -64,10 +64,6 @@ describe('readBuildOrder', () => {
     expect(withStuck('skip; retries: 1')).toMatchObject({ ok: true, stuck: { action: 'skip', retries: 1 } });
   });
 
-  it('says there is no Build order', () => {
-    expect(problemsOf('## Summary\n\nNothing else.')).toEqual([expect.stringMatching(/^The Plan has no "## Build order" heading\./)]);
-  });
-
   it('says there are two Build orders, or one that lists no story', () => {
     expect(problemsOf('## Build order\n1. #671\n## Build order\n1. #672')).toEqual(['The Plan has 2 "## Build order" headings; it must have one.']);
     expect(problemsOf('## Build order\n\nTo be decided.\n')).toEqual([expect.stringMatching(/^The Build order lists no story\./)]);
@@ -116,7 +112,7 @@ describe('readBuildOrder', () => {
   });
 
   it('reports the stuck section beside a missing Build order', () => {
-    expect(problemsOf('## If a story gets stuck\nmaybe')).toHaveLength(2);
+    expect(problemsOf('## If a story gets stuck\nmaybe')).toEqual([expect.stringMatching(/^The Plan has no "## Build order" heading\./), expect.stringMatching(/^The "If a story gets stuck" section cannot be read: "maybe"\./)]);
   });
 
   it('closes a code block only with a fence like the one that opened it', () => {

@@ -11,7 +11,6 @@ import {
   referenceFieldProblem,
   referenceRunHref,
   SUITE_JOBS_PARAM,
-  SUITE_JOBS_SHOWN,
   suiteJobsShown,
 } from './reference-suite.js';
 
@@ -25,9 +24,9 @@ describe('isReferenceSuiteJob', () => {
 });
 
 describe('the Jobs list filter', () => {
-  it("shows the suite's jobs only when asked for by its one value", () => {
+  it("shows the suite's jobs only when asked for by its one value, as in #/jobs?suite=shown", () => {
     expect(SUITE_JOBS_PARAM).toBe('suite');
-    expect(suiteJobsShown(SUITE_JOBS_SHOWN)).toBe(true);
+    expect(suiteJobsShown('shown')).toBe(true);
     expect(suiteJobsShown('true')).toBe(false);
     expect(suiteJobsShown(null)).toBe(false);
     expect(suiteJobsShown(undefined)).toBe(false);

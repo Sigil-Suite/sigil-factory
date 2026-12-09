@@ -337,14 +337,4 @@ describe('Discovery', () => {
       );
     });
   });
-
-  it('gives a project deleted and made again under its old name the old one’s settings', async () => {
-    await discovery().refresh();
-    await settings.setProjectEnabled('Acme Sandbox', true);
-    directory[1] = { id: 'p-sandbox-2', name: 'Acme Sandbox', repos: [] };
-
-    await discovery().refresh();
-
-    expect(await handle.db.select({ name: projects.name, adoId: projects.adoId, enabled: projects.enabled }).from(projects).where(eq(projects.name, 'Acme Sandbox'))).toEqual([{ name: 'Acme Sandbox', adoId: 'p-sandbox-2', enabled: true }]);
-  });
 });

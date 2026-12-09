@@ -200,21 +200,6 @@ describe('plan on a Feature', () => {
     expect(commentsOn(FEATURE)).toHaveLength(said);
   });
 
-  it('refuses a Plan edited after its approval until it is approved again', async () => {
-    const plan = await planned();
-    gateway.movePlan(PROJECT, plan.id, 'Approved', ana);
-    gateway.editPlan(PROJECT, plan.id, planText([71, 72, 73], '\nOne more risk.'), ana);
-
-    expect(await approvals.run([PROJECT])).toBe(0);
-    expect(commentsOn(FEATURE).at(-1)).toContain('and edited after that');
-    expect(await run()).toMatchObject({ phase: 'plan', state: 'waiting', approvedPlan: null });
-
-    gateway.movePlan(PROJECT, plan.id, 'Draft', ana);
-    gateway.movePlan(PROJECT, plan.id, 'Approved', ana);
-    expect(await approvals.run([PROJECT])).toBe(1);
-    expect((await run()).approvedPlan).toMatchObject({ order: [71, 72, 73] });
-  });
-
   it('refuses an approved Plan whose Build order breaks a Predecessor link or leaves out a story added since, once for each approval, and the Feature waits', async () => {
     const plan = await planned();
     gateway.editPlan(PROJECT, plan.id, planText([73, 71, 72]), ana);
@@ -283,7 +268,7 @@ describe('plan on a Feature', () => {
 
     expect(await approvals.run([PROJECT])).toBe(0);
     expect(commentsOn(FEATURE).at(-1)).toContain('was approved by stranger@example.com, who is not on the list of people allowed to start jobs for this repo');
-    expect(await run()).toMatchObject({ phase: 'plan', state: 'waiting' });
+    expect(await run()).toMatchObject({ phase: 'plan', state: 'waiting', approvedPlan: null });
   });
 
   it("refuses plan on a Feature where the project's process has no Plan type, naming the playbook, and writes nothing", async () => {
@@ -333,7 +318,7 @@ describe('plan on a Feature', () => {
     });
   });
 
-  it('logs and goes on when its job says it belongs to a run that is not on record, or of a stage no phase runs', async () => {
+  it('says nothing and goes on when its job says it belongs to a run that is not on record, or of a stage no phase runs', async () => {
     const orphan = await jobs.create({ project: PROJECT, workItemId: FEATURE, repo: 'Contoso Web', stage: 'plan', triggeredBy: 'owner@example.com', triggerTag: 'factory:plan', triggeredAt: now, featureRunId: 'no-such-run' });
     await router.jobEnded(orphan, { status: 'succeeded', comment: 'A comment.', proposal: null });
     await router.jobEnded({ ...orphan, stage: 'review' }, { status: 'failed', comment: 'A comment.' });

@@ -30,6 +30,8 @@ Use Markdown. Start with one line saying how many threads you changed code for, 
 
 The factory posts each entry, without its heading, as a reply in its thread, and resolves a thread marked `changed` once your change is pushed. So write each entry for the reviewer who wrote the comment, to be read on its own, and give every thread an entry of its own. Use `changed` only when you changed code for that thread: a thread you answered or disagreed with is `answered`, and stays open for the reviewer.
 
+When the task message gives the pull request's failed pipeline run, add a section that starts with **Failed pipeline step.** after the thread entries: each failed step's command you ran here before finishing and its result, or that you could not run it and why. The factory posts this section on the pull request.
+
 End with **Verification**: the commands you ran and their results, and anything you could not run. For a command that could not run because the sandbox refused it a host, name the host it needed.
 
 Start with the line that counts the threads: do not describe what you read or did before it. Keep each entry to what its reviewer needs.

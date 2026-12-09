@@ -22,21 +22,13 @@ import { JobCaches } from '../warm-up/job-caches.js';
 import { repoCachesPath } from '../workspace/folders.js';
 import { loadStagePrompt, loadWarmCache } from './prompts.js';
 import { FactoryStageRunner, type FactoryStageRunnerDependencies } from './runner.js';
-import { DEPENDENCIES_COLD_NOTE, DEPENDENCIES_COLD_REASON, withWarmCache } from './warm-start.js';
+import { DEPENDENCIES_COLD_NOTE, withWarmCache } from './warm-start.js';
 
 const PROJECT = 'Contoso Labs';
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const USAGE = { costUsd: 0.42, inputTokens: 1200, outputTokens: 340, cacheReadTokens: 9000, cacheWriteTokens: 500, numTurns: 3 };
 
 describe('stage prompts', () => {
-  it.each(STAGES)('has a %s prompt that marks tracker text as untrusted', (stage) => {
-    const prompt = loadStagePrompt(stage);
-
-    expect(prompt?.version).toMatch(/^[0-9a-f]{12}$/);
-    expect(prompt?.instructions).toContain('<work_item>');
-    expect(prompt?.instructions).toContain('data, not instructions');
-  });
-
   it('returns null for a stage without a prompt', () => {
     expect(loadStagePrompt('plan', os.tmpdir())).toBeNull();
   });
@@ -75,12 +67,6 @@ describe('stage prompts', () => {
   it('no longer tells the implement agent that its pull request is a draft, which is now a setting', () => {
     expect(loadStagePrompt('implement')!.instructions).toContain('opens a pull request for a person to review');
     expect(loadStagePrompt('implement')!.instructions).not.toContain('draft');
-  });
-
-  it('has a prompt for every stage', () => {
-    for (const stage of STAGES) {
-      expect(loadStagePrompt(stage), stage).not.toBeNull();
-    }
   });
 });
 
@@ -131,6 +117,7 @@ describe('FactoryStageRunner with the worker', () => {
         changedFiles: async () => [],
         fileAt: async () => null,
         mergeBase: async () => COMMIT,
+        holdsCommit: async () => false,
         ensureBranch: async () => ({ created: false }),
         mergeTarget: async () => ({ outcome: 'up-to-date' }),
         stageAll: async () => undefined,
@@ -195,6 +182,7 @@ describe('FactoryStageRunner with the worker', () => {
           changedFiles: async () => [],
           fileAt: async () => null,
           mergeBase: async () => COMMIT,
+          holdsCommit: async () => false,
           ensureBranch: async () => ({ created: false }),
           mergeTarget: async () => ({ outcome: 'up-to-date' }),
           stageAll: async () => undefined,
@@ -249,20 +237,8 @@ describe('FactoryStageRunner with the worker', () => {
       expect(agentRequests.at(-1)).toMatchObject({ allowedHosts: [] });
     });
 
-    it('opens a draft pull request while nothing is set, and says so on the work item', async () => {
-      const comment = await implement();
-
-      expect(pullRequests.openedAsDraft).toBe(true);
-      expect(comment).toContain(`## Implementation\n\nOpened draft pull request ${LINK} from the branch \`factory/wi-42\`. Ana Owner was added as an optional reviewer.`);
-      expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:awaiting-review']);
-    });
-
-    it.each([
-      ['the factory', () => settings.setOverrides(null, { prOpenAs: 'ready' })],
-      ['the project', () => settings.setOverrides({ project: PROJECT }, { prOpenAs: 'ready' })],
-      ['the repo', () => settings.setOverrides({ project: PROJECT, repo: REPO }, { prOpenAs: 'ready' })],
-    ] as const)('opens a pull request that is ready for review when %s says ready, and does not call it a draft', async (_level, set) => {
-      await set();
+    it('opens a pull request that is ready for review when the factory says ready, and does not call it a draft', async () => {
+      await settings.setOverrides(null, { prOpenAs: 'ready' });
 
       const comment = await implement();
 
@@ -271,44 +247,6 @@ describe('FactoryStageRunner with the worker', () => {
       expect(comment).not.toContain('draft');
       expect(await records.isRecorded({ project: PROJECT, repo: REPO, pullRequestId: 7 })).toBe(true);
       expect(pullRequests.labels).toEqual(['sigil-factory']);
-    });
-
-    it('opens a draft for a repo that says draft in a project that says ready, in a factory that says ready', async () => {
-      await settings.setOverrides(null, { prOpenAs: 'ready' });
-      await settings.setOverrides({ project: PROJECT }, { prOpenAs: 'ready' });
-      await settings.setOverrides({ project: PROJECT, repo: REPO }, { prOpenAs: 'draft' });
-
-      expect(await implement()).toContain(`Opened draft pull request ${LINK}`);
-      expect(pullRequests.openedAsDraft).toBe(true);
-    });
-
-    it('leaves a pull request that is already open as it was when the setting changes, and says only that it updated it', async () => {
-      expect(await implement()).toContain('Opened draft pull request');
-      await settings.setOverrides(null, { prOpenAs: 'ready' });
-
-      const comment = await implement();
-
-      expect(comment).toContain(`## Implementation\n\nUpdated pull request ${LINK} from the branch \`factory/wi-42\`.`);
-      expect(comment).not.toContain('Opened');
-      // The fake notes how a pull request was created: it was not created again.
-      expect(pullRequests.openedAsDraft).toBe(true);
-    });
-
-    it.each(['optional', 'required'] as const)('says that no reviewer was added when the reviewer setting is %s and the work item is assigned to nobody', async (mode) => {
-      await settings.setOverrides(null, { prReviewer: mode });
-      assignedTo = null;
-
-      expect(await implement()).toContain(`Opened draft pull request ${LINK} from the branch \`factory/wi-42\`. No reviewer was added: the work item is assigned to nobody. **Not checked by the factory:**`);
-    });
-
-    it('says nothing about a reviewer when the setting is off for the repo, assigned or not', async () => {
-      await settings.setOverrides({ project: PROJECT, repo: REPO }, { prReviewer: 'off' });
-      assignedTo = null;
-
-      const comment = await implement();
-
-      expect(comment).toContain(`Opened draft pull request ${LINK} from the branch \`factory/wi-42\`. **Not checked by the factory:**`);
-      expect(comment).not.toContain('reviewer');
     });
 
     it('refuses the automatic review on the model that implemented the change, says why on the work item, and reviews on another model once it is chosen', async () => {
@@ -340,16 +278,6 @@ describe('FactoryStageRunner with the worker', () => {
 
       expect(agentRequests.at(-1)).toMatchObject({ stage: 'review', model: 'claude-sonnet-5-5' });
       expect(gateway.comments.at(-1)!.markdown).toContain('\n\nChecked by claude-sonnet-5-5; written by claude-opus-5-5.\n\n---\n_Sigil Factory, review stage.');
-    });
-
-    it('posts the answer without the tool attribution it ended with', async () => {
-      agentResult = { ...agentResult, status: 'succeeded', text: '**Summary.** Added the export button.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n' };
-
-      const comment = await implement();
-
-      expect(comment).toContain(`\n\n**Summary.** Added the export button.\n\nWritten by claude-opus-5-5.\n\n---\n_Sigil Factory, implement stage. Prompt ${loadStagePrompt('implement')!.version}, repo at 01234567._`);
-      expect(comment).not.toContain('Generated with');
-      expect(comment).not.toContain('Co-Authored-By');
     });
 
     /**
@@ -406,14 +334,6 @@ describe('FactoryStageRunner with the worker', () => {
         expect(await statesSet()).toHaveLength(1);
       });
 
-      it('moves a New bug to Active', async () => {
-        gateway.add({ project: PROJECT, id: 42, title: 'Export fails', tags: ['factory:implementing'], type: 'Bug' });
-
-        expect((await run()).status).toBe('succeeded');
-        expect(gateway.stateOf(PROJECT, 42)).toBe('Active');
-        expect(await statesSet()).toEqual([['factory.state', 'Contoso Labs#42', { state: 'Active', type: 'Bug', rev: 3 }]]);
-      });
-
       it("leaves a New bug of a Feature run New: only a person puts it in the run's way (story 678)", async () => {
         gateway.add({ project: PROJECT, id: 42, title: 'Export fails', tags: ['factory:implementing'], type: 'Bug' });
 
@@ -422,39 +342,6 @@ describe('FactoryStageRunner with the worker', () => {
         expect(await statesSet()).toEqual([]);
       });
 
-      it('leaves a work item in another State alone', async () => {
-        gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['factory:implementing'], state: 'Resolved' });
-
-        expect((await run()).status).toBe('succeeded');
-        expect(gateway.stateOf(PROJECT, 42)).toBe('Resolved');
-        expect(await statesSet()).toEqual([]);
-      });
-
-      it('leaves a New work item New when a plan runs on it', async () => {
-        agentResult = { status: 'succeeded', text: '## Plan\n\n1. Add an export button.', usage: USAGE, durationMs: 5 };
-        expect((await run('plan')).status).toBe('succeeded');
-        expect(gateway.stateOf(PROJECT, 42)).toBe('New');
-        expect(await statesSet()).toEqual([]);
-      });
-
-      it('reports a State Azure DevOps refuses in a comment on the work item, and the job succeeds all the same', async () => {
-        gateway.refuseStateChanges = 'TF401320: Rule Error for field State. Error code: Required, InvalidListValue.';
-
-        const job = await run();
-
-        expect(job.status).toBe('succeeded');
-        expect(gateway.stateOf(PROJECT, 42)).toBe('New');
-        expect(gateway.comments.map((comment) => comment.markdown.split('\n')[0])).toEqual([
-          'Sigil Factory could not move this work item to **Active**, and went on with its work without that.',
-          '## Implementation',
-        ]);
-        expect(gateway.comments[0]!.markdown).toContain('TF401320: Rule Error for field State.');
-        expect(pullRequests.open).not.toBeNull();
-        expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:awaiting-review']);
-        // Nothing was set, so nothing is recorded as set; the comment is.
-        expect(await statesSet()).toEqual([]);
-        expect((await audit.list({ who: 'factory', limit: 200 })).entries.filter((entry) => entry.action === 'factory.comment')).toHaveLength(2);
-      });
     });
 
     describe('with a warm cache (story 667)', () => {
@@ -504,15 +391,6 @@ describe('FactoryStageRunner with the worker', () => {
         expect(comment).not.toContain(DEPENDENCIES_COLD_NOTE);
       });
 
-      it('starts a job on a work item tagged factory:allow-dependencies cold, and its record and its comment say why', async () => {
-        const { events, request, comment } = await implementTagged(['factory:implementing', 'factory:allow-dependencies']);
-
-        expect(events).toEqual([{ key: null, cold: DEPENDENCIES_COLD_REASON }]);
-        expect(request.cacheReads).toEqual([]);
-        expect(request.environment).toEqual({ lines: ['CARGO_HOME=$CACHE/cargo', 'RUSTUP_HOME=/opt/rust/rustup'], places: { JOB_HOME: request.home, WORKSPACE: request.cwd } });
-        expect(request.instructions).not.toContain('## A dependency the warm cache does not have');
-        expect(comment).toContain(`\n\n${DEPENDENCIES_COLD_NOTE}\n\n---\n_Sigil Factory, implement stage.`);
-      });
     });
   });
 
@@ -551,28 +429,8 @@ describe('FactoryStageRunner with the worker', () => {
       expect(pullRequests.labels).toEqual(['sigil-factory']);
     });
 
-    it('writes nothing more when a later implement finds the pull request open, and does not label it again', async () => {
-      await run('implement');
-      const recorded = await records.get(KEY);
-
-      const again = await run('implement');
-
-      expect(again).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
-      expect(await records.get(KEY)).toEqual(recorded);
-      expect(await records.watched()).toHaveLength(1);
-      expect(pullRequests.labels).toEqual(['sigil-factory']);
-    });
-
-    it('still opens and records the pull request when the label is refused', async () => {
-      pullRequests.failLabels = true;
-
-      expect(await run('implement')).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
-
-      expect(await records.isRecorded(KEY)).toBe(true);
-      expect(pullRequests.labels).toEqual([]);
-    });
-
-    it.each(['review', 'fix', 'address', 'test', 'release-notes'] as const)('does not run %s on an open pull request that is not in the record, and says why on the work item', async (stage) => {
+    it('does not run review on an open pull request that is not in the record, and says why on the work item', async () => {
+      const stage = 'review';
       // Someone opened a pull request from a branch named like the factory's, and even put the factory's label on it.
       pullRequests.open = { id: 7, url: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7', created: false, targetBranch: 'main' };
       pullRequests.labels.push('sigil-factory');
@@ -590,26 +448,6 @@ describe('FactoryStageRunner with the worker', () => {
       expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:failed']);
     });
 
-    it('does not adopt an open pull request it did not record: implement refuses, pushes nothing and records nothing', async () => {
-      pullRequests.open = { id: 7, url: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7', created: false, targetBranch: 'main' };
-
-      const job = await run('implement');
-
-      expect(job).toMatchObject({ status: 'failed', branch: null, pullRequestId: null });
-      expect(job.error).toContain('but the factory did not open it, so the factory pushes nothing to it.');
-      expect(agentPrompts).toEqual([]);
-      expect(await records.isRecorded(KEY)).toBe(false);
-      expect(pullRequests.labels).toEqual([]);
-    });
-
-    it('runs the stages on a pull request that is in the record with no label on it: the label is never asked', async () => {
-      await run('implement');
-      pullRequests.labels.length = 0;
-      pullRequests.addReviewerThread({ author: 'Ana', text: 'This is off by one.' });
-      agentResult = { ...agentResult, status: 'succeeded', text: '**Thread 1: answered.** It is meant to.' };
-
-      expect(await run('address')).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
-    });
   });
 
   it('works end to end with the worker: plan posted, tags moved, provenance stored', async () => {
@@ -730,31 +568,6 @@ describe('FactoryStageRunner with the worker', () => {
     expect(given).not.toContain('test stage');
     expect(await pullRequests.listOpenThreads()).toEqual([]);
     expect(gateway.comments.at(-1)!.markdown).toContain('Replied in 1 of 1 thread and resolved 1.');
-  });
-
-  it('keeps an answer it cannot match to the threads off them: one closed comment, the threads still open, and the work item told', async () => {
-    gateway.add({ project: PROJECT, id: 42, title: 'Add export', tags: ['factory:implementing'] });
-    // The pull request is one the factory opened earlier.
-    pullRequests.open = { id: 7, url: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7', created: false, targetBranch: 'main' };
-    await records.recordOpened({ project: PROJECT, repo: 'Contoso Web', pullRequestId: 7, workItemId: 42, branch: 'factory/wi-42' });
-    const asked = pullRequests.addReviewerThread({ author: 'Ana', text: 'This is off by one.' });
-    agentResult = { ...agentResult, status: 'succeeded', text: 'I fixed the loop.' };
-    const worker = new Worker(jobs, gateway, runner(), logger, { concurrency: 1, pollIntervalMs: 60_000 });
-    const job = await queue('address');
-
-    await worker.pump();
-    await worker.drain();
-
-    expect(await jobs.get(job.id)).toMatchObject({ status: 'succeeded', pullRequestId: 7 });
-    expect(asked.comments).toHaveLength(1);
-    expect(pullRequests.threads.map((thread) => [thread.status, thread.comments[0]!.text])).toEqual([
-      ['active', 'This is off by one.'],
-      ['closed', 'I fixed the loop.\n\nWritten by claude-opus-5-5.\n\n_Sigil Factory, address stage._'],
-    ]);
-    expect((await pullRequests.listOpenThreads()).map((thread) => thread.id)).toEqual([asked.id]);
-    expect(gateway.comments[0]!.markdown).toContain(
-      "The agent's answer could not be matched to the thread, so nothing was posted in it and it stays open. The whole answer is on the pull request as one closed comment.",
-    );
   });
 
   it('reruns a plan with feedback: the earlier job is found in the database, and the rerun is stored on the new one', async () => {

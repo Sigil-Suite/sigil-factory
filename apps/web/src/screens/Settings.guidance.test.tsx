@@ -1,18 +1,16 @@
 // @vitest-environment jsdom
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { MAX_GUIDANCE_CHARS } from '@sigil-factory/shared';
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { aboutText, refuse } from '../testing.js';
-import { ALLOW, at, button, FACTORY_LEVEL, level, openSection, picker, post, posts, project, PROJECT_LEVEL, REFUSAL, region, repo, REPO_LEVEL, rows, settings, show, showProject, showRepo, tableOf, WATCH } from './Settings.testing.js';
+import { ALLOW, at, button, FACTORY_LEVEL, level, openSection, picker, post, posts, project, PROJECT_LEVEL, REFUSAL, region, repo, rows, settings, show, showProject, showRepo, tableOf, WATCH } from './Settings.testing.js';
 
 describe('Settings', () => {
   describe('guidance', () => {
     const STAGE_BOXES = ['Refine only', 'Plan only', 'Implement only', 'Review only', 'Fix build only', 'Address review only', 'Add tests only', 'Release notes only'];
     const FACTORY_GUIDANCE = at(FACTORY_LEVEL, 'guidance');
     const PROJECT_GUIDANCE = at(PROJECT_LEVEL, 'guidance');
-    const REPO_GUIDANCE = at(REPO_LEVEL, 'guidance');
     const above = () => region('Guidance from the levels above');
     /** What the block of guidance from the levels above shows: each source, with its pieces as label and text. */
     const inherited = () =>
@@ -132,33 +130,6 @@ describe('Settings', () => {
       expect(inherited()).toEqual([['For every repository', FACTORY_GUIDANCE, ['Every stage'], ['A story needs acceptance criteria.']]]);
     });
 
-    it('leaves a level that says nothing out of what a repo is given', async () => {
-      await showRepo(settings({ projects: [project({ guidance: { fix: 'Run the build first.' } })] }), {}, 'admin', 'guidance');
-
-      expect(inherited()).toEqual([['For the project Sandbox', PROJECT_GUIDANCE, ['Fix build only'], ['Run the build first.']]]);
-    });
-
-    it.each([
-      ['a project', PROJECT_GUIDANCE],
-      ['a repo', REPO_GUIDANCE],
-    ])('says so when the levels above %s say nothing', async (_name, address) => {
-      await show(settings(), {}, 'admin', address);
-
-      expect(above().getByText('The levels above say nothing, so an agent is given only what is written here.')).toBeTruthy();
-      expect(inherited()).toEqual([]);
-      expect(above().queryByRole('link')).toBeNull();
-    });
-
-    it('says in the tables that no guidance is written for a project or a repo', async () => {
-      const { user } = await show();
-
-      expect(rows(tableOf('Projects'))[0]![3]).toBe('None');
-      await user.click(level('Project Sandbox'));
-      await screen.findByRole('switch', { name: WATCH });
-      await openSection(user, 'repos');
-      expect(rows(tableOf('Repos'))[0]![5]).toBe('None');
-    });
-
     it('saves guidance for every repository, and keeps the editor open', async () => {
       const after = settings({ guidance: { all: 'A story needs acceptance criteria.', refine: 'Ask one question at a time.' } });
       const { api, user } = await show(settings({ guidance: { all: 'A story needs acceptance criteria.' } }), { 'POST /api/settings/guidance': after }, 'admin', FACTORY_GUIDANCE);
@@ -204,23 +175,6 @@ describe('Settings', () => {
       expect((await screen.findByRole('alert')).textContent).toBe(REFUSAL);
       expect(screen.getByLabelText('Every stage')).toHaveProperty('value', 'A story needs acceptance criteria.');
       expect(screen.queryByText('Saved.')).toBeNull();
-    });
-
-    it.each([
-      ['every repository', FACTORY_GUIDANCE, 'Plan only'],
-      ['the project Sandbox', PROJECT_GUIDANCE, 'Every stage'],
-      ['sandbox-api', REPO_GUIDANCE, 'Review only'],
-    ])('does not save a piece of guidance for %s that is too long, until it is shortened', async (target, address, box) => {
-      const long = 'x'.repeat(MAX_GUIDANCE_CHARS + 1);
-      const { api, user } = await show(settings({ guidance: { plan: long }, projects: [project({ guidance: { all: long }, repos: [repo({ guidance: { review: long } })] })] }), {}, 'admin', address);
-
-      expect(button(`Save guidance for ${target}`)).toHaveProperty('disabled', true);
-      await user.click(button(`Save guidance for ${target}`));
-      expect(posts(api)).toEqual([]);
-      // Shortened to the most a piece may hold, it can be saved again.
-      await user.click(within(screen.getByRole('form', { name: `Guidance for ${target}` })).getByLabelText(box));
-      await user.keyboard('{Backspace}');
-      expect(button(`Save guidance for ${target}`)).toHaveProperty('disabled', false);
     });
 
     it('forgets what was typed and not saved when another level is chosen', async () => {

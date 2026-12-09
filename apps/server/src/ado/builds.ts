@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BuildGateway, BuildInfo, BuildIssue, BuildStepIssues, FailedBuildStep, FailedSteps } from '../orchestrator/ports.js';
 import type { AdoClient } from './client.js';
+import { stepCommand } from './step-command.js';
 
 const API_VERSION = '7.1';
 /** How much of each failed step's log is passed on; build logs can run to many thousands of lines. */
@@ -99,7 +100,8 @@ export class AdoBuilds implements BuildGateway {
 
   /**
    * What went wrong in a run, as text for the agent: for each failed step, the errors
-   * Azure DevOps recorded and the end of its log. Says so where it leaves lines out.
+   * Azure DevOps recorded, the command it ran as its log shows it (`stepCommand`, bug 738) and
+   * the end of its log. Says so where it leaves lines out.
    */
   async failureLog(project: string, buildId: number): Promise<string> {
     const timeline = await this.timeline(project, buildId);
@@ -121,19 +123,15 @@ export class AdoBuilds implements BuildGateway {
         .filter((issue) => issue.type === 'error' && issue.message)
         .map((issue) => `- ${issue.message}`);
       let tail = '(no log is available for this step)';
+      let command: string | null = null;
       if (record.log?.id !== undefined) {
-        const log = await this.client.get<{ value?: string[] }>(`build/builds/${buildId}/logs/${record.log.id}`, {
-          project,
-          query: { 'api-version': API_VERSION },
-        });
-        const lines = log.value ?? [];
-        const kept = lines.slice(-LOG_TAIL_LINES).map(stripTimestamp);
-        tail = [
-          lines.length > kept.length ? `(the last ${kept.length} of ${lines.length} log lines)` : `(all ${lines.length} log lines)`,
-          ...kept,
-        ].join('\n');
+        const lines = (await this.logLines(project, buildId, record.log.id)).map(stripTimestamp);
+        const kept = lines.slice(-LOG_TAIL_LINES);
+        command = stepCommand(lines);
+        tail = [lines.length > kept.length ? `(the last ${kept.length} of ${lines.length} log lines)` : `(all ${lines.length} log lines)`, ...kept].join('\n');
       }
-      sections.push([`### Failed step: ${record.name ?? 'unnamed'}`, ...(errors.length > 0 ? ['Errors:', ...errors] : []), 'Log:', tail].join('\n'));
+      const ran = command === null ? [] : ['Command, as its log shows it:', command];
+      sections.push([`### Failed step: ${record.name ?? 'unnamed'}`, ...(errors.length > 0 ? ['Errors:', ...errors] : []), ...ran, 'Log:', tail].join('\n'));
     }
     if (failed.length > MAX_FAILED_STEPS) {
       sections.push(`(${failed.length - MAX_FAILED_STEPS} more failed steps are not shown.)`);
@@ -144,7 +142,8 @@ export class AdoBuilds implements BuildGateway {
   /**
    * The failed steps of a run, for review and address (story 712): the failed tasks of its
    * timeline, each with the name of the job record it sits under (`parentId`), the errors
-   * recorded on it, and the end of its log. Logs are read only for the steps passed on.
+   * recorded on it, the command its log shows it ran (`stepCommand`, bug 738), and the end of
+   * its log. Logs are read only for the steps passed on.
    */
   async failedSteps(project: string, buildId: number, limits: { steps: number; lines: number }): Promise<FailedSteps> {
     const timeline = await this.timeline(project, buildId);
@@ -163,6 +162,7 @@ export class AdoBuilds implements BuildGateway {
         errors: (record.issues ?? []).filter((issue) => issue.type === 'error' && issue.message).map((issue) => issue.message!),
         logTail: lines.slice(-limits.lines).map(stripTimestamp),
         logLines: lines.length,
+        command: stepCommand(lines.map(stripTimestamp)),
       });
     }
     return { steps, total: failed.length };

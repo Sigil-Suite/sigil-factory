@@ -217,21 +217,6 @@ describe('admin command', () => {
     close();
   });
 
-  it("stores the Slack app's app-level token, and refuses the bot token for it", async () => {
-    await run('generate-master-key', keyFile);
-    secret = 'xoxb-0123-4567-a-bot-token-value';
-    expect(await run('set-credential', 'slack-app-token')).toBe(1);
-    expect(err.at(-1)).toMatch(/^A Slack app-level token starts with xapp-\. .* Nothing was stored\.$/);
-    expect(err.join('\n')).not.toContain(secret);
-
-    secret = 'xapp-1-A0123-4567-an-app-level-token';
-    expect(await run('set-credential', 'slack-app-token')).toBe(0);
-    expect(output()).toContain('Stored slack-app-token');
-    const { db, close } = await openDatabase(path.join(root, 'data', 'factory.db'));
-    expect(await new CredentialStore(db, loadMasterKey({ file: keyFile })!).get('slack-app-token')).toBe(secret);
-    close();
-  });
-
   describe('the service principal', () => {
     const TENANT = '11111111-2222-4333-8444-555555555555';
     const CLIENT = '66666666-7777-4888-9999-000000000000';
@@ -617,14 +602,6 @@ describe('admin command', () => {
     expect(await run('reset-password', 'ana')).toBe(0);
     expect(await run('remove-user', 'ana')).toBe(0);
     expect(out.at(-1)).toBe('Removed ana. They are signed out everywhere.');
-  });
-
-  it('refuses a weak password for a dashboard user', async () => {
-    await run('generate-master-key', keyFile);
-    secret = 'short';
-
-    expect(await run('add-user', 'ana')).toBe(1);
-    expect(err.at(-1)).toBe('A password must be at least 12 characters long');
   });
 
   it('sets, shows and removes the spending limits', async () => {

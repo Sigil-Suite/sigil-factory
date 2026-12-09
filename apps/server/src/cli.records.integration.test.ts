@@ -149,11 +149,6 @@ describe('admin command: export-record', () => {
     expect(err[0]).toMatch(/could not be read \(no master key is configured\)/);
   });
 
-  it('needs no master key while no credential is stored', async () => {
-    await planJob();
-    expect(await run(['export-record', '--project', 'Contoso Labs', '--work-item', '42', '--out', path.join(root, 'r.json')], false)).toBe(0);
-  });
-
   describe('what it reads from Azure DevOps', () => {
     const azureDevOpsOf = (file: string) => (JSON.parse(fs.readFileSync(file, 'utf8')) as { azureDevOps: unknown }).azureDevOps;
 

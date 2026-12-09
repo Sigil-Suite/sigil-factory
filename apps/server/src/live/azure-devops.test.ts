@@ -70,6 +70,7 @@ const ORDER = [
   'failure-log',
   'timeline-issues',
   'failed-steps',
+  'failed-step-command',
   'webhook',
   'feature-run-file',
   'feature-run-children',

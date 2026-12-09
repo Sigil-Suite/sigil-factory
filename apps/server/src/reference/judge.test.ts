@@ -159,6 +159,8 @@ describe('matchesPattern', () => {
     expect(matchesPattern('lib/deep/tasks.test.js', 'lib/*.test.js')).toBe(false);
     expect(matchesPattern('lib/tasks.js', 'lib/*.test.js')).toBe(false);
     expect(matchesPattern('libXtasks.test.js', 'lib/*.test.js')).toBe(false);
+    // A dot is a dot, not any character.
+    expect(matchesPattern('lib/tasksXtestXjs', 'lib/*.test.js')).toBe(false);
   });
 });
 

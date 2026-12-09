@@ -7,11 +7,10 @@ import { clonePath, legacyClonePath, pathsFor, repoCachesPath, repoHash, safeNam
 const WORK = path.join('data-work');
 
 describe('clone folders', () => {
-  it('keeps a readable name and adds a hash of the names as given', () => {
-    expect(clonePath(WORK, 'Contoso Labs', 'Contoso Web')).toBe(path.join(WORK, 'repos', 'Contoso_Labs', `Contoso_Web-${repoHash('Contoso Labs', 'Contoso Web')}.git`));
-    expect(repoHash('Contoso Labs', 'Contoso Web')).toMatch(/^[0-9a-f]{10}$/);
-    // The same names give the same folder every time.
-    expect(clonePath(WORK, 'Contoso Labs', 'Contoso Web')).toBe(clonePath(WORK, 'Contoso Labs', 'Contoso Web'));
+  it('keeps a readable name and adds a hash of the names as given, the same in every version', () => {
+    // The first ten hex digits of the SHA-256 of "Contoso Labs\nContoso Web". A change to the hash would move every clone and cache.
+    expect(repoHash('Contoso Labs', 'Contoso Web')).toBe('4a671a2d7e');
+    expect(clonePath(WORK, 'Contoso Labs', 'Contoso Web')).toBe(path.join(WORK, 'repos', 'Contoso_Labs', 'Contoso_Web-4a671a2d7e.git'));
   });
 
   it('gives repos whose safe names are the same folders of their own', () => {
@@ -38,7 +37,7 @@ describe('clone folders', () => {
 
 describe("a repo's caches folder", () => {
   it('is named as its clone is, under caches, without .git', () => {
-    expect(repoCachesPath(WORK, 'Contoso Labs', 'Contoso Web')).toBe(path.join(WORK, 'caches', 'Contoso_Labs', `Contoso_Web-${repoHash('Contoso Labs', 'Contoso Web')}`));
+    expect(repoCachesPath(WORK, 'Contoso Labs', 'Contoso Web')).toBe(path.join(WORK, 'caches', 'Contoso_Labs', 'Contoso_Web-4a671a2d7e'));
     expect(repoCachesPath(WORK, 'Contoso Labs', 'Contoso_Web')).not.toBe(repoCachesPath(WORK, 'Contoso Labs', 'Contoso Web'));
   });
 });

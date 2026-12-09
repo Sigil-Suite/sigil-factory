@@ -147,14 +147,34 @@ describe('what the audit log is told of a change to the whole factory', () => {
   });
 });
 
-/** Whether a change of the setting to `given` asks for the password again at the whole factory (`top`) or below it, as its entry declares. */
-function expectedPassword(entry: SimpleSetting, given: unknown, top: boolean): boolean {
-  if (entry.kind === 'list') {
-    return entry.widens;
-  }
-  const widens = entry.kind === 'switch' ? entry.widens : undefined;
-  return widens !== undefined && (!top || given === widens);
-}
+describe('the rule for the password, setting by setting', () => {
+  const entry = (key: string) => simpleSettings().find(([each]) => each === key)![1];
+
+  it('asks at the whole factory for a switch only when it is set the way that widens what the factory does, and below for any change', () => {
+    // Child tasks widen when on, plan approval when off.
+    expect([asksPassword(entry('planTasks'), true, true), asksPassword(entry('planTasks'), false, true)]).toEqual([true, false]);
+    expect([asksPassword(entry('planApproval'), false, true), asksPassword(entry('planApproval'), true, true)]).toEqual([true, false]);
+    for (const given of [true, false, INHERIT]) {
+      expect(asksPassword(entry('planTasks'), given, false), String(given)).toBe(true);
+      expect(asksPassword(entry('planApproval'), given, false), String(given)).toBe(true);
+    }
+  });
+
+  it('asks at every level for any change of a list that widens, and never for one that does not', () => {
+    for (const [given, top] of [[['pypi.org'], true], [[], true], [['pypi.org'], false], [INHERIT, false]] as const) {
+      expect(asksPassword(entry('allowedHosts'), given, top), `${String(given)} ${top}`).toBe(true);
+      expect(asksPassword(entry('requirementTypes'), given, top), `${String(given)} ${top}`).toBe(false);
+    }
+  });
+
+  it('never asks for a switch that widens nothing either way, a choice, a count or a name', () => {
+    for (const [key, given] of [['planFallbackToTask', true], ['prOpenAs', 'ready'], ['pipelineWaitMinutes', 30], ['planWorkItemType', 'Plan']] as const) {
+      expect(asksPassword(entry(key), given, true), key).toBe(false);
+      expect(asksPassword(entry(key), given, false), key).toBe(false);
+      expect(asksPassword(entry(key), INHERIT, false), key).toBe(false);
+    }
+  });
+});
 
 describe.each(simpleSettings())('a change of the simple setting %s', (key, entry) => {
   it.each(exampleValues(entry).map((value) => [value]))('to %j is read at every level it has, with "inherit" only below the factory', (given) => {
@@ -174,10 +194,11 @@ describe.each(simpleSettings())('a change of the simple setting %s', (key, entry
     expect(error(parseSettingsChange({ overrides: { [key]: 'inherit' } }))).toBe(`The whole factory is the top level, so there is nothing to inherit: give ${key} a value.`);
   });
 
-  it.each(exampleValues(entry).map((value) => [value]))('to %j asks for the password at the whole factory only when it widens what the factory does, and below whenever its entry says', (given) => {
-    expect(needsPassword(factory({ [key]: given }))).toBe(expectedPassword(entry, given, true));
-    expect(needsPassword(project({ [key]: given }))).toBe(expectedPassword(entry, given, false));
-    expect(needsPassword(project({ [key]: 'inherit' }))).toBe(expectedPassword(entry, INHERIT, false));
+  // The rule itself is held to literal cases above; this holds every entry's change to it.
+  it.each(exampleValues(entry).map((value) => [value]))('to %j asks for the password at each level as the rule for its entry says', (given) => {
+    expect(needsPassword(factory({ [key]: given }))).toBe(asksPassword(entry, given, true));
+    expect(needsPassword(project({ [key]: given }))).toBe(asksPassword(entry, given, false));
+    expect(needsPassword(project({ [key]: 'inherit' }))).toBe(asksPassword(entry, INHERIT, false));
   });
 
   it.each(exampleValues(entry).map((value) => [value]))('to %j is one entry of the whole factory, under its own action', (given) => {
@@ -218,14 +239,6 @@ describe.each(simpleSettings())('the simple setting %s', (key, entry) => {
     expect(parseFactoryPatch({ [key]: INHERIT })).toEqual({ problem: factoryInheritProblem(key) });
     expect(simpleValueProblem(key, true)).toContain(`"${INHERIT}"`);
     expect(simpleValueProblem(key, false)).not.toContain(INHERIT);
-  });
-
-  it('asks for the password again for a switch that widens what the factory does, and for any change of a list that widens', () => {
-    for (const given of exampleValues(entry)) {
-      expect(asksPassword(entry, given, true), String(given)).toBe(expectedPassword(entry, given, true));
-      expect(asksPassword(entry, given, false), String(given)).toBe(expectedPassword(entry, given, false));
-      expect(asksPassword(entry, INHERIT, false)).toBe(expectedPassword(entry, INHERIT, false));
-    }
   });
 });
 
@@ -342,18 +355,18 @@ describe('parseOverridesPatch', () => {
 
   it('says what is wrong', () => {
     const problem = (raw: unknown) => (parseOverridesPatch(raw) as { problem: string }).problem;
-    expect(problem(null)).toContain('object');
-    expect(problem({})).toContain('at least one');
-    expect(problem({ unknown: true })).toContain('at least one');
-    expect(problem({ maxCostPerJobUsd: -1 })).toContain('maxCostPerJobUsd');
-    expect(problem({ planTasks: 'yes' })).toContain('planTasks');
-    expect(problem({ autoReview: 'high' })).toContain('autoReview');
-    expect(problem({ prReviewer: 'always' })).toContain('prReviewer');
-    expect(problem({ models: { deploy: 'claude-opus-5-5' } })).toContain('deploy');
+    expect(problem(null)).toBe('Give the overrides to change as an object.');
+    expect(problem({})).toBe('Give at least one override to change.');
+    expect(problem({ unknown: true })).toBe('Give at least one override to change.');
+    expect(problem({ maxCostPerJobUsd: -1 })).toBe('maxCostPerJobUsd must be a number of US dollars greater than zero, null for no limit, or "inherit".');
+    expect(problem({ planTasks: 'yes' })).toBe('planTasks must be true, false or "inherit".');
+    expect(problem({ autoReview: 'high' })).toBe('autoReview must be true, false or "inherit".');
+    expect(problem({ prReviewer: 'always' })).toBe('prReviewer must be off, optional, required or "inherit".');
+    expect(problem({ models: { deploy: 'claude-opus-5-5' } })).toBe('There is no stage "deploy".');
     // The test and release notes stages take a model of their own like any other.
     expect(parseOverridesPatch({ models: { test: 'claude-sonnet-5-5', 'release-notes': null } })).toEqual({ patch: { models: { test: 'claude-sonnet-5-5', 'release-notes': null } } });
-    expect(problem({ models: { plan: 'not a model' } })).toContain('plan');
-    expect(problem({ notifyEvents: { 'job-exploded': true } })).toContain('job-exploded');
-    expect(problem({ allowedUsers: [''] })).toContain('allowedUsers');
+    expect(problem({ models: { plan: 'not a model' } })).toBe('The model for plan must be a model ID such as claude-sonnet-5-5, null for the default model, or "inherit".');
+    expect(problem({ notifyEvents: { 'job-exploded': true } })).toBe('There is no event "job-exploded".');
+    expect(problem({ allowedUsers: [''] })).toBe('allowedUsers must be a list of sign-in names, or "inherit".');
   });
 });

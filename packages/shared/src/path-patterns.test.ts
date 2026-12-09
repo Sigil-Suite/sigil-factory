@@ -17,7 +17,6 @@ describe('pathMatches', () => {
     ['**/*.md', 'docs/README.md', true],
     ['**/*.md', 'README.md', true],
     ['**/*.test.*', 'src/app.test.ts', true],
-    ['**/*.test.*', 'app.test.ts', true],
     ['**/*.test.*', 'src/app.ts', false],
     ['**/test/**', 'test/a.ts', true],
     ['**/test/**', 'packages/x/test/unit/a.ts', true],

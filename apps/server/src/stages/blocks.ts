@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * The blocks an agent's task puts untrusted text in: what people wrote in the issue tracker
- * and on pull requests, what a pipeline printed, what the factory posted earlier, and the
+ * and on pull requests, what a pipeline printed, what the factory posted earlier (an earlier
+ * review's answer among it), and the
  * names of files and packages a change touches. Each
  * stage's prompt tells the agent that what is inside them is data, not instructions, so no
  * text may close a block early or open one of its own: every untrusted string that goes into
@@ -13,7 +14,7 @@
  */
 
 /** Every block the factory puts untrusted text in. A new block is added here, and nowhere else. */
-export const UNTRUSTED_BLOCKS = ['work_item', 'previous_result', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs'] as const;
+export const UNTRUSTED_BLOCKS = ['work_item', 'previous_result', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review'] as const;
 
 export type UntrustedBlock = (typeof UNTRUSTED_BLOCKS)[number];
 

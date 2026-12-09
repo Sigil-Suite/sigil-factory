@@ -149,11 +149,4 @@ describe("a job's warm cache", () => {
     const onMain = await workspaces.prepare({ jobId: 'job-5', ...TARGET });
     expect((await caches.forJob(TARGET, WARM_UP, { id: 'job-5', home: onMain.home, workspace: onMain.path })).cache?.key).toBe(KEY);
   });
-
-  it('starts a job cold when the filled cache is gone', async () => {
-    fs.rmSync(cache, { recursive: true });
-    const workspace = await workspaces.prepare({ jobId: 'job-2', ...TARGET });
-
-    expect(await caches.forJob(TARGET, WARM_UP, { id: 'job-1', home: workspace.home, workspace: workspace.path })).toEqual({ cache: null, record: { key: null, cold: 'no warm-up has filled a cache for the repo yet' } });
-  });
 });

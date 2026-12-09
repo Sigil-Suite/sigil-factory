@@ -195,7 +195,7 @@ describe('Notifications', () => {
       expect(screen.getByLabelText('Slack app channel ID')).toHaveProperty('value', '#factory');
     });
 
-    it('says when a Slack app channel is set but no bot token is stored, and not otherwise', async () => {
+    it('says when a Slack app channel is set but no bot token is stored', async () => {
       fakeApi({ 'GET /api/notifications': { ...appChannel, slackBotToken: false } });
       render(<Notifications />);
 
@@ -213,8 +213,15 @@ describe('Notifications', () => {
 
     it('says nothing of the bot token while it is stored, or while no Slack app channel is set', async () => {
       fakeApi({ 'GET /api/notifications': appChannel });
-      render(<Notifications />);
+      const { unmount } = render(<Notifications />);
       await screen.findByText('C0FACTORY01');
+      expect(screen.queryByRole('alert')).toBeNull();
+      unmount();
+
+      // No token stored, but nothing would be posted through the Slack app either.
+      fakeApi({ 'GET /api/notifications': view({ slackBotToken: false }) });
+      render(<Notifications />);
+      await screen.findByRole('group', { name: 'Where they are sent' });
       expect(screen.queryByRole('alert')).toBeNull();
     });
 

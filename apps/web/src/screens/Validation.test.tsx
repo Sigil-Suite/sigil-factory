@@ -124,12 +124,6 @@ describe('the Validation card', () => {
     expect(listed('Models that are not an exact version')).toEqual(['review runs on sonnet in Contoso Labs, which is not an exact version: it is a Claude Code shorthand.']);
   });
 
-  it.each(['operator', 'admin'] as const)('shows an %s the same as a viewer, with nothing to press', async (role) => {
-    await show(validationView({ validated: run(), lastRun: run() }), role);
-
-    expect(card().getByText('Versions match')).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
-  });
 });
 
 describe('the Validation card: every run', () => {

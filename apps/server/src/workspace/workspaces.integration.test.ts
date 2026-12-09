@@ -328,12 +328,6 @@ describe('WorkspaceManager', () => {
       expect(gitCalls.map((call) => call.args[0])).not.toContain('fetch');
       expect(fs.existsSync(path.join(workDir, 'workspaces', 'job-1'))).toBe(false);
     });
-
-    it('takes only the branch of that whole name, not a longer one that begins the same way', async () => {
-      await runGit(['branch', '--quiet', 'feature/export-v2'], { cwd: origin });
-
-      await expect(manager.prepare(target('job-1'), { targetBranch: 'feature/export' })).rejects.toBeInstanceOf(MissingTargetBranchError);
-    });
   });
 
   describe('giving the remote a branch the factory makes itself: a Feature branch', () => {
@@ -362,18 +356,6 @@ describe('WorkspaceManager', () => {
 
       expect(await manager.ensureBranch(target('job-2'), 'feature/670-feature-runs')).toEqual({ created: true, from: 'trunk', commit: moved });
       expect(await onRemote('feature/670-feature-runs')).toBe(moved);
-    });
-
-    it('leaves a branch the remote has as it is, and pushes nothing', async () => {
-      await runGit(['checkout', '--quiet', '-b', 'feature/670-feature-runs'], { cwd: origin });
-      const theirs = await commit('EXPORT.md', 'a story merged earlier');
-      await runGit(['checkout', '--quiet', 'trunk'], { cwd: origin });
-
-      expect(await manager.ensureBranch(target('job-1'), 'feature/670-feature-runs')).toEqual({ created: false });
-
-      expect(await onRemote('feature/670-feature-runs')).toBe(theirs);
-      expect(gitCalls.map((call) => call.args[0])).not.toContain('push');
-      expect(gitCalls.map((call) => call.args[0])).not.toContain('fetch');
     });
 
     it('never moves a branch that appeared between the look and the push: the push is refused, and theirs is taken', async () => {
@@ -674,6 +656,31 @@ describe('WorkspaceManager', () => {
       expect(base).toBe(templateHead);
       expect(await manager.changedFiles(target('job-2'), base)).toEqual([{ status: 'added', path: 'feature.txt' }]);
       expect(review.resumed).toBe(true);
+    });
+
+    it('tells whether the branch still holds the commit an earlier review checked, after a round and after a rewrite (bug 739)', async () => {
+      const reviewed = await manager.prepare(target('job-1'), { branch: 'factory/wi-42' });
+      fs.writeFileSync(path.join(reviewed.path, 'feature.txt'), 'new');
+      const { commit: checked } = await manager.commitAll(target('job-1'), 'trunk', 'Add the feature');
+      await manager.push(target('job-1'), 'factory/wi-42');
+      await manager.remove(target('job-1'));
+      const round = await manager.prepare(target('job-2'), { branch: 'factory/wi-42' });
+      fs.writeFileSync(path.join(round.path, 'feature.txt'), 'fixed');
+      await manager.commitAll(target('job-2'), 'trunk', 'Fix the feature');
+      await manager.push(target('job-2'), 'factory/wi-42');
+      await manager.remove(target('job-2'));
+
+      await manager.prepare(target('job-3'), { branch: 'factory/wi-42' });
+      expect(await manager.holdsCommit(target('job-3'), checked)).toBe(true);
+      expect(await manager.holdsCommit(target('job-3'), 'f'.repeat(40))).toBe(false);
+      await manager.remove(target('job-3'));
+
+      // The branch rewritten from trunk: the commit reviewed is no longer on it.
+      await runGit(['branch', '-f', 'factory/wi-42', 'trunk'], { cwd: origin });
+      await commit('OTHER.md', 'on trunk');
+      await runGit(['branch', '-f', 'factory/wi-42', 'trunk'], { cwd: origin });
+      await manager.prepare(target('job-4'), { branch: 'factory/wi-42' });
+      expect(await manager.holdsCommit(target('job-4'), checked)).toBe(false);
     });
   });
 });

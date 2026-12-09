@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { FeatureRunPart } from '../orchestrator/ports.js';
-import { addUsage, buildOrderCorrection, buildOrderFailedError, buildOrderInput, featurePlanSection, PLAN_STORIES_TEXT_CAP, PLAN_STORY_TEXT_CAP } from './feature-planning.js';
+import { addUsage, buildOrderCorrection, buildOrderFailedError, buildOrderInput, featurePlanSection } from './feature-planning.js';
 
 const part: FeatureRunPart = {
   role: 'plan',
@@ -29,11 +29,11 @@ describe('featurePlanSection', () => {
 
   it('says when there is no story, and when a text is cut', () => {
     expect(featurePlanSection({ role: 'plan', featureId: 670, stories: [] })).toContain('(none)');
-    const long = featurePlanSection({ role: 'plan', featureId: 670, stories: [{ id: 671, type: 'User Story', state: 'New', title: 'Long', description: 'x'.repeat(PLAN_STORY_TEXT_CAP * 2) }] });
-    expect(long).toContain(`cut to ${PLAN_STORY_TEXT_CAP.toLocaleString('en-US')} characters together`);
+    const long = featurePlanSection({ role: 'plan', featureId: 670, stories: [{ id: 671, type: 'User Story', state: 'New', title: 'Long', description: 'x'.repeat(6_000) }] });
+    expect(long).toContain('cut to 3,000 characters together');
     expect(long).toContain('…');
     const many = Array.from({ length: 100 }, (_, index) => ({ id: 1_000 + index, type: 'User Story', state: 'New', title: `S${index}`, description: 'y'.repeat(2_000) }));
-    expect(featurePlanSection({ role: 'plan', featureId: 670, stories: many })).toContain(`cut to ${(PLAN_STORIES_TEXT_CAP / 100).toLocaleString('en-US')} characters`);
+    expect(featurePlanSection({ role: 'plan', featureId: 670, stories: many })).toContain('cut to 1,200 characters together');
   });
 });
 

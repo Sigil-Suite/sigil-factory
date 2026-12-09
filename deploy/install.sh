@@ -185,6 +185,31 @@ else
   echo "when pdftotext gives no text for a PDF reference file; they read it with Claude's Read tool instead." >&2
 fi
 
+# The system libraries headless Chromium needs, for a repo whose checks drive a browser (bug 642):
+# Playwright's Chromium, Chrome for Testing and ChromeDriver all load them, and a job cannot
+# install them, since its commands run without root. The browser itself comes from the repo's
+# own setup commands or warm-up. Ubuntu 24.04 and Debian 13 renamed some of the libraries for
+# 64-bit time (libasound2t64); older releases have the old names, which on the newer ones are
+# only virtual packages, so the new name is taken where the release has it.
+BROWSER_LIBRARIES=(libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2)
+browser_packages() {
+  local library
+  for library in "${BROWSER_LIBRARIES[@]}"; do
+    if apt-cache show "${library}t64" >/dev/null 2>&1; then
+      echo "${library}t64"
+    elif apt-cache show "$library" >/dev/null 2>&1; then
+      echo "$library"
+    else
+      echo "WARNING: neither ${library}t64 nor $library is in this release's packages, so a headless browser may not start in a job" >&2
+    fi
+  done
+}
+mapfile -t browser_libraries < <(browser_packages)
+if [ "${#browser_libraries[@]}" -gt 0 ]; then
+  apt-get install -y -qq --no-install-recommends "${browser_libraries[@]}" >/dev/null
+fi
+echo "Installed ${#browser_libraries[@]} of ${#BROWSER_LIBRARIES[@]} system libraries for a headless browser"
+
 node_major() { node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'; }
 if ! command -v node >/dev/null 2>&1 || [ "$(node_major)" -lt "$MIN_NODE_MAJOR" ]; then
   say "Installing Node.js $NODE_MAJOR from NodeSource"

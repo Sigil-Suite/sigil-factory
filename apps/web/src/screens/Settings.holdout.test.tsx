@@ -4,7 +4,6 @@
 import { ROLE_REFUSALS } from '@sigil-factory/shared';
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { HOLDOUT_WITHOUT_FOLDER } from '../settings-levels.js';
 import { aboutText, refuse } from '../testing.js';
 import { button, post, posts, project, region, repo, sections, settings, showRepo } from './Settings.testing.js';
 
@@ -36,7 +35,7 @@ describe('Settings', () => {
 
       expect(await holdout().findByText(COMMAND)).toBeTruthy();
       expect(api.sent('POST /api/settings/repos')).toEqual(post('/api/settings/repos', { project: 'Sandbox', repo: 'sandbox-api', holdoutCommands: [COMMAND] }));
-      expect(holdout().getByRole('note').textContent).toBe(HOLDOUT_WITHOUT_FOLDER);
+      expect(holdout().getByRole('note').textContent).toBe('Holdout commands are set but no holdout folder: implement, fix, address and test are refused in this repo until one is set.');
       expect(sections().getByRole('link', { name: 'Commands', description: '2 set' })).toBeTruthy();
     });
 

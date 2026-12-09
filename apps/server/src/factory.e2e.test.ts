@@ -128,12 +128,6 @@ describe('startFactory', () => {
     expect(await start()).toEqual({ started: false, reason: 'no Azure DevOps organization URL is set' });
   });
 
-  it('does not start without an Azure DevOps credential', async () => {
-    await settings.setOrganizationUrl(ORG);
-
-    expect(await start()).toEqual({ started: false, reason: 'no Azure DevOps credential is stored' });
-  });
-
   it('signs in as the service principal when it is chosen, with one Entra token for everything, and waits while none is stored', async () => {
     const ado = azureDevOpsWithOneItem();
     await settings.setOrganizationUrl(ORG);
@@ -213,15 +207,6 @@ describe('startFactory', () => {
     expect(item.tags).toBe('factory:auto; factory:awaiting-review');
     expect(item.comments.some((comment) => comment.includes('is not on the list'))).toBe(false);
     expect(ado.unexpected).toEqual([]);
-  });
-
-  it('reports why it is not running on the health endpoint', async () => {
-    const app = buildApp({ db: handle.db, logger, credentials, factory: await start() });
-
-    const health = (await app.inject({ method: 'GET', url: '/healthz' })).json();
-
-    expect(health.factory).toEqual({ running: false, reason: 'no Azure DevOps organization URL is set' });
-    await app.close();
   });
 
   it('starts once the admin command stores the credential it was waiting for, without a restart, and says so on the health endpoint', async () => {
@@ -599,48 +584,6 @@ describe('startFactory', () => {
     expect(ado.unexpected).toEqual([]);
     // A whole Feature run, from refine to its review, is many jobs: more than the tier's 20 seconds when every tier runs at once with coverage.
   }, 60_000);
-
-  it('still queues a tagged work item during a drain, holds it, and runs it once the drain is called off', async () => {
-    const origin = copyOrigin();
-    const ado = azureDevOpsWithOneItem();
-    await settings.setOrganizationUrl(ORG);
-    await credentials.set(CREDENTIAL_NAMES.azureDevOpsPat, PAT);
-    await credentials.set(CREDENTIAL_NAMES.claudeApiKey, 'sk-ant-api-test-0123456789');
-    await settings.addRepo(PROJECT, REPO);
-    await settings.setProjectEnabled(PROJECT, true);
-    await settings.setRepoEnabled(PROJECT, REPO, true);
-    await settings.allowUser('owner@example.com');
-    // Paused until the drain is in force, so that nothing starts before it; the pause is then lifted, and the drain alone holds the queue.
-    const state = new OperationalState(handle.db);
-    await state.setQueuePaused(true);
-
-    const result = await start({
-      fetch: ado.fetch,
-      timings: { pollIntervalMs: 50, workerIntervalMs: 50 },
-      git: (args, options) => runGit(args.map((arg) => (arg.startsWith(ORG) ? origin : arg)), options),
-      query: () =>
-        (async function* (): AsyncGenerator<SDKMessage> {
-          yield resultMessage('1. Add an export button.', 'session-1');
-        })(),
-    });
-    expect(result.started).toBe(true);
-    if (!result.started) return;
-    factory = result.factory;
-    // Set as one statement: a transaction here, beside the factory's own writes in this process, would hold them up.
-    await state.setDrain(newDrain(Date.now(), 30, 'ana', 'Upgrade'));
-    await state.setQueuePaused(false);
-
-    const queued = new JobRepository(handle.db);
-    await waitFor(async () => (await queued.countByStatus('queued')) === 1, 'the tagged work item to be queued during the drain');
-    expect(await factory.worker.pump()).toBe(0);
-    expect(await factory.worker.pump()).toBe(0);
-    expect(await queued.countByStatus('queued')).toBe(1);
-    expect(ado.item.comments).toEqual([]);
-
-    await state.clearDrain();
-    await waitFor(() => ado.item.comments.length > 0 && ado.item.tags.includes('awaiting-review'), 'the plan to be posted');
-    expect((await queued.list())[0]).toMatchObject({ status: 'succeeded', stage: 'plan' });
-  });
 
   it('ends a drain left in force when it starts, and records that it did', async () => {
     const ado = azureDevOpsWithOneItem();

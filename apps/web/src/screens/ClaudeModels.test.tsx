@@ -162,11 +162,12 @@ describe('the Claude models card', () => {
   });
 
   it('shows a viewer the list, with Refresh disabled and the reason on it', async () => {
-    const { api } = await show(fetched(), 'viewer');
+    const { api, user } = await show(fetched(), 'viewer');
 
     expect(card().getByText('3 models')).toBeTruthy();
     expect(refreshButton()).toHaveProperty('disabled', true);
     expect(refreshButton().getAttribute('title')).toBe(ROLE_REFUSALS.operator);
+    await user.click(refreshButton());
     expect(api.sent(REFRESH)).toEqual([]);
   });
 });

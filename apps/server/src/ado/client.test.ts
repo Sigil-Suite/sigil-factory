@@ -23,7 +23,7 @@ describe('AdoClient', () => {
 
     await client.get('projects');
 
-    expect(requests[0]!.headers.authorization).toBe(`Basic ${Buffer.from(':test-pat').toString('base64')}`);
+    expect(requests[0]!.headers.authorization).toBe('Basic OnRlc3QtcGF0');
   });
 
   it('sends an Entra token as a bearer token, asking for the credential on every request', async () => {

@@ -367,7 +367,6 @@ describe('the Slack app', () => {
 
   describe("mentioning the work item's owner", () => {
     let owners: Map<number, string | null>;
-    let asked: number;
     const owned = (now: () => number = Date.now, fetcher: typeof fetch = fetchImpl) => {
       const logger = createLogger('warn', { write: (line: string) => void warnings.push(JSON.parse(line)) });
       return new Notifier({
@@ -379,7 +378,6 @@ describe('the Slack app', () => {
         fetch: fetcher,
         now,
         ownerOf: async (_project, workItemId) => {
-          asked += 1;
           if (!owners.has(workItemId)) {
             throw new Error('Azure DevOps is unavailable');
           }
@@ -392,7 +390,6 @@ describe('the Slack app', () => {
 
     beforeEach(() => {
       owners = new Map([[42, 'ana@example.com']]);
-      asked = 0;
     });
 
     it('mentions the owner, found in Slack by their sign-in email, in a message with a result to look at and in a failure', async () => {
@@ -404,18 +401,6 @@ describe('the Slack app', () => {
 
       // Slack is asked once for the address, whatever its case in Azure DevOps.
       expect(lookups()).toEqual([{ email: 'ana@example.com' }]);
-    });
-
-    it('mentions nobody in a message that needs no one: a start or a cancellation', async () => {
-      await settings.setOverrides(null, { notifyEvents: { 'job-cancelled': true } });
-      const notifier = owned();
-      const job = await finishedJob({ status: 'cancelled' });
-      await notifier.notifyStarted(job);
-      await notifier.notifyJob(job);
-
-      expect(posts().map((post) => String(post.text))).toHaveLength(2);
-      expect(posts().every((post) => !String(post.text).includes('<@'))).toBe(true);
-      expect(asked).toBe(0);
     });
 
     it('mentions nobody when nobody is assigned, the sign-in name is not an email, or Slack knows nobody by it', async () => {

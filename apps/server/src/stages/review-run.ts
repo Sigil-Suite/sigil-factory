@@ -6,7 +6,7 @@ import { AUTOMATIC_REVIEW_HEADING } from './definitions.js';
 import { findingComment, parseReview, type Finding } from './findings.js';
 import { readFailedSteps } from './failed-pipeline.js';
 import { conflictFinding } from './merge.js';
-import type { Answered, CheckedOut, StageRun } from './kind-handlers.js';
+import type { Answered, CheckedOut, Gathered, StageRun } from './kind-handlers.js';
 import { markRepeats, repeatedNote, type EarlierFinding, type OwnFinding } from './earlier-findings.js';
 import { buildRefs, CANCELLED_WAITING_FOR_PIPELINE, pipelineFailureFinding, pipelineFound, pipelineVerdict, PIPELINE_WAIT_POLL_MS, pipelineSeenNote, pipelineWaitingFor, pipelineWaitMs, pipelineWaitStep, sameWaitingFor, stillRunningComment, type ReviewPipeline } from './pipeline.js';
 import { findingPlace, postBar, postedFindings, reviewedLead, reviewReport, UNREADABLE_AUTOMATIC_REVIEW_NOTE, WHOLE_REVIEW_NOTE, wholeReviewComment } from './review.js';
@@ -15,6 +15,8 @@ import type { WatchedHit } from './path-checks.js';
 import { checkChange } from './publishing.js';
 import type { FactoryStageRunnerDependencies } from './runner.js';
 import { readCriteriaVerdict, unmetCriterionFinding, unmetCriterionKey } from './story-build.js';
+import { FULL_REVIEW, reviewScope, reviewScopeNote, type ReviewScope } from './review-scope.js';
+import type { Workspace } from '../workspace/workspaces.js';
 import { stageComment } from './wording.js';
 
 /**
@@ -50,8 +52,44 @@ export const reviewStart = (deps: Pick<FactoryStageRunnerDependencies, 'pipeline
  * the change to the agent. A review never fails for want of them: a lookup that throws is logged,
  * and the review is told of none. The agent starts at once: the pull request's pipeline is looked
  * at once it has answered (`pipelineAfterReview`), never before.
+ *
+ * And whether the review is a full one or, after a fix or an address round, a check of the
+ * changes since the last review (`reviewScope`, bug 739), for which the branch checked out must
+ * still hold the commit that review checked.
  */
-export async function checkOutForReview(deps: FactoryStageRunnerDependencies, { target, settings, pullRequest, log }: StageRun): Promise<CheckedOut & { watched: WatchedHit[]; dependencies: DependencyReport }> {
+export async function checkOutForReview(
+  deps: FactoryStageRunnerDependencies,
+  run: StageRun,
+  workspace: Pick<Workspace, 'commit'>,
+  gathered: Pick<Gathered, 'reviewedBefore'>,
+): Promise<CheckedOut & { watched: WatchedHit[]; dependencies: DependencyReport; reviewScope: ReviewScope }> {
+  const scope = await scopeOfReview(deps, run, workspace.commit, gathered.reviewedBefore);
+  return { ...(await changeUnderReview(deps, run)), reviewScope: scope };
+}
+
+/** Whether the review checks only the changes since the last review: the decision is `reviewScope`'s, from what was gathered and whether the branch still holds the commit that review checked. */
+async function scopeOfReview(deps: FactoryStageRunnerDependencies, { target, context, log }: StageRun, head: string, before: Gathered['reviewedBefore']): Promise<ReviewScope> {
+  if (!before) {
+    return FULL_REVIEW;
+  }
+  const since = 'review' in before.last ? before.last.review.commit : null;
+  const holdsLastCommit =
+    since === null
+      ? false
+      : await deps.workspaces.holdsCommit(target, since).catch((error: unknown) => {
+          log.warn({ err: error, commit: since }, 'could not tell whether the branch holds the commit the last review checked; the review is a full one');
+          return false;
+        });
+  const scope = reviewScope({ ...before, head, holdsLastCommit, storyReview: context.featureRun?.build?.step === 'review' });
+  if (scope.kind === 'changes') {
+    log.info({ since: scope.since.commit, lastReview: scope.since.jobId, rounds: scope.since.rounds }, 'a fix or an address round pushed since the last review; the review checks the changes since');
+  } else if (scope.why !== 'first') {
+    log.info({ why: scope.why }, 'the review is a full one');
+  }
+  return scope;
+}
+
+async function changeUnderReview(deps: FactoryStageRunnerDependencies, { target, settings, pullRequest, log }: StageRun): Promise<{ watched: WatchedHit[]; dependencies: DependencyReport }> {
   try {
     const base = await deps.workspaces.mergeBase(target, pullRequest!.targetBranch);
     const { watched, dependencies } = await checkChange(deps.workspaces, target, base, { protectedPaths: [], watchedPaths: settings.values.watchedPaths, dependencyFiles: settings.values.dependencyFiles });
@@ -150,7 +188,7 @@ export async function pipelineAfterReview(deps: FactoryStageRunnerDependencies, 
  * finding of the factory's own, and says on the work item what reached it and what the pipeline
  * said. A job cancelled while it waits posts nothing.
  */
-export async function finishReview(deps: FactoryStageRunnerDependencies, run: StageRun, { workspace, gathered, written, footer, credit, ran }: Answered): Promise<StageOutcome> {
+export async function finishReview(deps: FactoryStageRunnerDependencies, run: StageRun, { workspace, gathered, checkedOut, written, footer, credit, ran }: Answered): Promise<StageOutcome> {
   const pullRequest = run.pullRequest!;
   const location = { project: run.job.project, repo: run.job.repo, pullRequestId: pullRequest.id };
   const pipeline = await pipelineAfterReview(deps, run, workspace.commit, gathered.reviewStartedAt);
@@ -178,16 +216,19 @@ export async function finishReview(deps: FactoryStageRunnerDependencies, run: St
     ...(criteria ? criteria.unmet.map((unmet) => ({ finding: unmetCriterionFinding(unmet), key: unmetCriterionKey(unmet) })) : []),
   ];
   const posted = await postReview(deps, run, pullRequest, criteria ? criteria.rest : written, credit, own, gathered.earlierFindings);
+  // Which kind of check ran (bug 739): after a round, a check of the changes since the last review; said wherever the review's summary goes.
+  const scopeNote = reviewScopeNote(checkedOut.reviewScope ?? FULL_REVIEW);
+  const summary = [scopeNote, posted.summary].filter(Boolean).join('\n\n');
   if (run.context.featureRun?.role === 'pull-request') {
     // The review of a whole Feature: its summary goes on the Feature's pull request as well as on the Feature, closed, so that no address job takes it for a comment to answer.
     await deps.pullRequests
-      .addThread(location, { content: wholeReviewComment(posted.summary, run.name, credit), status: 'closed' })
+      .addThread(location, { content: wholeReviewComment(summary, run.name, credit), status: 'closed' })
       .catch((error: unknown) => run.log.warn({ err: error }, "could not post the summary of the Feature's review on the pull request"));
   }
   // A finding still open from an earlier review is reported as found again, whether or not a thread was opened for it: it is still to be fixed.
   const found = posted.findings === null ? null : posted.findings.map(({ repeats: _repeats, ...finding }) => finding);
   const bar = postBar(run.settings.values);
-  const lead = [reviewedLead(pullRequest, posted.note, seen, bar.everyFinding), '', posted.summary];
+  const lead = [reviewedLead(pullRequest, posted.note, seen, bar.everyFinding), '', summary];
   return {
     status: 'succeeded',
     summary: run.job.automatic ? stageComment(AUTOMATIC_REVIEW_HEADING, lead, footer, credit) : stageComment(run.definition.heading, lead, footer, credit),

@@ -129,7 +129,7 @@ export class PullRequestRecords {
    */
   async changeHistory(job: { project: string; workItemId: number; repo: string }): Promise<JobOnRecord[]> {
     const rows = await this.db
-      .select({ id: jobs.id, stage: jobs.stage, status: jobs.status, model: jobs.model, sessionId: jobs.sessionId, pullRequestId: jobs.pullRequestId })
+      .select({ id: jobs.id, stage: jobs.stage, status: jobs.status, model: jobs.model, sessionId: jobs.sessionId, pullRequestId: jobs.pullRequestId, repoCommit: jobs.repoCommit })
       .from(jobs)
       .where(and(eq(jobs.project, job.project), eq(jobs.workItemId, job.workItemId), eq(jobs.repo, job.repo)))
       .orderBy(asc(jobs.createdAt), asc(sql`rowid`));

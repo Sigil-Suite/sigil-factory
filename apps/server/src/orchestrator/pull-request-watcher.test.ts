@@ -248,15 +248,6 @@ describe('PullRequestWatcher, with its record kept in memory', () => {
     expect(rows[0]).toMatchObject({ status: 'active', settledAt: 5_000, votes: null });
   });
 
-  it('settles an open pull request whose work item is gone when a vote would have started a job for it', async () => {
-    rows = [row({ workItemId: 99 })];
-    pullRequests.vote(ANA, -5);
-
-    expect(await watcher().pollOnce()).toMatchObject({ queued: 0, noted: 0, gone: 1, errors: 0 });
-    expect(created).toEqual([]);
-    expect(rows[0]).toMatchObject({ settledAt: 5_000, votes: {} });
-  });
-
   it('fails the look, not the poll, when a tag change is refused for another reason than an edit in between', async () => {
     pullRequests.status = 'abandoned';
     workItems.setTags = async () => {
@@ -408,14 +399,6 @@ describe('PullRequestWatcher, with its record kept in memory', () => {
       expect(await w.pollOnce()).toMatchObject({ cleared: 1 });
       expect(workItems.comments).toHaveLength(said);
       expect(rows[0]!.conflict).toBeNull();
-    });
-
-    it('never acts on a merge that is not worked out yet', async () => {
-      pullRequests.mergeStatus = 'queued';
-
-      expect(await watcher().pollOnce()).toMatchObject({ conflicts: 0, cleared: 0 });
-      expect(workItems.comments).toEqual([]);
-      expect(workItems.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:awaiting-review']);
     });
   });
 

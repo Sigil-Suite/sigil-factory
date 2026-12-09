@@ -43,6 +43,7 @@ import {
   type ReadDependencyFile,
 } from './dependency-changes.js';
 import { manifestsToRead, protectedHits, protectedPathsError, scriptsChanged, watchedHits, watchedNote, type ProtectedHit, type WatchedHit } from './path-checks.js';
+import { failedStepSection, failedStepThread } from './pipeline.js';
 import {
   HOLDOUT_ONLY_NOTE,
   HOLDOUT_PASSED_NOTE,
@@ -336,7 +337,13 @@ export async function publishFix(deps: FactoryStageRunnerDependencies, run: Stag
             await postClosedThread(deps, run, pullRequestId, withCredit(written, credit));
             return '';
           }
-        : null,
+        : gathered.failure && !run.catchUp
+          ? async (pullRequestId) => {
+              // Whether the fix ran the failed step before it pushed, said where people look first (bug 738).
+              await postClosedThread(deps, run, pullRequestId, withCredit(failedStepThread('fix', failedStepSection(written)), credit));
+              return '';
+            }
+          : null,
     ...(merge ? { merged: { from: merge.commit, setupFirst: conflicts, checkChange: !conflicts } } : {}),
     ...catchUp,
   });
@@ -477,8 +484,9 @@ async function verifyWork(
  */
 export function publishAddressed(deps: FactoryStageRunnerDependencies, run: StageRun, answered: Answered): Promise<StageOutcome> {
   const pullRequest = run.pullRequest!;
-  const { written, gathered } = answered;
+  const { written, gathered, checkedOut } = answered;
   const threads = gathered.openThreads;
+  const failedRun = (checkedOut.failedPipeline?.failed.steps.length ?? 0) > 0;
   return publish(deps, run, answered, {
     answer: written,
     origin: { addressing: { pullRequestId: pullRequest.id, threads: threads.length } },
@@ -486,7 +494,13 @@ export function publishAddressed(deps: FactoryStageRunnerDependencies, run: Stag
     nothingChanged: nothingChangedError(false, written),
     // A run of a Feature stops at a story whose address changed nothing while findings are left: what the agent left for a person is what it is told.
     unchanged: { pullRequestUrl: pullRequest.url, left: leftForPerson(written, threads) },
-    afterPush: async (pullRequestId) => ` ${await replyInThreads(deps, run, pullRequestId, written, threads, true, answered.credit)}`,
+    afterPush: async (pullRequestId) => {
+      if (failedRun) {
+        // Whether the job ran the failed step before it pushed, said where people look first (bug 738).
+        await postClosedThread(deps, run, pullRequestId, withCredit(failedStepThread('address', failedStepSection(written)), answered.credit));
+      }
+      return ` ${await replyInThreads(deps, run, pullRequestId, written, threads, true, answered.credit)}`;
+    },
   });
 }
 

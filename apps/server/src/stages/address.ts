@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { OpenReviewThread } from '../orchestrator/ports.js';
 import { literalText } from './feedback.js';
+import { FAILED_STEP_HEADING } from './pipeline.js';
 import { link, threadWord } from './wording.js';
 
 /**
@@ -62,6 +63,8 @@ const OUTCOME_WORDS: [RegExp, ThreadOutcome][] = [
 ];
 /** The heading of the section that ends the answer, in bold, as a heading, or followed by a colon. */
 const VERIFICATION_HEADING = /^\s*(?:[-*+]\s+)?(?:#{1,6}\s+)?[*_]{0,3}verification(?:[*_]{1,3}|\s*[:.]|\s*$)/i;
+/** The heading of the section on the failed pipeline steps (`RUN_FAILED_STEPS`), which ends a thread's entry as Verification does (bug 738). */
+const FAILED_STEP_SECTION = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:#{1,6}\\s+)?[*_]{0,3}${FAILED_STEP_HEADING}(?:[*_]{1,3}|\\s*[:.]|\\s*$)`, 'i');
 const CODE_FENCE = /^\s*(?:```|~~~)/;
 
 /** Reads a line as the heading of an entry. Null for a line that is not one. */
@@ -107,7 +110,8 @@ function entryText([first, ...more]: string[]): string {
 /**
  * Reads the address agent's answer as one entry for each thread it was given. An entry
  * starts at a heading that names the thread ("**Thread 3 (`src/a.ts`, line 4): changed.**")
- * and runs to the next such heading, to the Verification heading, or to the end; whatever
+ * and runs to the next such heading, to the Verification heading or the one on the failed
+ * pipeline steps, or to the end; whatever
  * comes before the first heading belongs to none. The heading may be in bold or not, a list
  * item, or a Markdown heading, and the place in brackets may be missing. A line inside a
  * fenced code block is never a heading.
@@ -132,7 +136,7 @@ export function parseAddressAnswer(answer: string, threads: Pick<OpenReviewThrea
       if (!entries.has(heading.id)) {
         entries.set(heading.id, current);
       }
-    } else if (!fenced && VERIFICATION_HEADING.test(line)) {
+    } else if (!fenced && (VERIFICATION_HEADING.test(line) || FAILED_STEP_SECTION.test(line))) {
       current = null;
     } else {
       current?.lines.push(line);

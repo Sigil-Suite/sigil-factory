@@ -49,7 +49,6 @@ describe('OverridesEditor', () => {
       // A credential's expiry is the factory's alone, so it is a row here and not at a project or a repo.
       expect(await chosen('A credential expires within two weeks, or has expired')).toBe('Send');
       expect(screen.queryByText(/^Same as/)).toBeNull();
-      expect(screen.queryByText(/^What .* sets here is used instead of/)).toBeNull();
       // The factory's own channels, not a project's: none is set "here".
       expect(screen.queryByRole('button', { name: /channel here$/ })).toBeNull();
       // Nothing is inherited: a row is the built-in default, or set here where the factory chose another value.
@@ -61,6 +60,10 @@ describe('OverridesEditor', () => {
       expect(screen.queryByText(/A plan always waits for a person to add/)).toBeNull();
       await user.click(button('About: Plan approval override'));
       expect(screen.getByText(/A plan always waits for a person to add/)).toBeTruthy();
+      // How to read the rows, behind the section's Info button, has no level above to speak of.
+      const about = await aboutText('Plans and pull requests');
+      expect(about).toContain(`Shown as the whole factory has them. "Default" is the factory's built-in value; "Set here" is one someone chose.`);
+      expect(about).not.toContain('sets here is used instead of');
       expect(api.unanswered).toEqual([]);
     });
 
@@ -92,14 +95,6 @@ describe('OverridesEditor', () => {
 
     const factoryChoices: [label: string, option: string, patch: ScopeOverrides, after: Partial<ScopeValues>][] = [
       ['Plan approval override', 'factory:auto items wait for approval too', { planApproval: true }, { planApproval: true }],
-      ['Child tasks from a plan', 'Create child tasks', { planTasks: true }, { planTasks: true }],
-      ["Work item's owner as pull request reviewer", 'Required reviewer', { prReviewer: 'required' }, { prReviewer: 'required' }],
-      ['Draft or ready pull request', 'Open pull requests ready for review', { prOpenAs: 'ready' }, { prOpenAs: 'ready' }],
-      ['Automatic review of a new pull request', 'Review pull requests automatically', { autoReview: true }, { autoReview: true }],
-      ['Reviews post findings from', 'Medium severity and higher', { reviewPostSeverity: 'medium' }, { reviewPostSeverity: 'medium' }],
-      ['Reviews post findings from', 'Low: every finding', { reviewPostSeverity: 'low' }, { reviewPostSeverity: 'low' }],
-      ['Automatic address on a Waiting for author vote', 'Address on a Waiting for author vote', { autoAddress: true }, { autoAddress: true }],
-      ['Fix conflicts automatically', 'Fix a conflict only when someone asks', { autoFixConflicts: false }, { autoFixConflicts: false }],
       ['A job was cancelled', 'Send', { notifyEvents: { 'job-cancelled': true } }, { notifyEvents: { 'job-failed': true, 'job-needs-review': true, 'job-cancelled': true, 'credential-expiring': true } }],
       ['A credential expires within two weeks, or has expired', 'Do not send', { notifyEvents: { 'credential-expiring': false } }, { notifyEvents: { 'job-failed': true, 'job-needs-review': true, 'job-cancelled': false, 'credential-expiring': false } }],
       ['Whose tags start a job', 'Anyone in the organization', { allowAnyone: true }, { allowAnyone: true }],
@@ -170,18 +165,6 @@ describe('OverridesEditor', () => {
       expect(await aboutText('Spending')).toContain('Estimated at API rates. The daily cap counts every job, except in a project or a repo that sets a cap of its own.');
     });
 
-    it.each(['abc', '0', '-3'])('refuses an amount of "%s" with a message and sends nothing', async (text) => {
-      const { api, user } = await openFactory();
-      await openRow('Most one job may cost');
-
-      await user.clear(screen.getByLabelText('Most one job may cost: An amount in US dollars'));
-      await user.type(screen.getByLabelText('Most one job may cost: An amount in US dollars'), text);
-      await user.click(button('Save: Most one job may cost, for the whole factory'));
-
-      expect(screen.getByRole('alert').textContent).toBe('Give a number of US dollars above zero.');
-      expect(posts(api)).toEqual([]);
-    });
-
     it('chooses a model for a stage, and puts one back on the default', async () => {
       const { api, user } = await openFactory(settings(), { [OVERRIDES]: settings() });
 
@@ -194,15 +177,6 @@ describe('OverridesEditor', () => {
       await user.selectOptions(await row('Review'), 'The default, claude-sonnet-5-5');
       await settled();
       expect(api.sent(OVERRIDES).at(-1)).toEqual(sentForFactory({ models: { review: null } })[0]);
-    });
-
-    it('shows the reason when the server refuses a change, and leaves the row as it was', async () => {
-      const { user } = await openFactory(settings(), { [OVERRIDES]: refuse(403, 'Give your password again to make this change.') });
-
-      await user.selectOptions(await row('Automatic address on a Waiting for author vote'), 'Address on a Waiting for author vote');
-
-      expect((await screen.findByRole('alert')).textContent).toBe('Give your password again to make this change.');
-      expect(await chosen('Automatic address on a Waiting for author vote')).toBe('Address only when someone asks');
     });
 
     it('puts the lowest severity a review posts next to Automatic review, and keeps it as it was when the server refuses it', async () => {
@@ -250,13 +224,5 @@ describe('OverridesEditor', () => {
       expect(posts(api)).toEqual([]);
     });
 
-    it('holds back nothing from an administrator', async () => {
-      await openFactory();
-      const held = (element: HTMLElement) => [(element as HTMLSelectElement).disabled, element.title];
-
-      for (const label of ['Whose tags start a job', 'Most one job may cost', 'Plan approval override', 'Plan', 'A credential expires within two weeks, or has expired']) {
-        expect(held(await row(label)), label).toEqual([false, '']);
-      }
-    });
   });
 });

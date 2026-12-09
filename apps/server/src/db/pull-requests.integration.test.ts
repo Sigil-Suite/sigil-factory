@@ -76,14 +76,14 @@ describe('PullRequestRecords', () => {
     expect((await new AuditLog(handle.db).list()).total).toBe(0);
   });
 
-  it('gives the jobs of a work item in its repo, oldest first, with whether a push by each is in the record of pushes or the audit log', async () => {
+  it('gives the jobs of a work item in its repo, oldest first, with the commit each checked out and whether a push by each is in the record of pushes or the audit log', async () => {
     const jobs = new JobRepository(handle.db, () => now);
     const create = async (stage: 'implement' | 'review' | 'fix' | 'address' | 'test', repo = REPO, workItemId = 42) => {
       now += 1;
       return jobs.create({ project: PROJECT, workItemId, repo, stage, triggeredBy: 'ana@example.com', triggerTag: `factory:${stage}`, triggeredAt: now });
     };
     const implement = await create('implement');
-    await jobs.finish(implement.id, { status: 'succeeded', model: 'claude-opus-5-5', pullRequestId: 7, branch: 'factory/wi-42' });
+    await jobs.finish(implement.id, { status: 'succeeded', model: 'claude-opus-5-5', pullRequestId: 7, branch: 'factory/wi-42', repoCommit: 'abc123' });
     const address = await create('address');
     await jobs.finish(address.id, { status: 'succeeded', model: 'claude-fable-5-2', pullRequestId: 7, branch: 'factory/wi-42' });
     const tests = await create('test');
@@ -103,11 +103,11 @@ describe('PullRequestRecords', () => {
     await records.recordPush({ project: PROJECT, repo: REPO, branch: 'factory/wi-42', jobId: tests.id });
 
     expect(await records.changeHistory(review)).toEqual([
-      { id: implement.id, stage: 'implement', status: 'succeeded', model: 'claude-opus-5-5', pullRequestId: 7, pushRecorded: true, agentRan: true },
-      { id: address.id, stage: 'address', status: 'succeeded', model: 'claude-fable-5-2', pullRequestId: 7, pushRecorded: false, agentRan: true },
-      { id: tests.id, stage: 'test', status: 'succeeded', model: null, pullRequestId: 7, pushRecorded: true, agentRan: true },
-      { id: merge.id, stage: 'fix', status: 'succeeded', model: null, pullRequestId: 7, pushRecorded: false, agentRan: false },
-      { id: review.id, stage: 'review', status: 'queued', model: null, pullRequestId: null, pushRecorded: false, agentRan: false },
+      { id: implement.id, stage: 'implement', status: 'succeeded', model: 'claude-opus-5-5', pullRequestId: 7, repoCommit: 'abc123', pushRecorded: true, agentRan: true },
+      { id: address.id, stage: 'address', status: 'succeeded', model: 'claude-fable-5-2', pullRequestId: 7, repoCommit: null, pushRecorded: false, agentRan: true },
+      { id: tests.id, stage: 'test', status: 'succeeded', model: null, pullRequestId: 7, repoCommit: null, pushRecorded: true, agentRan: true },
+      { id: merge.id, stage: 'fix', status: 'succeeded', model: null, pullRequestId: 7, repoCommit: null, pushRecorded: false, agentRan: false },
+      { id: review.id, stage: 'review', status: 'queued', model: null, pullRequestId: null, repoCommit: null, pushRecorded: false, agentRan: false },
     ]);
     expect(await records.changeHistory({ project: PROJECT, workItemId: 99, repo: REPO })).toEqual([]);
   });

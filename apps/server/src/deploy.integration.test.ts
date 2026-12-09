@@ -68,6 +68,53 @@ describe('deployment files', () => {
     expect(install).toContain('echo "WARNING: python3-pypdf is not in this release\'s packages');
   });
 
+  describe("headless Chromium's system libraries (bug 642)", () => {
+    const install = deploy('install.sh').replace(/\r\n/g, '\n');
+    // The installer's own lines, from its list of libraries to the line that counts what it installed, run with
+    // apt-cache answering from the packages a release is given here and apt-get saying what it was asked to install.
+    const block = (): string => {
+      const lines = install.split('\n');
+      const start = lines.findIndex((line) => line.startsWith('BROWSER_LIBRARIES=('));
+      const end = lines.findIndex((line) => line.startsWith('echo "Installed ${#browser_libraries[@]}'));
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      return lines.slice(start, end + 1).join('\n');
+    };
+    const installOn = (known: string[]) =>
+      spawnSync(
+        BASH!,
+        ['-c', ['set -euo pipefail', 'exec 3>&1', `apt-cache() { case " ${known.join(' ')} " in *" $2 "*) return 0 ;; *) return 100 ;; esac; }`, 'apt-get() { echo "apt-get $*" >&3; }', block()].join('\n')],
+        { encoding: 'utf8' },
+      );
+
+    it.skipIf(!BASH)("installs every library Playwright's Chromium loads, by the 64-bit time name where the release has it, and warns of one it lacks", () => {
+      // Like Ubuntu 24.04, with the 64-bit time names of six of them, and here with neither name of libdrm2.
+      const oldNames = ['libasound2', 'libatk-bridge2.0-0', 'libatk1.0-0', 'libatspi2.0-0', 'libcairo2', 'libcups2', 'libdbus-1-3', 'libgbm1', 'libglib2.0-0', 'libnspr4', 'libnss3', 'libpango-1.0-0', 'libx11-6', 'libxcb1', 'libxcomposite1', 'libxdamage1', 'libxext6', 'libxfixes3', 'libxkbcommon0', 'libxrandr2'];
+      const ran = installOn([...oldNames, 'libasound2t64', 'libatk-bridge2.0-0t64', 'libatk1.0-0t64', 'libatspi2.0-0t64', 'libcups2t64', 'libglib2.0-0t64']);
+
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.stdout.split('\n').filter(Boolean)).toEqual([
+        'apt-get install -y -qq --no-install-recommends libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2',
+        'Installed 20 of 21 system libraries for a headless browser',
+      ]);
+      expect(ran.stderr.trim()).toBe("WARNING: neither libdrm2t64 nor libdrm2 is in this release's packages, so a headless browser may not start in a job");
+    });
+
+    it.skipIf(!BASH)('asks apt-get for nothing, and does not stop, on a release that has none of them', () => {
+      const ran = installOn([]);
+
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.stdout.split('\n').filter(Boolean)).toEqual(['Installed 0 of 21 system libraries for a headless browser']);
+      expect(ran.stderr.match(/^WARNING: neither /gm)).toHaveLength(21);
+    });
+
+    it('installs them at the top level, after the sandbox tools, so that an upgrade adds them too', () => {
+      const lines = install.split('\n');
+
+      expect(lines.findIndex((line) => line.startsWith('mapfile -t browser_libraries < <(browser_packages)'))).toBeGreaterThan(lines.findIndex((line) => line.startsWith('apt-get install -y -qq ca-certificates')));
+    });
+  });
+
   it("sets the kernel's writeback and swap settings in a file of its own, which the playbook's removal takes away (bug 699)", () => {
     const install = deploy('install.sh');
     const playbook = readFileSync(path.join(repo, 'docs', 'playbooks', 'linux.md'), 'utf8');

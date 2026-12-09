@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildInfo } from '../orchestrator/ports.js';
 import { KIND_RULES } from './definitions.js';
-import { buildRefs } from './pipeline.js';
 import { buildRefusal, checkoutError, fixAttemptsRefusal, missingPullRequestError, modelNotExactRefusal, noSandboxError, notFactoryBranchError, notFactoryPullRequestError, setupFailedError, verificationRequiredRefusal } from './refusals.js';
 
 const BRANCH = 'factory/wi-42';
@@ -63,10 +62,6 @@ describe('refusals before the agent starts', () => {
     expect(buildRefusal({ ...FAILED, succeeded: true, result: 'succeeded' }, 7, BRANCH)).toBe(
       'The latest pipeline run for pull request 7, 20261123.4, succeeded, so there is nothing to fix.',
     );
-  });
-
-  it('looks for the run on the branch and on the merge ref', () => {
-    expect(buildRefs(BRANCH, 7)).toEqual(['refs/heads/factory/wi-42', 'refs/pull/7/merge']);
   });
 
   it('explains a checkout or setup that failed', () => {

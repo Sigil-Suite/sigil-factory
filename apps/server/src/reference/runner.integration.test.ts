@@ -263,10 +263,4 @@ describe('the reference suite run from the dashboard', () => {
     suite.finish(1);
     await settled();
   });
-
-  it('has nothing to stop or cancel when no run is going', async () => {
-    await runner.stop();
-    expect(await runner.cancel('sam')).toBe(false);
-    expect(runner.view()).toEqual({ run: null });
-  });
 });

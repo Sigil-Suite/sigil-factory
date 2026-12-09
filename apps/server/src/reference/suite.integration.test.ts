@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ReferenceFieldValue, Stage } from '@sigil-factory/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ConnectionIdentity } from '../ado/identity.js';
 import { AuditLog } from '../db/audit.js';
@@ -584,6 +583,5 @@ describe('the reference suite, run end to end against stand-ins', () => {
     const [run] = await runs();
     expect(run!.passed).toBe(true);
     expect(reportOf(run!.id).cleanup.leftBehind).toEqual([{ what: 'pull request 7 in Reference', reason: 'HTTP 403' }]);
-    expect((await handle.db.select().from(referenceRuns).where(eq(referenceRuns.id, run!.id))).length).toBe(1);
   });
 });

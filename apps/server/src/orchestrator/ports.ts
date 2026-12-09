@@ -722,6 +722,11 @@ export interface FailedBuildStep {
   logTail: string[];
   /** How many lines its log has in all; 0 when it has none. */
   logLines: number;
+  /**
+   * The command it ran, as the head of its log shows it (`stepCommand`); null when its log does
+   * not show one, as the Bash task's does not (bug 738).
+   */
+  command: string | null;
 }
 
 /** The failed steps of a run that are read, and how many failed in all. */

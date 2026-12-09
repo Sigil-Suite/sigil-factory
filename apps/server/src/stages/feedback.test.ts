@@ -232,14 +232,14 @@ describe('planRerun', () => {
     const rerun = planRerun({ stage: 'plan', previous: { ...previous, result: null }, comments: [result, comment('Make it a link.', 3)], totalComments: 2 });
 
     expect(rerun).toMatchObject({ previousResult: '1. Add a button, as posted.', previousJobId: 'job-1' });
-    expect(rerun?.feedback).toHaveLength(1);
+    expect(rerun?.feedback.map((entry) => entry.text)).toEqual(['Make it a link.']);
   });
 
   it('falls back to the result on the work item when the job itself was removed', () => {
     const rerun = planRerun({ stage: 'plan', previous: null, comments: [result, comment('Make it a link.', 3)], totalComments: 2 });
 
     expect(rerun).toMatchObject({ previousResult: '1. Add a button, as posted.', previousJobId: null, unread: 0 });
-    expect(rerun?.feedback).toHaveLength(1);
+    expect(rerun?.feedback.map((entry) => entry.text)).toEqual(['Make it a link.']);
   });
 
   it('is a first run when the transcript was removed and the result is not on the work item either', () => {

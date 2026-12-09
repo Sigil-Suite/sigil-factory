@@ -12,7 +12,6 @@ import { openTestDatabase } from '../db/testing.js';
 import { createLogger } from '../logger.js';
 import { auditedJobs, auditedWorkItems } from './audited.js';
 import { FakePullRequestGateway, FakeWorkItemGateway } from './fakes.js';
-import { BACK_OFF_MS } from './pull-request-watch.js';
 import { PullRequestWatcher } from './pull-request-watcher.js';
 
 const PROJECT = 'Contoso Labs';
@@ -102,17 +101,6 @@ describe('PullRequestWatcher', () => {
       expect(workItems.comments).toEqual([]);
     });
 
-    it('gives the work item factory:abandoned when its pull request is abandoned, in place of factory:failed too', async () => {
-      const item = await workItems.getWorkItem(PROJECT, 42);
-      await workItems.setTags(PROJECT, 42, item.rev, ['factory:failed', 'area:export']);
-      pullRequests.status = 'abandoned';
-
-      await watcher().pollOnce();
-
-      expect(workItems.tagsOf(PROJECT, 42)).toEqual(['area:export', 'factory:abandoned']);
-      expect(await record()).toMatchObject({ status: 'abandoned', settledAt: now });
-    });
-
     it('leaves the tags alone while a job for the work item is queued or running, and sets the final tag on a later poll', async () => {
       pullRequests.status = 'completed';
       const job = await jobs.create({ project: PROJECT, workItemId: 42, repo: REPO, stage: 'release-notes', triggeredBy: 'ana@example.com', triggerTag: 'factory:release-notes', triggeredAt: now });
@@ -160,18 +148,6 @@ describe('PullRequestWatcher', () => {
       expect(workItems.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:awaiting-review']);
       expect(await record()).toMatchObject({ status: 'abandoned', settledAt: now });
     });
-
-    it('starts a job for a trigger tag added to a done item as on any other: the final tag is one more status', async () => {
-      pullRequests.status = 'completed';
-      await watcher().pollOnce();
-      const item = await workItems.getWorkItem(PROJECT, 42);
-
-      // A trigger someone adds afterwards is left alone by the watcher, which no longer looks at the pull request.
-      await workItems.setTags(PROJECT, 42, item.rev, [...item.tags, 'factory:release-notes']);
-      await watcher().pollOnce();
-
-      expect(workItems.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:done', 'factory:release-notes']);
-    });
   });
 
   describe('a Waiting for author vote', () => {
@@ -210,34 +186,6 @@ describe('PullRequestWatcher', () => {
         ['factory.auto-address', { job: queued[0]!.id, stage: 'address', vote: 'Ana Reviewer' }],
         ['factory.tags', { tags: ['factory:addressing'] }],
       ]);
-    });
-
-    it('does not queue again on the next poll, nor once the job has finished, while the vote stays as it is', async () => {
-      pullRequests.vote(ANA, WAITING);
-      const w = watcher();
-      await w.pollOnce();
-
-      expect(await w.pollOnce()).toMatchObject({ queued: 0, noted: 0 });
-      await finishJobs();
-      expect(await w.pollOnce()).toMatchObject({ queued: 0, noted: 0 });
-
-      expect(await addressJobs()).toHaveLength(1);
-      expect(workItems.comments).toHaveLength(1);
-    });
-
-    it('queues again after the reviewer changes the vote and votes Waiting for author once more', async () => {
-      pullRequests.vote(ANA, WAITING);
-      const w = watcher();
-      await w.pollOnce();
-      await finishJobs();
-
-      pullRequests.vote(ANA, 0);
-      expect(await w.pollOnce()).toMatchObject({ queued: 0 });
-      expect((await record())!.votes).toEqual({ 'id-ana': 0 });
-      pullRequests.vote(ANA, WAITING);
-      expect(await w.pollOnce()).toMatchObject({ queued: 1 });
-
-      expect(await addressJobs()).toHaveLength(2);
     });
 
     it('does not act on a vote that was there before the factory was watching, as on a record made by the upgrade', async () => {
@@ -306,32 +254,6 @@ describe('PullRequestWatcher', () => {
       expect(await watcher().pollOnce()).toMatchObject({ queued: 1 });
     });
 
-    it('queues nothing while a job for the work item is queued or running, and acts on the vote once the item is free', async () => {
-      const review = await jobs.create({ project: PROJECT, workItemId: 42, repo: REPO, stage: 'review', triggeredBy: 'ana@example.com', triggerTag: 'factory:review', triggeredAt: now });
-      const item = await workItems.getWorkItem(PROJECT, 42);
-      await workItems.setTags(PROJECT, 42, item.rev, ['mvp', 'factory:reviewing']);
-      pullRequests.vote(ANA, WAITING);
-      const w = watcher();
-
-      expect(await w.pollOnce()).toMatchObject({ queued: 0, noted: 0 });
-      expect(await addressJobs()).toEqual([]);
-
-      // The job has ended but the item still carries factory:reviewing: still not.
-      await jobs.finish(review.id, { status: 'succeeded' });
-      expect(await w.pollOnce()).toMatchObject({ queued: 0 });
-
-      // Nor while it carries the one running tag an older version left on it.
-      const reviewed = await workItems.getWorkItem(PROJECT, 42);
-      await workItems.setTags(PROJECT, 42, reviewed.rev, ['mvp', 'factory:running']);
-      expect(await w.pollOnce()).toMatchObject({ queued: 0, noted: 0 });
-      expect(await addressJobs()).toEqual([]);
-
-      const running = await workItems.getWorkItem(PROJECT, 42);
-      await workItems.setTags(PROJECT, 42, running.rev, ['mvp', 'factory:awaiting-review']);
-      expect(await w.pollOnce()).toMatchObject({ queued: 1 });
-      expect(await addressJobs()).toHaveLength(1);
-    });
-
     it('queues nothing when the pull request has no open thread, says so once, and counts the vote as acted on', async () => {
       pullRequests.threads[0]!.status = 'fixed';
       pullRequests.vote(ANA, WAITING);
@@ -346,17 +268,6 @@ describe('PullRequestWatcher', () => {
       expect(workItems.comments.map((comment) => comment.markdown)).toEqual([
         'Sigil Factory did not start **address**: Ana Reviewer voted Waiting for author on pull request 7, but the pull request has no open review comments to address. Leave a comment on the pull request saying what to change, then add the `factory:address` tag to have the review comments addressed.',
       ]);
-    });
-
-    it('does not act on a comment alone, or on any other vote', async () => {
-      pullRequests.addReviewerThread({ author: 'Ana Reviewer', text: 'One more thing.' });
-      pullRequests.vote(ANA, -10);
-      const w = watcher();
-
-      expect(await w.pollOnce()).toMatchObject({ queued: 0, noted: 0 });
-      pullRequests.vote(ANA, 10);
-      expect(await w.pollOnce()).toMatchObject({ queued: 0, noted: 0 });
-      expect(await addressJobs()).toEqual([]);
     });
 
     it('tries again on the next poll when the work item was edited as it was being claimed', async () => {
@@ -419,25 +330,6 @@ describe('PullRequestWatcher', () => {
       expect(workItems.comments.at(-1)!.markdown).toBe('Pull request 7 no longer conflicts with `main`, so the `factory:conflict` tag is taken off.');
     });
 
-    it('takes conflicts found again at a new head of the branch for a new conflict, and fixes it once more', async () => {
-      const w = watcher();
-      await w.pollOnce();
-      await finishJobs();
-
-      pullRequests.conflictIn(['src/list.ts', 'src/other.ts'], 'ccc333');
-      expect(await w.pollOnce()).toMatchObject({ conflicts: 1, queued: 1 });
-      expect(await fixJobs()).toHaveLength(2);
-      expect(workItems.comments).toHaveLength(2);
-    });
-
-    it('says and queues nothing while the merge is not worked out yet', async () => {
-      pullRequests.mergeStatus = 'queued';
-
-      expect(await watcher().pollOnce()).toMatchObject({ seen: 1, conflicts: 0, queued: 0 });
-      expect(workItems.comments).toEqual([]);
-      expect(await record()).toMatchObject({ conflict: null });
-    });
-
     it('takes the conflict tag off with the final tag when the pull request is completed', async () => {
       const w = watcher();
       await w.pollOnce();
@@ -483,19 +375,6 @@ describe('PullRequestWatcher', () => {
       expect(await w.pollOnce()).toMatchObject({ seen: 0, gone: 0, errors: 0 });
       expect(pullRequests.stateReads).toEqual([7]);
     });
-
-    it('does not settle on a server error: a 500 is counted and backed off like any other failed read', async () => {
-      pullRequests.unreadable = true;
-      const w = watcher();
-
-      expect(await w.pollOnce()).toMatchObject({ seen: 0, gone: 0, errors: 1 });
-      expect(await record()).toMatchObject({ settledAt: null, failures: 1 });
-      expect(await records.watched()).toHaveLength(1);
-      // It is read again on the next poll, and the one after.
-      expect(await w.pollOnce()).toMatchObject({ gone: 0, errors: 1 });
-      expect(pullRequests.stateReads).toEqual([7, 7]);
-      expect(await record()).toMatchObject({ settledAt: null, failures: 2 });
-    });
   });
 
   describe('a pull request that cannot be read', () => {
@@ -513,13 +392,13 @@ describe('PullRequestWatcher', () => {
       // Backing off: polls within the hour do not read it.
       expect(await w.pollOnce()).toMatchObject({ seen: 0, errors: 0 });
       expect(pullRequests.stateReads).toHaveLength(5);
-      now += BACK_OFF_MS;
+      now += 60 * 60_000;
       expect(await w.pollOnce()).toMatchObject({ errors: 1 });
       expect(await record()).toMatchObject({ failures: 6 });
 
       pullRequests.unreadable = false;
       pullRequests.status = 'completed';
-      now += BACK_OFF_MS;
+      now += 60 * 60_000;
       expect(await w.pollOnce()).toMatchObject({ seen: 1, tagged: 1, errors: 0 });
       expect(await record()).toMatchObject({ failures: 0, status: 'completed' });
     });

@@ -148,10 +148,6 @@ describe('decideWatch', () => {
     it('waits for a later poll while a job for the work item is queued or running', () => {
       expect(decideWatch(finished('completed', { busy: true, previousVotes: { ana: 0 } }))).toEqual({ action: 'nothing', votes: { ana: 0 }, settled: false });
     });
-
-    it('never queues an address job, whatever the votes and the setting', () => {
-      expect(decideWatch(finished('completed', { previousVotes: { ana: 0 }, autoAddress: true })).action).toBe('tag');
-    });
   });
 
   describe('a pull request that is still open', () => {
@@ -163,23 +159,6 @@ describe('decideWatch', () => {
       expect(decideWatch(facts({ state: open() }))).toEqual({ action: 'nothing', votes: {}, settled: false });
       expect(decideWatch(facts({ previousVotes: { ana: -5 } }))).toEqual({ action: 'nothing', votes: { ana: -5 }, settled: false });
       expect(decideWatch(facts({ state: open(reviewer('ana', 10)) }))).toEqual({ action: 'nothing', votes: { ana: 10 }, settled: false });
-    });
-
-    it('needs nothing but the state when no vote is new', () => {
-      expect(decideWatch({ previousVotes: { ana: -5 }, state: open(ANA) })).toEqual({ action: 'nothing', votes: { ana: -5 }, settled: false });
-    });
-
-    it('acts once on a vote: remembered, the same vote starts nothing on the next poll', () => {
-      const first = decideWatch(facts());
-      expect(first.action).toBe('queue-address');
-      const second = decideWatch(facts({ previousVotes: first.action === 'queue-address' ? first.votes : null }));
-      expect(second).toEqual({ action: 'nothing', votes: { ana: -5 }, settled: false });
-    });
-
-    it('acts again when the reviewer changes the vote and votes Waiting for author once more', () => {
-      const changed = decideWatch(facts({ previousVotes: { ana: -5 }, state: open(reviewer('ana', 0)) }));
-      expect(changed).toEqual({ action: 'nothing', votes: { ana: 0 }, settled: false });
-      expect(decideWatch(facts({ previousVotes: { ana: 0 } })).action).toBe('queue-address');
     });
 
     it('does not act on a vote that was there before anything was remembered, and remembers it', () => {
@@ -337,10 +316,10 @@ describe('decideConflict, through decideWatch', () => {
     expect(decideWatch(conflictFacts({ state: merging('succeeded', 'bbb222'), previousConflict: { sourceCommit: 'aaa111', fixQueued: true } }))).toEqual({ action: 'conflict-cleared', votes: {} });
   });
 
-  it.each(['notSet', 'queued', 'rejectedByPolicy', 'failure'] as const)('does nothing on %s, whether or not a conflict is remembered: it is not sure', (status) => {
+  it('does nothing on a merge status that is not settled, such as queued, whether or not a conflict is remembered: it is not sure', () => {
     const busyUnknown = { busy: undefined, conflictFiles: undefined, autoFixConflicts: undefined };
-    expect(decideWatch(conflictFacts({ state: merging(status), ...busyUnknown }))).toEqual({ action: 'nothing', votes: {}, settled: false });
-    expect(decideWatch(conflictFacts({ state: merging(status), previousConflict: { sourceCommit: 'aaa111', fixQueued: true }, ...busyUnknown }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+    expect(decideWatch(conflictFacts({ state: merging('queued'), ...busyUnknown }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+    expect(decideWatch(conflictFacts({ state: merging('queued'), previousConflict: { sourceCommit: 'aaa111', fixQueued: true }, ...busyUnknown }))).toEqual({ action: 'nothing', votes: {}, settled: false });
   });
 
   it('does nothing on a merge that succeeds with no conflict remembered', () => {

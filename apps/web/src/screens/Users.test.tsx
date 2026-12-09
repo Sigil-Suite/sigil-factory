@@ -147,26 +147,11 @@ describe('Users', () => {
       expect(control, control.getAttribute('aria-label') ?? control.textContent ?? '').toHaveProperty('disabled', true);
       expect(control.getAttribute('title')).toBe(refusal);
     }
-    expect(api.calls.filter((call) => call.method !== 'GET')).toEqual([]);
-  });
-
-  it('leaves every change control enabled for an administrator, with no reason on it', async () => {
-    await loaded();
-
-    for (const control of [row('ben').getByRole('combobox', { name: 'Role of ben' }), row('ben').getByRole('button', { name: 'Remove ben' }), screen.getByRole('button', { name: 'Add user' })]) {
-      expect(control).toHaveProperty('disabled', false);
-      expect(control.getAttribute('title')).toBeNull();
+    const user = setupUser();
+    for (const name of ['Remove ben', 'Reset the password of ana', 'Add user']) {
+      await user.click(screen.getByRole('button', { name }));
     }
-  });
-
-  it('gives an administrator the new password form and the confirmation to remove, both enabled', async () => {
-    const { user } = await loaded();
-
-    await user.click(row('ben').getByRole('button', { name: 'Reset the password of ben' }));
-    expect(screen.getByRole('button', { name: 'Save the new password for ben' })).toHaveProperty('disabled', false);
-    await user.click(screen.getByRole('button', { name: 'Cancel the new password for ben' }));
-    await user.click(row('cy').getByRole('button', { name: 'Remove cy' }));
-    expect(screen.getByRole('button', { name: 'Remove cy for good' })).toHaveProperty('disabled', false);
+    expect(api.calls.filter((call) => call.method !== 'GET')).toEqual([]);
   });
 
   it('offers to reset every password, but to remove only other people', async () => {

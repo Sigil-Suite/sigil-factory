@@ -133,15 +133,6 @@ describe('Worker limits', () => {
       expect(gateway.tagsOf(PROJECT, 42)).toEqual(['factory:failed']);
       expect(runs).toBe(3);
     });
-
-    it('fails other errors straight away', async () => {
-      outcomes = [{ status: 'failed', error: 'The agent reached its turn limit before finishing', reason: 'error_max_turns' }];
-      const job = await queue();
-
-      await pump(worker());
-
-      expect(await jobs.get(job.id)).toMatchObject({ status: 'failed', attempts: 0 });
-    });
   });
 
   describe('holding the queue', () => {

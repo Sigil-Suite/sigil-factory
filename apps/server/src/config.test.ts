@@ -17,17 +17,29 @@ describe('loadConfig', () => {
   });
 
   it('puts the work folder where it is set, and denies the agent the data folder, the key and the credentials folder systemd gives it', () => {
-    const data = path.resolve('/srv/factory/data');
-    const config = loadConfig({
-      SIGIL_FACTORY_DATA_DIR: data,
-      SIGIL_FACTORY_WORK_DIR: '/srv/factory/work',
-      SIGIL_FACTORY_MASTER_KEY_FILE: '/etc/sigil-factory/master.key',
-      CREDENTIALS_DIRECTORY: path.resolve('/run/credentials/sigil-factory.service'),
-    });
+    const config = loadConfig(
+      {
+        SIGIL_FACTORY_DATA_DIR: '/srv/factory/data',
+        SIGIL_FACTORY_WORK_DIR: '/srv/factory/work',
+        SIGIL_FACTORY_MASTER_KEY_FILE: '/etc/sigil-factory/master.key',
+        CREDENTIALS_DIRECTORY: '/run/credentials/sigil-factory.service',
+      },
+      'linux',
+    );
 
-    expect(config.workDir).toBe(path.resolve('/srv/factory/work'));
-    expect(config.agentDeniedPaths).toHaveLength(10);
-    expect(config.agentDeniedPaths.every((rule) => /^(Read|Edit)\(\/\//.test(rule))).toBe(true);
+    expect(config.workDir).toBe('/srv/factory/work');
+    expect(config.agentDeniedPaths).toEqual([
+      'Read(//srv/factory/data)',
+      'Read(//srv/factory/data/**)',
+      'Edit(//srv/factory/data)',
+      'Edit(//srv/factory/data/**)',
+      'Read(//etc/sigil-factory/master.key)',
+      'Edit(//etc/sigil-factory/master.key)',
+      'Read(//run/credentials/sigil-factory.service)',
+      'Read(//run/credentials/sigil-factory.service/**)',
+      'Edit(//run/credentials/sigil-factory.service)',
+      'Edit(//run/credentials/sigil-factory.service/**)',
+    ]);
   });
 
   it('refuses a work folder that is the data folder, is inside it or holds it, naming the variables', () => {

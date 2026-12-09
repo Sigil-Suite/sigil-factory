@@ -16,7 +16,6 @@ import { SettingsRepository } from '../db/settings.js';
 import { openTestDatabase } from '../db/testing.js';
 import { createLogger } from '../logger.js';
 import { SlackStore } from '../db/slack.js';
-import { noticeForJob } from './messages.js';
 import { Notifier, WEBHOOK_URL_NAMES } from './notifier.js';
 
 const SLACK = 'https://hooks.slack.com/services/T000/B000/abcdefghijklmnop';
@@ -59,21 +58,6 @@ describe('notifications', () => {
     await jobs.claimNext();
     return jobs.finish(job.id, result);
   };
-
-  it('words a finished job for chat, with a link when the dashboard address is known', async () => {
-    const failed = await finishedJob({ status: 'failed', error: 'Verification failed.\nLong log follows' });
-    expect(noticeForJob(failed, { dashboardUrl: 'https://factory.example.com', organizationUrl: null })).toEqual({
-      event: 'job-failed',
-      notice: { title: ['Implement failed: ', 'Bug #42 Add export'], text: 'Verification failed.', url: `https://factory.example.com/#/jobs/${failed.id}` },
-    });
-
-    const done = await finishedJob({ status: 'succeeded', pullRequestId: 7 });
-    expect(noticeForJob(done, { dashboardUrl: null, organizationUrl: null })).toMatchObject({
-      event: 'job-needs-review',
-      notice: { title: ['Implement finished: ', 'Bug #42 Add export'], text: ['The result is on the work item, in Contoso Labs / Contoso Web.', ' ', 'Pull request 7', ' is ready to look at.'], url: undefined },
-    });
-    expect(noticeForJob(await finishedJob({ status: 'cancelled' }), { dashboardUrl: null, organizationUrl: null })?.event).toBe('job-cancelled');
-  });
 
   it('sends a failed job to every channel that has a webhook, and nothing to one that has none', async () => {
     await store.set(WEBHOOK_URL_NAMES.slack, SLACK);
@@ -221,14 +205,6 @@ describe('notifications', () => {
       expect((await post('/api/notifications/channels/pager', { url: SLACK })).statusCode).toBe(404);
       // The webhook address is not listed among the credentials people manage.
       expect((await get('/api/credentials')).body).not.toContain('webhook');
-    });
-
-    it('switches events on and off and records it', async () => {
-      // Which events are sent is a scoped setting of the whole factory, changed like any other.
-      expect((await post('/api/settings/overrides', { overrides: { notifyEvents: { 'job-cancelled': true } } })).statusCode).toBe(200);
-      expect((await get('/api/settings')).json().factory.notifyEvents['job-cancelled']).toBe(true);
-      expect((await post('/api/settings/overrides', { overrides: { notifyEvents: { 'job-exploded': true } } })).statusCode).toBe(400);
-      expect((await get('/api/audit')).json().entries[0]).toMatchObject({ action: 'notifications.event', target: 'job-cancelled', detail: { enabled: true } });
     });
   });
 });

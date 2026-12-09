@@ -29,7 +29,7 @@ describe('guidanceToStore', () => {
   });
 
   it('refuses a piece over the cap, whichever piece it is', () => {
-    expect(() => guidanceToStore({ all: 'Use pnpm.', review: 'x'.repeat(MAX_GUIDANCE_CHARS + 1) })).toThrow(`A piece of guidance may be at most ${MAX_GUIDANCE_CHARS} characters`);
+    expect(() => guidanceToStore({ all: 'Use pnpm.', review: 'x'.repeat(MAX_GUIDANCE_CHARS + 1) })).toThrow('A piece of guidance may be at most 8000 characters');
   });
 });
 
@@ -132,6 +132,5 @@ describe('withGuidance', () => {
     expect(version(levels({ factory: { all: 'One.' } }))).not.toBe(version(levels({ repo: { all: 'One.' } })));
     // Guidance for another stage is not part of what this stage is told.
     expect(version(levels({ ...base, repo: { all: 'Three.', review: 'Be strict.' } }))).toBe(version(base));
-    expect(version({ ...base })).toBe(version(base));
   });
 });

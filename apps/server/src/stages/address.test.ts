@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { addressedNote, leftForPerson, parseAddressAnswer, planAddressReplies, threadReply } from './address.js';
+import { addressedNote, answeredWithoutChangesLead, leftForPerson, parseAddressAnswer, planAddressReplies, threadReply } from './address.js';
 
 describe("the address agent's answer, thread by thread", () => {
   const threads = (...ids: number[]) => ids.map((id) => ({ id }));
@@ -114,7 +114,6 @@ describe("the address agent's answer, thread by thread", () => {
     ['Thread 5: unchanged. No.', 'answered'],
     ['Thread 5: No change. No.', 'answered'],
     ['Thread 5: left for a person. No.', 'left'],
-    ['Thread 5: Left for the reviewer. No.', 'left'],
     ['Thread 5: left. No.', 'left'],
     ['Thread 5: left open: No.', 'left'],
   ])('reads %j as %s', (answer, outcome) => {
@@ -162,7 +161,6 @@ describe("the address agent's answer, thread by thread", () => {
   it.each([
     ['**Verification**'],
     ['**Verification.** `npm test` passes.'],
-    ['**Verification:** `npm test` passes.'],
     ['## Verification'],
     ['Verification'],
     ['Verification: `npm test` passes.'],
@@ -171,6 +169,13 @@ describe("the address agent's answer, thread by thread", () => {
   ])('ends the last entry at the Verification heading written as %j', (heading) => {
     expect(read(`**Thread 3: changed.** Done.\n\n${heading}\n- \`npm ci\`: fine.`, 3)).toEqual([[3, 'changed', 'Done.']]);
   });
+
+  it.each([['**Failed pipeline step.** Ran `npm test`: passed.'], ['## Failed pipeline step'], ['- **Failed pipeline step**: could not run it.']])(
+    'ends the last entry at the section on the failed pipeline step written as %j, which is not a reply in the thread (bug 738)',
+    (heading) => {
+      expect(read(`**Thread 3: changed.** Done.\n\n${heading}\nNo Chrome here.\n\n**Verification**\n- \`npm ci\`: fine.`, 3)).toEqual([[3, 'changed', 'Done.']]);
+    },
+  );
 
   it('reads an entry that is only its heading, and one that comes after the Verification section', () => {
     expect(read('**Thread 3: changed.**\n\n**Verification**\nFine.\n\n**Thread 5: answered.** Late, but there.', 3, 5)).toEqual([
@@ -257,7 +262,7 @@ describe("the address agent's answer, thread by thread", () => {
       expect(planAddressReplies('**Thread 8: answered.** No.', given, 'Sigil Factory', true)).toMatchObject({ unmatched: 3, whole: null });
     });
 
-    it('posts the reviewer nothing of what the agent quoted that was not escaped by the agent: the entry goes in as written', () => {
+    it("posts the agent's entry in its thread as written, without escaping its Markdown or HTML", () => {
       const [reply] = planAddressReplies('**Thread 5: answered.** > Why <b>this</b> & not #12, !7 or @ana?\n\nBecause.', given, 'Sigil Factory', true).replies;
 
       expect(reply!.content).toBe('**Answered.**\n\n> Why <b>this</b> & not #12, !7 or @ana?\n\nBecause.\n\n_Sigil Factory, address stage._');
@@ -266,6 +271,11 @@ describe("the address agent's answer, thread by thread", () => {
 
   describe('what the work item is told', () => {
     const posted = { replied: 0, resolved: 0, failedReplies: 0, failedResolves: 0, whole: null };
+
+    it('leads with the pull request it answered on when no file was changed', () => {
+      const url = 'https://dev.azure.com/example/_git/repo/pullrequest/7';
+      expect(answeredWithoutChangesLead({ id: 7, url })).toBe(`Answered the open review comments on pull request [!7](${url}) without changing any files.`);
+    });
 
     it('says how many threads were replied to and how many resolved', () => {
       expect(addressedNote(2, { unmatched: 0 }, { ...posted, replied: 2, resolved: 1 })).toBe('Replied in 2 of 2 threads and resolved 1. A thread that was answered or left for a person stays open.');

@@ -377,13 +377,6 @@ describe('AgentRunner', () => {
       expect((await jobs.listEvents(jobId)).some((event) => event.type === 'sandbox')).toBe(false);
     });
 
-    it('runs review and release notes where there is no sandbox as before, with their read-only git commands, recording nothing', async () => {
-      await runnerWith([init, success('done')], WINDOWS).run(request({ stage: 'review' }), new AbortController().signal);
-
-      expect(calls[0]!.options!.settings).toEqual({ disableAllHooks: true, ...repoSettingsOverrides('api-key'), ...THINKING_SETTINGS });
-      expect((await jobs.listEvents(jobId)).some((event) => event.type === 'sandbox')).toBe(false);
-    });
-
     it('runs implement where there is no sandbox only when the setting accepts it, unconfined, and records that it ran without one', async () => {
       const result = await runnerWith([init, success('done')], WINDOWS).run(request({ stage: 'implement', allowUnsandboxed: true }), new AbortController().signal);
 

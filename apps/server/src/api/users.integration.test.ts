@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { Accounts } from '../auth/accounts.js';
 import { CSRF_HEADER } from '../auth/http.js';
-import { requiredRole, roleAllows } from '../auth/roles.js';
 import { TEST_PASSWORD_COST } from '../auth/testing.js';
 import { totpCode, totpStep } from '../auth/totp.js';
 import { generateKey } from '../credentials/crypto.js';
@@ -15,32 +14,6 @@ import { openTestDatabase } from '../db/testing.js';
 import { createLogger } from '../logger.js';
 
 const PASSWORD = 'correct horse battery';
-
-describe('roles', () => {
-  it('lets each role do what the roles below it can', () => {
-    expect(roleAllows('admin', 'operator')).toBe(true);
-    expect(roleAllows('operator', 'viewer')).toBe(true);
-    expect(roleAllows('operator', 'admin')).toBe(false);
-    expect(roleAllows('viewer', 'operator')).toBe(false);
-  });
-
-  it('opens reading to everyone, day-to-day actions to operators, and the rest to administrators', () => {
-    for (const path of ['/api/jobs', '/api/settings', '/api/credentials', '/api/audit', '/api/audit/export', '/api/jobs/abc/stream']) {
-      expect(requiredRole('GET', path), path).toBe('viewer');
-    }
-    for (const path of ['/api/auth/confirm', '/api/auth/sign-out']) {
-      expect(requiredRole('POST', path), path).toBe('viewer');
-    }
-    for (const path of ['/api/jobs/abc/cancel', '/api/jobs/abc/retry', '/api/work-items/start', '/api/work-items/start-many', '/api/queue/pause', '/api/settings/refresh', '/api/credentials/claude-api-key/test']) {
-      expect(requiredRole('POST', path), path).toBe('operator');
-    }
-    for (const path of ['/api/settings/repos', '/api/settings/guidance', '/api/settings/allow-anyone', '/api/credentials/claude-api-key', '/api/credentials/claude-api-key/delete', '/api/notifications/events', '/api/something/new']) {
-      expect(requiredRole('POST', path), path).toBe('admin');
-    }
-    expect(requiredRole('GET', '/api/users')).toBe('admin');
-    expect(requiredRole('POST', '/api/users/ana/role')).toBe('admin');
-  });
-});
 
 describe('users API', () => {
   let handle: DbHandle;

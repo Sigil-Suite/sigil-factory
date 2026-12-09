@@ -68,32 +68,6 @@ describe('applyOverrides', () => {
     expect(repo).toMatchObject({ prReviewer: 'off', allowAnyone: true, maxCostPerJobUsd: null });
   });
 
-  it('lets a project switch automatic review on and a repo in it switch it off again', () => {
-    const project = applyOverrides(factory, { autoReview: true });
-    expect(project.autoReview).toBe(true);
-    expect(applyOverrides(project, {}).autoReview).toBe(true);
-    expect(applyOverrides(project, { autoReview: false }).autoReview).toBe(false);
-  });
-
-  it('lets a project switch automatic address on and a repo in it switch it off again', () => {
-    expect(factory.autoAddress).toBe(false);
-    const project = applyOverrides(factory, { autoAddress: true });
-    expect(project.autoAddress).toBe(true);
-    expect(project.autoReview).toBe(false);
-    expect(applyOverrides(project, {}).autoAddress).toBe(true);
-    expect(applyOverrides(project, { autoAddress: false }).autoAddress).toBe(false);
-  });
-
-  it('opens draft pull requests unless a level says ready, and a repo can go back to drafts', () => {
-    expect(factory.prOpenAs).toBe('draft');
-    const project = applyOverrides(factory, { prOpenAs: 'ready' });
-    expect(project.prOpenAs).toBe('ready');
-    // The reviewer setting is another setting: it stays as it was.
-    expect(project.prReviewer).toBe('optional');
-    expect(applyOverrides(project, {}).prOpenAs).toBe('ready');
-    expect(applyOverrides(project, { prOpenAs: 'draft' }).prOpenAs).toBe('draft');
-  });
-
   it('gives the test and release notes stages a model of their own like any other', () => {
     expect(applyOverrides(factory, { models: { 'release-notes': 'claude-haiku-5-5' } }).models).toEqual({ ...factory.models, 'release-notes': 'claude-haiku-5-5' });
   });

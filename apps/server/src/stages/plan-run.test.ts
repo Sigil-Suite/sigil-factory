@@ -90,7 +90,7 @@ describe('the gate implement starts through', () => {
     const gate = await gateImplement(deps, job(), workItem, settings(), run, log);
 
     expect(gate).toEqual({ built: expect.objectContaining({ id: plan.id, rev: 2, state: 'Approved', approval: { rev: 2, by: 'ana@example.com', at: expect.any(String), how: 'state' } }) });
-    expect(recorded).toHaveLength(1);
+    expect(recorded).toEqual([(gate as { built: unknown }).built]);
   });
 
   it('refuses a Draft where approval is required, and builds from it on a factory:auto item with the override off', async () => {

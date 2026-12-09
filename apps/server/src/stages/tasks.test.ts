@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { MAX_PLAN_TASKS, parsePlanTasks, plannedTasks, planWithTasks } from './tasks.js';
+import { parsePlanTasks, plannedTasks, planWithTasks } from './tasks.js';
 
 describe('parsePlanTasks', () => {
   it('takes the tasks block off the end of a plan', () => {
@@ -21,7 +21,7 @@ describe('parsePlanTasks', () => {
     const lines = Array.from({ length: 20 }, (_, index) => `Task ${index + 1} ${'x'.repeat(300)}`);
     const parsed = parsePlanTasks(`Plan.\n\n\`\`\`tasks\n${lines.join('\n')}\n\`\`\``);
 
-    expect(parsed.tasks).toHaveLength(MAX_PLAN_TASKS);
+    expect(parsed.tasks).toHaveLength(12);
     expect(parsed.tasks[0]).toHaveLength(200);
   });
 

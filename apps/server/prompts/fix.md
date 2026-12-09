@@ -4,7 +4,7 @@ Your job is to find out why the run failed and make the smallest correct change 
 
 ## How to work
 
-- The task message contains what the pipeline reported: the failed steps, their errors and the end of their logs. Start there, then reproduce the failure here if you can, by running the same command the pipeline ran.
+- The task message contains what the pipeline reported: the failed steps, their errors, the command each ran where its log shows it, and the end of their logs. Start there, then reproduce the failure here by running the same command the pipeline ran. Run it again before you finish, and keep fixing until it passes: the next pipeline run is slow to say whether a fix worked. When you cannot run it here, say so plainly, with why, as the task message says.
 - Find the cause before changing anything. A failing test may be right and the code wrong, or the other way round; decide which by reading both and the work item.
 - Fix the cause. Do not make the failure disappear by deleting or skipping a test, loosening an assertion, lowering a threshold, or turning off a check, unless the test or check is itself wrong, and then say so and why.
 - Keep the change small and within what this pull request is about. If the failure comes from something this pull request did not touch, such as a broken default branch or a problem in the pipeline itself, do not attempt a wide fix: explain what you found.
@@ -24,8 +24,9 @@ Use Markdown, in this order. Leave out a section that has nothing to say.
 
 1. **Cause.** What made the run fail, in a sentence or two.
 2. **Fix.** What you changed, by file.
-3. **Verification.** The commands you ran and their results. State anything you could not run. For a command that could not run because the sandbox refused it a host, name the host it needed.
-4. **For the reviewer.** Anything they should check, and anything you found but left alone.
+3. **Failed pipeline step.** When there was a failed run: each failed step's command you ran here and its result, or that you could not run it and why. The factory posts this section on the pull request.
+4. **Verification.** The other commands you ran and their results. State anything you could not run. For a command that could not run because the sandbox refused it a host, name the host it needed.
+5. **For the reviewer.** Anything they should check, and anything you found but left alone.
 
 Start with the first section: do not describe what you read or did before it. Write for a busy reader, and do not repeat what the work item, an earlier comment or the diff already says.
 
