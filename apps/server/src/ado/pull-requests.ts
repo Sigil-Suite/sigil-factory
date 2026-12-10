@@ -39,6 +39,8 @@ interface RawPullRequest {
   /** By its name, as the service answers; a number where it gives its enum's value. */
   mergeStatus?: string | number;
   lastMergeSourceCommit?: { commitId?: string } | null;
+  lastMergeTargetCommit?: { commitId?: string } | null;
+  lastMergeCommit?: { commitId?: string } | null;
   /** Who completed or abandoned it, and when; absent while it is open. */
   closedBy?: { id?: string; displayName?: string; uniqueName?: string } | null;
   closedDate?: string;
@@ -249,6 +251,30 @@ export class AdoPullRequests implements PullRequestGateway {
   }
 
   /**
+   * Asks Azure DevOps to work the merge out again: an update with `mergeStatus: queued` and
+   * nothing else, as its "Restart merge" does (bug 754).
+   */
+  async restartMerge(location: PullRequestLocation): Promise<void> {
+    await this.client.patch<RawPullRequest>(`${this.path(location.repo)}/${location.pullRequestId}`, {
+      project: location.project,
+      query: { 'api-version': API_VERSION },
+      body: { mergeStatus: 'queued' },
+    });
+  }
+
+  /**
+   * The commit a branch is at, from the repo's refs. The filter matches every ref whose name
+   * begins with it, so the branch is picked out by its whole name.
+   */
+  async branchHead(location: { project: string; repo: string; branch: string }): Promise<string | null> {
+    const found = await this.client.get<{ value?: { name?: string; objectId?: string }[] }>(`git/repositories/${encodeURIComponent(location.repo)}/refs`, {
+      project: location.project,
+      query: { filter: `heads/${location.branch}`, 'api-version': API_VERSION },
+    });
+    return found.value?.find((ref) => ref.name === `refs/heads/${location.branch}`)?.objectId || null;
+  }
+
+  /**
    * Starts a comment thread on a pull request. With a file and line it is attached to
    * that line of the new version of the file; otherwise it is a general comment. It is
    * active unless another status is asked for.
@@ -350,6 +376,8 @@ function stateOf(found: RawPullRequest): PullRequestState {
       })),
     mergeStatus: mergeStatusOf(found.mergeStatus),
     sourceCommit: found.lastMergeSourceCommit?.commitId || null,
+    targetCommit: found.lastMergeTargetCommit?.commitId || null,
+    mergeCommit: found.lastMergeCommit?.commitId || null,
     ...(typeof found.isDraft === 'boolean' ? { isDraft: found.isDraft } : {}),
     targetBranch: stripRef(found.targetRefName ?? ''),
     closed: status === 'completed' || status === 'abandoned' ? closedOf(found) : null,

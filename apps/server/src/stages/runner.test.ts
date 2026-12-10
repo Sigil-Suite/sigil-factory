@@ -9,7 +9,7 @@ import type { JobRow, JobWaitingFor } from '../db/schema.js';
 import { createLogger } from '../logger.js';
 import { FakeWorkItemGateway } from '../orchestrator/fakes.js';
 import { featureBranchNote, missingFeatureBranchMessage, type JobFeatureBranch } from '../orchestrator/feature-branch.js';
-import type { BuildInfo, BuildStepIssues, FailedSteps, FeatureRunPart, MergeStatus, NewPullRequest, OpenPullRequest, OpenReviewThread, RelatedOptions, ReviewThread, StoryJobStep, ThreadReply, ThreadStatus, WorkItemContext, WorkItemSnapshot } from '../orchestrator/ports.js';
+import type { BuildInfo, BuildStepIssues, FailedSteps, FeatureRunPart, MergeStatus, NewPullRequest, OpenPullRequest, OpenReviewThread, RelatedOptions, ReviewThread, StoryJobStep, ThreadReply, ThreadStatus, WorkItemContext, WorkItemSnapshot, WorkItemText } from '../orchestrator/ports.js';
 import type { FileChange } from '../workspace/changes.js';
 import { MissingTargetBranchError } from '../workspace/target-branch.js';
 import { MAX_SCANNED_COMMENTS, type PreviousRun } from './feedback.js';
@@ -146,6 +146,10 @@ describe('FactoryStageRunner', () => {
   /** Every comment on the work item, for a read further back. */
   let allComments: WorkItemContext['comments'];
   let commentReads: number[];
+  /** The work item's text as it was when the previous result was posted, as its history gives it, or the failure to read it; null for the same as now. */
+  let earlierText: WorkItemText | Error | null;
+  /** The times the work item's text was asked for as it was then. */
+  let textReads: string[];
   let previousRun: PreviousRun | null;
   let recordedReruns: { jobId: string; feedbackComments: number; previousJobId: string | null }[];
   let recordRerunError: Error | null;
@@ -220,6 +224,20 @@ describe('FactoryStageRunner', () => {
   /** What Azure DevOps reports of merging the pull request, the files it lists in conflict, and whether reading the state fails. */
   let mergeStatus: MergeStatus;
   let conflictList: string[] | Error;
+  /**
+   * The merge Azure DevOps keeps: the target branch's head and the merge commit when it last
+   * worked it out; what a restart works out (null: the same again), whether a restart is refused,
+   * how many reads after one give `queued`, and the restarts asked for (bug 754).
+   */
+  let mergeKept: { targetCommit: string | null; mergeCommit: string | null };
+  let onRestart: { mergeStatus: MergeStatus; targetCommit: string; mergeCommit: string | null } | null;
+  let restartError: Error | null;
+  let queuedAfterRestart: number;
+  let queuedReads: number;
+  let restarts: number;
+  /** The waits of a fix for a restarted merge, and the clock they move on. */
+  let mergeWaits: number[];
+  let mergeClock: number;
   /** Whether committing fails, and whether listing what the agent touched fails. */
   let commitError: Error | null;
   let unstagedError: Error | null;
@@ -270,6 +288,13 @@ describe('FactoryStageRunner', () => {
       serviceFolders: SERVICE_FOLDERS,
       ...(factoryName ? { factoryName } : {}),
       ...(pipelineWait ? { pipelineWait } : {}),
+      mergeRestart: {
+        now: () => mergeClock,
+        sleep: async (ms) => {
+          mergeWaits.push(ms);
+          mergeClock += ms;
+        },
+      },
       context: {
         getContext: async (_project, _id, related) => {
           contextReads += 1;
@@ -279,6 +304,12 @@ describe('FactoryStageRunner', () => {
         listComments: async (_project, _id, max) => {
           commentReads.push(max);
           return { comments: allComments.slice(-max), totalComments: allComments.length };
+        },
+        textAsOf: async (_project, _id, at) => {
+          textReads.push(at);
+          if (earlierText instanceof Error) throw earlierText;
+          const now = context(contextExtra);
+          return earlierText ?? { title: now.workItem.title, description: now.description, acceptanceCriteria: now.acceptanceCriteria };
         },
       },
       previousRun: () => previousRun,
@@ -454,8 +485,20 @@ describe('FactoryStageRunner', () => {
         listOpenThreads: async () => openThreads,
         getState: async () => {
           if (stateError) throw stateError;
-          return { status: 'active', reviewers: [], mergeStatus, sourceCommit: COMMIT, targetBranch: 'main' };
+          const read = queuedReads > 0 ? 'queued' : mergeStatus;
+          queuedReads = Math.max(0, queuedReads - 1);
+          return { status: 'active', reviewers: [], mergeStatus: read, sourceCommit: COMMIT, ...mergeKept, targetBranch: 'main' };
         },
+        restartMerge: async () => {
+          restarts += 1;
+          if (restartError) throw restartError;
+          if (onRestart) {
+            ({ mergeStatus } = onRestart);
+            mergeKept = { targetCommit: onRestart.targetCommit, mergeCommit: onRestart.mergeCommit };
+          }
+          queuedReads = queuedAfterRestart;
+        },
+        branchHead: async () => null,
         listConflicts: async () => {
           if (conflictList instanceof Error) throw conflictList;
           return conflictList;
@@ -552,6 +595,14 @@ describe('FactoryStageRunner', () => {
     relatedSettings = null;
     mergeStatus = 'succeeded';
     conflictList = [];
+    mergeKept = { targetCommit: 'main-1', mergeCommit: 'merge-1' };
+    onRestart = null;
+    restartError = null;
+    queuedAfterRestart = 0;
+    queuedReads = 0;
+    restarts = 0;
+    mergeWaits = [];
+    mergeClock = 0;
     commitError = null;
     unstagedError = null;
     stateError = null;
@@ -625,6 +676,8 @@ describe('FactoryStageRunner', () => {
     recentComments = null;
     allComments = [];
     commentReads = [];
+    earlierText = null;
+    textReads = [];
     previousRun = null;
     recordedReruns = [];
     recordRerunError = null;
@@ -1228,6 +1281,17 @@ describe('FactoryStageRunner', () => {
     await stageRunner().run(await queue('implement'), workItem, new AbortController().signal, { ...settings, values: { ...settings.values, agentCommandMinutes: 7 } });
 
     expect(agentRequests[0]!.commandMinutes).toBe(7);
+  });
+
+  it("runs the agent with its stage's turn limit from the job's settings, and no other stage's", async () => {
+    const settings = jobSettings();
+    const values = { ...settings.values, turnLimitImplement: 450, turnLimitReview: 25 };
+
+    await stageRunner().run(await queue('implement'), workItem, new AbortController().signal, { ...settings, values });
+    await runner().run(await queue('plan'), workItem, new AbortController().signal);
+
+    // A job whose settings set nothing runs with its stage's built-in limit.
+    expect(agentRequests.map((request) => request.maxTurns)).toEqual([450, 60]);
   });
 
   it("passes the repo's environment and the job's places to the agent, and names a variable the factory no longer takes", async () => {
@@ -2023,8 +2087,127 @@ describe('FactoryStageRunner', () => {
       expect(prepared).toEqual([]);
     });
 
+    describe('a merge status Azure DevOps kept from before its target branch moved (bug 754)', () => {
+      /** A green run of the pull request's merge ref, which built the merge Azure DevOps had worked out with main at main-1. */
+      const greenOfMerge = (commit: string): BuildInfo => ({ id: 658, number: '20261209.6', pipeline: 'Contoso App', finished: true, succeeded: true, result: 'succeeded', commit, ref: 'refs/pull/7/merge', sourceCommit: COMMIT });
+
+      beforeEach(() => {
+        mergeStatus = 'succeeded';
+        mergeKept = { targetCommit: 'main-1', mergeCommit: 'merge-1' };
+        latestBuild = greenOfMerge('merge-1');
+      });
+
+      it('asks Azure DevOps to work the merge out again, and runs on the conflict it then finds, though the status it kept said the merge succeeded', async () => {
+        onRestart = { mergeStatus: 'conflicts', targetCommit: 'main-2', mergeCommit: null };
+
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(restarts).toBe(1);
+        expect(merges).toEqual(['main']);
+        expect(commits[0]!.message).toBe('Merge main for: Add export\n\nWork item #42. The branch conflicted with main: merged it with no conflicts. By Sigil Factory.');
+        expect(outcome).toMatchObject({ status: 'succeeded', mergedTarget: true });
+      });
+
+      it('merges the target branch in and pushes when the merge succeeds again but the green run built it with an earlier head of the target branch', async () => {
+        onRestart = { mergeStatus: 'succeeded', targetCommit: 'main-2', mergeCommit: 'merge-2' };
+
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(merges).toEqual(['main']);
+        expect(agentRequests).toEqual([]);
+        expect(published).toEqual(['merge main', 'commit onto main: Merge main for: Add export', 'push factory/wi-42']);
+        expect(commits[0]!.message).toBe('Merge main for: Add export\n\nWork item #42. Pipeline run 20261209.6 built the pull request with an earlier main: merged the current one with no conflicts. By Sigil Factory.');
+        expect(outcome.status === 'succeeded' && outcome.summary).toContain(
+          'Pipeline run 20261209.6 built the pull request with an earlier `main`, which has moved on since. Merged `main` into the branch `factory/wi-42`, with no conflicts. Pushed the merge to pull request [!7](https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7), so that its pipeline builds it with the current one.',
+        );
+      });
+
+      it('pushes nothing, and says the next run builds the current merge, when the branch already holds the target branch the outdated run did not', async () => {
+        onRestart = { mergeStatus: 'succeeded', targetCommit: 'main-2', mergeCommit: 'merge-2' };
+        mergeResult = { outcome: 'up-to-date' };
+
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(published).toEqual(['merge main']);
+        expect(outcome.status === 'succeeded' && outcome.summary).toContain(
+          'Pipeline run 20261209.6 built the pull request with an earlier `main`, which has moved on since. The branch `factory/wi-42` already held `main`, so nothing was merged. Pull request [!7](https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7) had no failed pipeline run to fix either, so nothing was pushed and no agent was run: its next pipeline run builds it with the current `main`.',
+        );
+      });
+
+      it('merges the target branch in when the run still in progress builds an earlier merge, rather than wait for it', async () => {
+        latestBuild = { ...greenOfMerge('merge-1'), finished: false, succeeded: false, result: 'inProgress' };
+        onRestart = { mergeStatus: 'succeeded', targetCommit: 'main-2', mergeCommit: 'merge-2' };
+
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(merges).toEqual(['main']);
+        expect(outcome).toMatchObject({ status: 'succeeded', mergedTarget: true });
+      });
+
+      it('merges the target branch in when the green run built a merge Azure DevOps had already worked out again before the fix started', async () => {
+        // The watcher restarted the merge when main moved, so what Azure DevOps keeps is newer than what the run built.
+        mergeKept = { targetCommit: 'main-2', mergeCommit: 'merge-2' };
+        onRestart = { mergeStatus: 'succeeded', targetCommit: 'main-2', mergeCommit: 'merge-3' };
+
+        await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(merges).toEqual(['main']);
+      });
+
+      it('still has nothing to fix when the green run built the merge with the target branch as it is', async () => {
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(restarts).toBe(1);
+        expect(outcome.status === 'failed' && outcome.error).toBe('The latest pipeline run for pull request 7, 20261209.6, succeeded, so there is nothing to fix.');
+        expect(merges).toEqual([]);
+        expect(prepared).toEqual([]);
+      });
+
+      it('does not judge a run of the branch itself, which merged nothing', async () => {
+        latestBuild = { ...greenOfMerge(COMMIT), ref: 'refs/heads/factory/wi-42' };
+        onRestart = { mergeStatus: 'succeeded', targetCommit: 'main-2', mergeCommit: 'merge-2' };
+
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(outcome.status === 'failed' && outcome.error).toContain('succeeded, so there is nothing to fix');
+        expect(merges).toEqual([]);
+      });
+
+      it('waits for the restarted merge while Azure DevOps reads it as queued, then acts on what it works out', async () => {
+        queuedAfterRestart = 2;
+        onRestart = { mergeStatus: 'conflicts', targetCommit: 'main-2', mergeCommit: null };
+
+        await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(mergeWaits).toEqual([3_000, 3_000]);
+        expect(merges).toEqual(['main']);
+      });
+
+      it('stops waiting after a minute, and goes on as if the pull request does not conflict', async () => {
+        queuedAfterRestart = 1_000;
+        onRestart = { mergeStatus: 'conflicts', targetCommit: 'main-2', mergeCommit: null };
+
+        const outcome = await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(mergeWaits).toHaveLength(20);
+        expect(mergeWaits.every((ms) => ms === 3_000)).toBe(true);
+        expect(outcome.status === 'failed' && outcome.error).toContain('succeeded, so there is nothing to fix');
+        expect(merges).toEqual([]);
+      });
+
+      it('goes on with the merge status it kept when the restart is refused', async () => {
+        restartError = new Error('TF401027: You need the Git permission Contribute to perform this action.');
+        mergeStatus = 'conflicts';
+
+        await runner().run(await queue('fix'), workItem, new AbortController().signal);
+
+        expect(restarts).toBe(1);
+        expect(merges).toEqual(['main']);
+      });
+    });
+
     describe('a pull request Azure DevOps reports in conflict', () => {
-      const PR_LINK = '[!7](https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7)';
+      const PR_LINK ='[!7](https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7)';
       const RESOLVED = '**Conflicts resolved.**\n\n- `src/list.ts`: kept both the new sort and the renamed field.';
 
       beforeEach(() => {
@@ -4518,7 +4701,7 @@ describe('FactoryStageRunner', () => {
       expect(outcome.status === 'succeeded' && outcome.summary).toContain('## Refinement\n\n**This is a revision of the earlier result**, taking into account 1 comment');
     });
 
-    it('is a rerun with no new comments when nobody has commented since: the work item may have changed', async () => {
+    it('is a rerun with no new comments when nobody has commented since, and says the work item is as it was then when its history says so', async () => {
       previousRun = { jobId: 'job-earlier', finishedAt: FINISHED, result: '1. Add an export button.' };
       recentComments = allComments = [said('Please plan this.', '2026-11-20T11:00:00Z'), earlierPlan];
 
@@ -4526,11 +4709,40 @@ describe('FactoryStageRunner', () => {
 
       const prompt = agentRequests[0]!.prompt;
       expect(prompt).toContain('This is a rerun of the plan stage with feedback.');
-      expect(prompt).toContain('Nobody has commented on the work item since it was posted. The work item itself may have changed');
+      expect(prompt).toContain("Nobody has commented on the work item since it was posted. The work item's title, description and acceptance criteria are as they were when your previous result was posted.");
+      expect(prompt).not.toContain('<earlier_work_item>');
       expect(prompt).toContain('<previous_result>\n1. Add an export button.\n</previous_result>');
       expect(prompt).not.toContain('\n<feedback_comments>\n');
       expect(outcome.status === 'succeeded' && outcome.summary).toContain('**This is a revision of the earlier result.** No comments were written on the work item since it was posted');
       expect(recordedReruns).toEqual([{ jobId: job.id, feedbackComments: 0, previousJobId: 'job-earlier' }]);
+    });
+
+    it('tells the agent what changed in the work item since its earlier result was posted, read as it was when the comment was posted (bug 749)', async () => {
+      previousRun = { jobId: 'job-earlier', finishedAt: FINISHED, result: '1. Add an export button.' };
+      recentComments = allComments = [earlierPlan];
+      // The story as the earlier plan was written against it: the Description has changed since, the rest has not.
+      earlierText = { title: 'Add export', description: 'Export the plan.', acceptanceCriteria: '- Has a button' };
+
+      await run('plan');
+
+      expect(textReads).toEqual(['2026-11-20T12:00:05Z']);
+      const prompt = agentRequests[0]!.prompt;
+      expect(prompt).toContain("Nobody has commented on the work item since it was posted. Since your previous result was posted, the work item's Description changed: it is in the <earlier_work_item> block as it was then");
+      expect(prompt).toContain('<earlier_work_item>\nDescription, as it was then:\nExport the plan.\n</earlier_work_item>');
+      expect(prompt).toContain('Never write that the work item is unchanged unless this task says so');
+    });
+
+    it("says it could not tell what changed in the work item when its history cannot be read, and the job goes on (bug 749)", async () => {
+      previousRun = { jobId: 'job-earlier', finishedAt: FINISHED, result: '1. Add an export button.' };
+      recentComments = allComments = [earlierPlan];
+      earlierText = new Error('Azure DevOps refused the history');
+
+      const { outcome } = await run('plan');
+
+      expect(outcome.status).toBe('succeeded');
+      expect(agentRequests[0]!.prompt).toContain('The factory could not tell whether the work item changed since then');
+      expect(agentRequests[0]!.prompt).not.toContain('are as they were when your previous result was posted');
+      expect(warnings.map((entry) => entry.msg)).toContain('could not read the work item as it was when the previous result was posted; the agent is told the factory could not tell what changed');
     });
 
     it('takes the previous result from the work item when the factory no longer has the job', async () => {

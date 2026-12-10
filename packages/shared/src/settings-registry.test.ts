@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { AUDIT_ACTIONS } from './audit-actions.js';
+import { STAGE_LABELS, STAGES, type Stage } from './index.js';
 import { applyOverrides, builtInDefaults, countOverrides } from './scopes.js';
 import {
   auditRecord,
@@ -12,6 +13,9 @@ import {
   SIMPLE_KEYS,
   SIMPLE_SETTINGS,
   simpleSettings,
+  TURN_LIMIT_KEYS,
+  turnLimitOf,
+  turnLimitSetting,
   workItemTypeProblem,
 } from './settings-registry.js';
 import { DEFAULT_ALLOWED_HOSTS, hostProblem, tidyHost } from './hosts.js';
@@ -102,6 +106,9 @@ describe('the registry', () => {
       ['directMessageOwner', 'direct-message-owner', 'settings.direct-message-owner', 'direct-message-owner'],
       ['stuckRetries', 'stuck-retries', 'settings.stuck-retries', 'stuck-retries'],
       ['stuckAction', 'stuck-action', 'settings.stuck-action', 'stuck-action'],
+      ['turnLimitTriage', 'turn-limit-triage', 'settings.turn-limits', 'turn-limit-triage'],
+      ['turnLimitImplement', 'turn-limit-implement', 'settings.turn-limits', 'turn-limit-implement'],
+      ['turnLimitReleaseNotes', 'turn-limit-release-notes', 'settings.turn-limits', 'turn-limit-release-notes'],
     ]));
   });
 
@@ -134,6 +141,48 @@ describe('jobs at once', () => {
     expect(entry.said(1, 'UTC')).toBe("Up to 1 job runs at once from the worker's next look at the queue. A job that is running is not stopped.");
     expect(entry.said(4, 'UTC')).toBe("Up to 4 jobs run at once from the worker's next look at the queue. A job that is running is not stopped.");
     expect(entry.help).toContain("share the Claude subscription's or the API key's usage limits");
+  });
+});
+
+describe('the turn limits', () => {
+  // The limits each stage had before they were settings: a factory that sets none runs as it did.
+  const BEFORE: Record<Stage, number> = { triage: 30, refine: 30, plan: 60, implement: 300, review: 60, fix: 100, address: 100, test: 150, 'release-notes': 40 };
+
+  it.each(STAGES.map((stage) => [stage]))('holds the limit of %s, by default the one it had, a whole number from 1 to 1000 every level can set', (stage) => {
+    const entry = turnLimitSetting(stage);
+
+    expect(SIMPLE_SETTINGS[TURN_LIMIT_KEYS[stage]]).toBe(entry);
+    expect([entry.kind, entry.default, entry.min, entry.max, entry.group, entry.factoryOnly, entry.noRepo]).toEqual(['count', BEFORE[stage], 1, 1000, 'Turn limits', undefined, undefined]);
+    for (const value of [1, 1000]) {
+      expect(entry.schema.safeParse(value).success, String(value)).toBe(true);
+    }
+    for (const value of [0, 1001, 12.5, '40', null]) {
+      expect(entry.schema.safeParse(value).success, String(value)).toBe(false);
+    }
+    expect(turnLimitOf(builtInDefaults(), stage)).toBe(BEFORE[stage]);
+  });
+
+  it('gives one stage its own limit and leaves the others as they are', () => {
+    const values = applyOverrides(builtInDefaults(), { turnLimitImplement: 450, turnLimitFix: 7 });
+
+    expect(STAGES.map((stage) => turnLimitOf(values, stage))).toEqual([30, 30, 60, 450, 60, 7, 100, 150, 40]);
+  });
+
+  it('names each limit after its stage as the dashboard calls it, in the editor and the admin command', () => {
+    expect(STAGES.map((stage) => turnLimitSetting(stage).label)).toEqual(STAGES.map((stage) => `Turn limit for ${STAGE_LABELS[stage]}`));
+    expect(commandUsage(turnLimitSetting('release-notes'))).toBe('turn-limit-release-notes <1-1000>');
+    expect(overrideValues(turnLimitSetting('implement'))).toBe('1-1000|inherit');
+    expect(turnLimitSetting('release-notes').usage).toEqual(['The most turns the agent of one release notes job may take, from 1 to 1000', '(40 by default). A job that reaches it fails']);
+  });
+
+  it('records a change of several limits as one entry, with each stage it changed', () => {
+    expect(auditRecord(turnLimitSetting('implement'), 450)).toEqual({ action: 'settings.turn-limits', target: 'turn limits', detail: { implement: 450 } });
+    expect(auditRecord(turnLimitSetting('release-notes'), 12)).toEqual({ action: 'settings.turn-limits', target: 'turn limits', detail: { 'release-notes': 12 } });
+  });
+
+  it('says what the admin command changed, and that a job already running keeps its limit', () => {
+    expect(turnLimitSetting('implement').said(450, 'UTC')).toBe('From the next job, the agent of an implement job may take up to 450 turns. A job that is running keeps the limit it started with.');
+    expect(turnLimitSetting('triage').said(1, 'UTC')).toBe('From the next job, the agent of a triage job may take up to 1 turn. A job that is running keeps the limit it started with.');
   });
 });
 

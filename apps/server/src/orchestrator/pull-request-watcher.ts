@@ -82,12 +82,14 @@ export interface WatchResult {
   conflicts: number;
   /** Conflicts found gone, whose tag was taken off. */
   cleared: number;
+  /** Merges Azure DevOps was asked to work out again, since the target branch had moved on (bug 754). */
+  restarted: number;
   /** Pull requests that could not be processed; details are in the log. */
   errors: number;
   finishedAt: number;
 }
 
-type Outcome = 'skipped' | 'nothing' | 'tagged' | 'queued' | 'noted' | 'gone' | 'conflict' | 'conflict-queued' | 'cleared';
+type Outcome = 'skipped' | 'nothing' | 'tagged' | 'queued' | 'noted' | 'gone' | 'conflict' | 'conflict-queued' | 'cleared' | 'restarted';
 
 /**
  * Looks at every pull request the factory opened that is not finished yet, on a timer of
@@ -105,12 +107,14 @@ type Outcome = 'skipped' | 'nothing' | 'tagged' | 'queued' | 'noted' | 'gone' | 
 export class PullRequestWatcher {
   private readonly polls = new Periodic(() => this.poll());
   private last: WatchResult | null = null;
+  /** The heads of target branches read during the current poll, by project, repo and branch. */
+  private readonly heads = new Map<string, Promise<string | null>>();
 
   constructor(
     private readonly records: Pick<PullRequestRecords, 'watched' | 'isLatestForWorkItem' | 'saveLook' | 'noteFailure' | 'forgetVotes'>,
     private readonly jobs: Pick<JobRepository, 'hasActiveJob' | 'create'>,
     private readonly workItems: Pick<WorkItemGateway, 'getWorkItem' | 'setTags' | 'addComment'>,
-    private readonly pullRequests: Pick<PullRequestGateway, 'getState' | 'listOpenThreads' | 'listConflicts'>,
+    private readonly pullRequests: Pick<PullRequestGateway, 'getState' | 'listOpenThreads' | 'listConflicts' | 'restartMerge' | 'branchHead'>,
     private readonly options: PullRequestWatcherOptions,
     private readonly logger: Logger,
     private readonly now: () => number = Date.now,
@@ -136,7 +140,9 @@ export class PullRequestWatcher {
   }
 
   private async poll(): Promise<WatchResult> {
-    const result: WatchResult = { seen: 0, tagged: 0, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, errors: 0, finishedAt: 0 };
+    const result: WatchResult = { seen: 0, tagged: 0, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, restarted: 0, errors: 0, finishedAt: 0 };
+    // The heads of the target branches, read once a poll whichever of their pull requests asks.
+    this.heads.clear();
     let records: FactoryPullRequestRow[] = [];
     try {
       records = await this.records.watched();
@@ -161,6 +167,8 @@ export class PullRequestWatcher {
         } else if (outcome === 'conflict' || outcome === 'conflict-queued') {
           result.conflicts += 1;
           result.queued += outcome === 'conflict-queued' ? 1 : 0;
+        } else if (outcome === 'restarted') {
+          result.restarted += 1;
         } else if (outcome === 'cleared') {
           result.cleared += 1;
         }
@@ -252,6 +260,22 @@ export class PullRequestWatcher {
         case 'fix-setting':
           facts.autoFixConflicts = await this.options.autoFixConflicts(scope);
           break;
+        case 'target-head': {
+          // Read once a poll for every pull request into the branch; one that cannot be read restarts nothing.
+          const branch = state!.targetBranch;
+          const cacheKey = `${project}\n${repo}\n${branch}`;
+          if (!this.heads.has(cacheKey)) {
+            this.heads.set(
+              cacheKey,
+              this.pullRequests.branchHead({ project, repo, branch }).catch((error: unknown) => {
+                log.warn({ err: error, targetBranch: branch }, 'could not read the head of the target branch; the merge is not worked out again on this poll');
+                return null;
+              }),
+            );
+          }
+          facts.targetHead = await this.heads.get(cacheKey)!;
+          break;
+        }
       }
       decision = decideWatch(facts);
     }
@@ -331,6 +355,21 @@ export class PullRequestWatcher {
         await this.workItems.addComment(project, workItemId, comment).catch((error: unknown) => log.error({ err: error }, 'could not post the comment about the conflict'));
         return decision.queueFix ? 'conflict-queued' : 'conflict';
       }
+
+      case 'restart-merge':
+        // Remembered as any look is: the next poll reads what Azure DevOps works out, and acts on it as on any merge status.
+        await this.records.saveLook(key, { status, votes: decision.votes, settled: false });
+        try {
+          await this.pullRequests.restartMerge(key);
+        } catch (error) {
+          log.warn({ err: error }, 'could not ask Azure DevOps to work the merge out again; the next poll tries again');
+          return 'nothing';
+        }
+        log.info({ targetBranch: state!.targetBranch, mergedWith: state!.targetCommit, targetHead: facts.targetHead }, 'the target branch has moved on since Azure DevOps last worked out the merge; it was asked to work it out again');
+        if (featureRun) {
+          await this.options.featurePullRequests!.look(featureRun).catch((error: unknown) => log.error({ err: error }, "could not look at the Feature's children while its pull request is open"));
+        }
+        return 'restarted';
 
       case 'conflict-cleared': {
         const item = known(workItem);

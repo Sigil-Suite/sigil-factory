@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { daysUpTo, type AuditIntegrityView } from '@sigil-factory/shared';
+import { builtInDefaults, daysUpTo, type AuditIntegrityView } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
 import type { AuditRow, JobEventRow, JobRow } from '../db/schema.js';
 import { credentialViewsOf } from './credentials.js';
@@ -149,8 +149,31 @@ describe('jobs', () => {
       workItemUrl: 'https://dev.azure.com/example/Contoso%20Labs/_workitems/edit/42',
       pullRequestUrl: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/7',
     });
-    // The implement stage's own limit.
-    expect(jobDetailView(job(), ORG, 5).maxTurns).toBe(200);
+    // A job with no settings kept: the implement stage's built-in limit.
+    expect(jobDetailView(job(), ORG, 5).maxTurns).toBe(300);
+  });
+
+  it('gives the turn limit the job ran with, from the settings kept with it, not the built-in one', () => {
+    const ranWith = (values: Record<string, unknown>, stage = 'implement') => job({ stage, settings: { values, guidance: {}, setupCommands: [], verifyCommands: [] } });
+
+    expect(jobDetailView(ranWith({ turnLimitImplement: 450, turnLimitPlan: 20 }), ORG, 5).maxTurns).toBe(450);
+    expect(jobDetailView(ranWith({ turnLimitImplement: 450, turnLimitPlan: 20 }, 'plan'), ORG, 5).maxTurns).toBe(20);
+    expect(jobDetailView(ranWith({ turnLimitReleaseNotes: 12 }, 'release-notes'), ORG, 5).maxTurns).toBe(12);
+    // Kept from before the limits were settings, or with a value that cannot be a limit: the stage's built-in limit.
+    expect(jobDetailView(ranWith({}), ORG, 5).maxTurns).toBe(300);
+    expect(jobDetailView(ranWith({}, 'review'), ORG, 5).maxTurns).toBe(60);
+    expect(jobDetailView(ranWith({ turnLimitImplement: '450' }), ORG, 5).maxTurns).toBe(300);
+    expect(jobDetailView(ranWith({ turnLimitImplement: 0 }), ORG, 5).maxTurns).toBe(300);
+  });
+
+  it('gives a job that has not started the turn limit in force for its repo, which it will be read with', () => {
+    const inForce = { ...builtInDefaults(), turnLimitImplement: 500 };
+    const kept = job({ settings: { values: { turnLimitImplement: 450 }, guidance: {}, setupCommands: [], verifyCommands: [] } });
+
+    expect(jobDetailView(job({ status: 'queued' }), ORG, 5, false, new Map(), inForce).maxTurns).toBe(500);
+    // Given the values in force, they decide, even over settings kept from an earlier start.
+    expect(jobDetailView(kept, ORG, 5, false, new Map(), inForce).maxTurns).toBe(500);
+    expect(jobDetailView(job({ stage: 'deploy' }), ORG, 5, false, new Map(), inForce).maxTurns).toBe(0);
   });
 
   it('gives no links while the organization is unknown, no pull request link without one, and no turn limit for a stage it does not know', () => {

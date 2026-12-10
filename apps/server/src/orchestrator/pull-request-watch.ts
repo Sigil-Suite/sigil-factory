@@ -58,7 +58,7 @@ export function newWaitingVotes(previous: Record<string, number> | null, reviewe
 }
 
 /** What the watcher can find out about a pull request, beyond its state, when a decision needs it. */
-export type WatchFact = 'superseded' | 'setting' | 'allowed' | 'busy' | 'threads' | 'conflicts' | 'fix-setting';
+export type WatchFact = 'superseded' | 'setting' | 'allowed' | 'busy' | 'threads' | 'conflicts' | 'fix-setting' | 'target-head';
 
 /**
  * What is known at one look at a recorded pull request. The record's remembered votes and
@@ -91,6 +91,8 @@ export interface WatchFacts {
   conflictFiles?: string[] | null;
   /** The automatic conflict fix setting in force for the pull request's repo. */
   autoFixConflicts?: boolean;
+  /** The commit the branch the pull request targets is at now; null when it could not be read (bug 754). */
+  targetHead?: string | null;
 }
 
 export type WatchDecision =
@@ -113,7 +115,9 @@ export type WatchDecision =
    */
   | { action: 'conflict'; files: string[] | null; queueFix: boolean; conflict: ConflictSeen; votes: Record<string, number> }
   /** The conflict the factory said so of is gone: Azure DevOps says the pull request merges. Take the tag off, and forget it. */
-  | { action: 'conflict-cleared'; votes: Record<string, number> };
+  | { action: 'conflict-cleared'; votes: Record<string, number> }
+  /** The merge Azure DevOps worked out is of an earlier head of the target branch: ask it to work the merge out again, and act on its answer at a later poll (bug 754). */
+  | { action: 'restart-merge'; votes: Record<string, number> };
 
 /**
  * Decides what one look at a recorded pull request leads to.
@@ -208,6 +212,11 @@ export function decideWatch(facts: WatchFacts): WatchDecision {
  *
  * Both wait while the item is busy, so that the tags of an item a job is working on are left
  * to the job: a later poll acts on them.
+ *
+ * Azure DevOps does not always work the merge out again when only the target branch moves, so a
+ * settled answer that is neither of these may be out of date (bug 754). When the target branch
+ * has moved on from the head the merge was worked out with, the merge is restarted, busy or not:
+ * that changes no tag, and a later poll acts on the new answer as above.
  */
 export function decideConflict(facts: WatchFacts, votes: Record<string, number>): WatchDecision {
   const state = facts.state!;
@@ -216,7 +225,13 @@ export function decideConflict(facts: WatchFacts, votes: Record<string, number>)
   const found = state.mergeStatus === 'conflicts' && (previous === null || previous.sourceCommit !== state.sourceCommit);
   const cleared = state.mergeStatus === 'succeeded' && previous !== null;
   if (!found && !cleared) {
-    return nothing;
+    if ((state.mergeStatus !== 'succeeded' && state.mergeStatus !== 'conflicts') || !state.targetCommit) {
+      return nothing;
+    }
+    if (facts.targetHead === undefined) {
+      return { action: 'need', fact: 'target-head' };
+    }
+    return facts.targetHead !== null && facts.targetHead !== state.targetCommit ? { action: 'restart-merge', votes } : nothing;
   }
   if (facts.busy === undefined) {
     return { action: 'need', fact: 'busy' };

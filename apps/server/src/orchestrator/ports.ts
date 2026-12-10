@@ -486,6 +486,20 @@ export interface WorkItemContextSource {
    * has in all. A rerun with feedback uses it to read back further than `getContext` does.
    */
   listComments(project: string, id: number, max: number): Promise<Pick<WorkItemContext, 'comments' | 'totalComments'>>;
+  /**
+   * The work item's Title, Description and Acceptance Criteria as they were at `at`, an ISO
+   * time, read from its history (`asOf`), each as `getContext` gives it now. A rerun with
+   * feedback compares them with the work item as it is, to tell the agent what changed since
+   * its earlier result was posted (bug 749).
+   */
+  textAsOf(project: string, id: number, at: string): Promise<WorkItemText>;
+}
+
+/** A work item's text that a rerun compares with what it was: its title, and its Description and Acceptance Criteria as text or Markdown. */
+export interface WorkItemText {
+  title: string;
+  description: string;
+  acceptanceCriteria: string;
 }
 
 export interface NewPullRequest {
@@ -606,6 +620,14 @@ export interface PullRequestState {
   mergeStatus: MergeStatus;
   /** The head of its branch when Azure DevOps last tried the merge; null when it gave none. */
   sourceCommit: string | null;
+  /**
+   * The head of the branch it targets when Azure DevOps last tried the merge, and the merge
+   * commit it made then, which is what a pipeline run of `refs/pull/<id>/merge` builds. Null
+   * when it gave none; left out where it is not known. Azure DevOps does not always try the
+   * merge again when only the target branch moves, so both can be older than it (bug 754).
+   */
+  targetCommit?: string | null;
+  mergeCommit?: string | null;
   /** True while it is a draft, which cannot be completed until it is published; left out where it is not known. */
   isDraft?: boolean;
   /** The branch it merges into, without the `refs/heads/` prefix. */
@@ -676,6 +698,14 @@ export interface PullRequestGateway {
    * leading slash, each once. Empty while it lists none.
    */
   listConflicts(location: PullRequestLocation): Promise<string[]>;
+  /**
+   * Asks Azure DevOps to work the pull request's merge out again, with both branches as they are
+   * now (its "Restart merge"). It answers at once; `getState` reads `queued` until the new merge
+   * is worked out (bug 754).
+   */
+  restartMerge(location: PullRequestLocation): Promise<void>;
+  /** The commit a branch of the repo is at now, or null when the repo has no such branch. */
+  branchHead(location: { project: string; repo: string; branch: string }): Promise<string | null>;
 }
 
 export interface BuildInfo {

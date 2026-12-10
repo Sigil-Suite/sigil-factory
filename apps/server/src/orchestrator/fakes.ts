@@ -38,6 +38,7 @@ import {
   type TriggerSource,
   type WorkItemContext,
   type WorkItemFamily,
+  type WorkItemText,
   type WorkItemGateway,
   type WorkItemLinkOutcome,
   type WorkItemPerson,
@@ -96,6 +97,19 @@ export class FakePullRequestGateway implements PullRequestGateway {
   mergeStatus: MergeStatus = 'queued';
   /** The head of the branch when the merge was last tried; null until it has been. */
   sourceCommit: string | null = null;
+  /** The head of the target branch when the merge was last tried, and the merge commit made then; null until there is one. */
+  targetCommit: string | null = null;
+  mergeCommit: string | null = null;
+  /** The heads of the repo's branches, by name, as `branchHead` reads them; a branch not here is one the repo does not have. */
+  readonly branchHeads = new Map<string, string>();
+  /** How many times the merge was restarted, and whether a restart is refused, as on a server error (500). */
+  restarts = 0;
+  failRestart = false;
+  /** How many reads after a restart give `queued`, before the merge is worked out. */
+  queuedReadsAfterRestart = 0;
+  private queuedReads = 0;
+  /** What the next restart works out, once the target branch moved: the files it conflicts in, none when it merges. */
+  private onRestart: string[] | null = null;
   /** The files the pull request conflicts in, listed by `listConflicts` while `mergeStatus` is `conflicts`. */
   conflicts: string[] = [];
   /** When set, reading the conflicts list fails as on a server error (500). */
@@ -114,6 +128,8 @@ export class FakePullRequestGateway implements PullRequestGateway {
   readonly completions: PullRequestCompletion[] = [];
   /** When set, completing the pull request is refused, as when a policy of the branch it targets is not met. */
   refusesCompletion = false;
+  /** A push to the pull request's branch that Azure DevOps has not taken into it yet (`sourcePushed`): the branch's new head. */
+  private pushedHead: string | null = null;
   /** When set, Azure DevOps creates the next pull request without its link to the work item, as it once did (pull request 224 in Contoso Web). */
   dropsLinks = false;
   /** When set, a Pull Request link written to a work item is refused. */
@@ -179,6 +195,10 @@ export class FakePullRequestGateway implements PullRequestGateway {
     if (this.unreadable) {
       throw httpError(500, `Pull request ${location.pullRequestId} could not be read`);
     }
+    if (this.queuedReads > 0) {
+      this.queuedReads -= 1;
+      return { ...this.read(), mergeStatus: 'queued' };
+    }
     return this.read();
   }
 
@@ -188,6 +208,8 @@ export class FakePullRequestGateway implements PullRequestGateway {
       reviewers: this.reviewers.map((reviewer) => ({ ...reviewer })),
       mergeStatus: this.mergeStatus,
       sourceCommit: this.sourceCommit,
+      targetCommit: this.targetCommit,
+      mergeCommit: this.mergeCommit,
       isDraft: this.isDraft,
       targetBranch: this.open?.targetBranch ?? 'main',
       closed: this.status === 'active' ? null : this.closedBy,
@@ -198,6 +220,11 @@ export class FakePullRequestGateway implements PullRequestGateway {
    * Completes the pull request, at once: it then reads as completed, by whoever `closedBy`
    * names. What Azure DevOps does to the linked work items is not modelled, since the factory
    * always completes with their transition off: no work item moves here.
+   *
+   * As Azure DevOps was seen to (bug 793): a completion at a commit other than `sourceCommit` is
+   * refused (409, TF401192); and one at `sourceCommit` while a push it has not taken in waits
+   * (`sourcePushed`) is answered `active` and never done, as the app had it. With a personal
+   * access token it was refused instead.
    */
   async complete(location: PullRequestLocation, completion: PullRequestCompletion): Promise<PullRequestState> {
     if (this.missing) {
@@ -208,6 +235,12 @@ export class FakePullRequestGateway implements PullRequestGateway {
     }
     if (this.isDraft) {
       throw httpError(400, `Pull request ${location.pullRequestId} is a draft, and a draft cannot be completed`);
+    }
+    if (this.sourceCommit !== null && completion.sourceCommit !== this.sourceCommit) {
+      throw httpError(409, 'TF401192: The source branch has been modified since the last merge attempt.');
+    }
+    if (this.pushedHead !== null) {
+      return this.read();
     }
     this.completions.push({ ...completion });
     this.status = 'completed';
@@ -234,18 +267,68 @@ export class FakePullRequestGateway implements PullRequestGateway {
     this.isDraft = false;
   }
 
+  /**
+   * A push moves the pull request's branch to `head`, and Azure DevOps has not taken it into the
+   * pull request yet: it still reads the commit before, until the merge is worked out again
+   * (`mergesCleanly`, `conflictIn`) with the branch at `head` (bug 793).
+   */
+  sourcePushed(head: string): void {
+    this.pushedHead = head;
+  }
+
   /** The branch it targets moved, and Azure DevOps found that the pull request now conflicts in these files, with its branch at `sourceCommit`. */
   conflictIn(files: string[], sourceCommit = 'source-1'): void {
+    this.pushedHead = null;
     this.mergeStatus = 'conflicts';
     this.conflicts = [...files];
     this.sourceCommit = sourceCommit;
+    this.targetCommit = this.branchHeads.get(this.targetBranch) ?? this.targetCommit;
   }
 
-  /** Azure DevOps found that the pull request merges, with its branch at `sourceCommit`. */
+  /** Azure DevOps found that the pull request merges, with its branch at `sourceCommit`, and made the merge commit `merge-<sourceCommit>`. */
   mergesCleanly(sourceCommit = 'source-2'): void {
+    this.pushedHead = null;
     this.mergeStatus = 'succeeded';
     this.conflicts = [];
     this.sourceCommit = sourceCommit;
+    this.targetCommit = this.branchHeads.get(this.targetBranch) ?? this.targetCommit;
+    this.mergeCommit = `merge-${sourceCommit}`;
+  }
+
+  /**
+   * The branch the pull request targets moves to `head`, and Azure DevOps does not work the merge
+   * out again: its merge status stays as it was until the merge is restarted, which then finds
+   * conflicts in `conflicts`, or, with none, that it merges (bug 754).
+   */
+  targetMoves(head: string, conflicts: string[] = []): void {
+    this.branchHeads.set(this.targetBranch, head);
+    this.onRestart = [...conflicts];
+  }
+
+  private get targetBranch(): string {
+    return this.open?.targetBranch ?? 'main';
+  }
+
+  /** Works the merge out again at once, with the target branch at its head; reads give `queued` first, `queuedReadsAfterRestart` times. */
+  async restartMerge(location: PullRequestLocation): Promise<void> {
+    if (this.missing) {
+      throw httpError(404, `TF401180: The requested pull request was not found.`);
+    }
+    if (this.failRestart) {
+      throw httpError(500, `The merge of pull request ${location.pullRequestId} could not be restarted`);
+    }
+    this.restarts += 1;
+    const files = this.onRestart ?? (this.mergeStatus === 'conflicts' ? this.conflicts : []);
+    this.onRestart = null;
+    this.mergeStatus = files.length > 0 ? 'conflicts' : 'succeeded';
+    this.conflicts = [...files];
+    this.targetCommit = this.branchHeads.get(this.targetBranch) ?? this.targetCommit;
+    this.mergeCommit = files.length > 0 ? this.mergeCommit : `merge-restart-${this.restarts}`;
+    this.queuedReads = this.queuedReadsAfterRestart;
+  }
+
+  async branchHead(location: { branch: string }): Promise<string | null> {
+    return this.branchHeads.get(location.branch) ?? null;
   }
 
   async listConflicts(): Promise<string[]> {
@@ -371,6 +454,8 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
   /** Each work item's links other than to its parent and children, by `project#id`. */
   private readonly links = new Map<string, { rel: string; name: string; id: number }[]>();
   private nextChildId = 900;
+  /** Each work item's Title, Description and Acceptance Criteria after each change to it, with when, by `project#id`: what `textAsOf` reads. */
+  private readonly texts = new Map<string, { at: number; text: WorkItemText }[]>();
 
   /**
    * A work item whose description names the repo `Contoso Web`, unless one is given. Its
@@ -418,6 +503,7 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
     if (item.acceptanceCriteria) {
       this.criteria.set(this.key(item.project, item.id), item.acceptanceCriteria);
     }
+    this.recordText(item.project, item.id);
     const addedBy = typeof item.addedBy === 'object' ? item.addedBy : fakePerson(item.addedBy ?? 'owner@example.com');
     for (const tag of item.tags) {
       this.tagAuthors.set(`${this.key(item.project, item.id)}/${tag}`, addedBy);
@@ -613,6 +699,7 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
     this.changedAt.set(this.key(project, id), this.now());
     const state = FIRST_STATES[item.type] ?? 'New';
     this.extras.set(this.key(project, id), { parent: parentId, state, markdown: true, changes: [{ rev: 1, at: new Date(this.now()).toISOString(), by: this.actingAs, state: { from: null, to: state }, edited: true }] });
+    this.recordText(project, id);
     return this.planItem(project, id);
   }
 
@@ -734,6 +821,29 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
     item.rev += 1;
     this.changedAt.set(this.key(project, id), this.now());
     extra.changes.push({ ...change, rev: item.rev, at: new Date(this.now()).toISOString() });
+    this.recordText(project, id);
+  }
+
+  /** The work item's text as it stands now, kept with the time, for `textAsOf`. */
+  private recordText(project: string, id: number): void {
+    const key = this.key(project, id);
+    this.texts.set(key, [...(this.texts.get(key) ?? []), { at: this.now(), text: this.textOf(project, id) }]);
+  }
+
+  private textOf(project: string, id: number): WorkItemText {
+    const item = this.require(project, id);
+    return { title: item.title, description: item.description, acceptanceCriteria: this.criteria.get(this.key(project, id)) ?? '' };
+  }
+
+  /**
+   * The work item's text as it was at `at`, as Azure DevOps' `asOf` gives the revision in force
+   * then: the last change at or before it. A change made since is not in it.
+   */
+  async textAsOf(project: string, id: number, at: string): Promise<WorkItemText> {
+    const wanted = Date.parse(at);
+    const kept = this.texts.get(this.key(project, id)) ?? [];
+    const then = kept.filter((entry) => entry.at <= wanted).at(-1) ?? kept[0];
+    return { ...(then?.text ?? this.textOf(project, id)) };
   }
 
   /** What the fake keeps of a work item beyond its snapshot; a work item added with `add` is New, with no parent. */

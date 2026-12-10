@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { isGone } from './pull-request-watch.js';
-import { RevisionConflictError, type BuildGateway, type ChildWorkItemSource, type PlanItemGateway, type PullRequestGateway, type PullRequestLocation, type StoryTextGateway, type TagAdder, type WorkItemContextSource, type WorkItemGateway, type WorkItemStateGateway } from './ports.js';
+import { RevisionConflictError, type BuildGateway, type ChildWorkItemSource, type PlanItemGateway, type PullRequestGateway, type PullRequestLocation, type PullRequestState, type StoryTextGateway, type TagAdder, type WorkItemContextSource, type WorkItemGateway, type WorkItemStateGateway } from './ports.js';
 
 /**
  * What the factory assumes of Azure DevOps, written once and run against every stand-in for
@@ -28,8 +28,8 @@ export interface ContractTyped {
 
 /** A stand-in for Azure DevOps: the gateways the factory uses, and what people do there. */
 export interface ContractWorld {
-  workItems: Pick<WorkItemGateway, 'getWorkItem' | 'setTags' | 'whoAddedTag'> & Pick<WorkItemContextSource, 'getContext'> & PlanItemGateway & WorkItemStateGateway & ChildWorkItemSource & StoryTextGateway;
-  pullRequests: Pick<PullRequestGateway, 'ensureOpen' | 'getState' | 'complete' | 'publish' | 'updateDescription' | 'addThread' | 'replyToThread' | 'setThreadStatus' | 'listOpenThreads' | 'listConflicts'>;
+  workItems: Pick<WorkItemGateway, 'getWorkItem' | 'setTags' | 'whoAddedTag'> & Pick<WorkItemContextSource, 'getContext' | 'textAsOf'> & PlanItemGateway & WorkItemStateGateway & ChildWorkItemSource & StoryTextGateway;
+  pullRequests: Pick<PullRequestGateway, 'ensureOpen' | 'getState' | 'complete' | 'publish' | 'updateDescription' | 'addThread' | 'replyToThread' | 'setThreadStatus' | 'listOpenThreads' | 'listConflicts' | 'restartMerge' | 'branchHead'>;
   /** Who the gateways act as: a tag they add is recorded as added by this identity. */
   actingAs: TagAdder;
   /** A person creates a work item with these tags, added by the person with this sign-in name. Returns its ID. */
@@ -93,6 +93,17 @@ export interface ContractWorld {
   conflict(location: PullRequestLocation, files: string[], sourceCommit: string): void;
   /** Azure DevOps works out that the pull request merges, with its branch at `sourceCommit`. */
   mergeCleanly(location: PullRequestLocation, sourceCommit: string): void;
+  /**
+   * The branch a pull request targets moves to `head`, and Azure DevOps does not work the merge
+   * out again by itself: once restarted, the merge conflicts in `conflicts`, or merges with none.
+   */
+  targetMoves(location: PullRequestLocation, head: string, conflicts: string[]): void;
+  /**
+   * A push moves a pull request's branch to `head`, and Azure DevOps has not taken it into the
+   * pull request yet: it reads the commit before until `mergeCleanly` or `conflict` gives it the
+   * new one (bug 793).
+   */
+  sourcePushed(location: PullRequestLocation, head: string): void;
   builds: Pick<BuildGateway, 'failedSteps'>;
   /**
    * A pipeline run finishes with these jobs, each with its steps in order. A step's log is given
@@ -559,6 +570,25 @@ export function gatewayContract(name: string, makeWorld: () => ContractWorld): v
       expect(await world.workItems.getContext(CONTRACT_PROJECT, story)).toMatchObject({ description: 'Export the plan.\nRepo: Contoso Web', acceptanceCriteria: 'It exports a PDF.' });
     });
 
+    it("reads a story's title, description and acceptance criteria as they were at a time, before an edit since, as getContext reads them now (bug 749)", async () => {
+      const world = makeWorld();
+      const story = world.addWorkItem([], 'owner@example.com');
+      const first = await world.workItems.getContext(CONTRACT_PROJECT, story);
+      // Times a few milliseconds apart, so that the edit is after the time asked for.
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+      await tick();
+      const before = new Date().toISOString();
+      await tick();
+
+      world.editStory(story, { description: ['Export the plan as a PDF.', 'Repo: Contoso Web'], acceptanceCriteria: ['It exports a PDF.'] }, 'ana@example.com');
+      await tick();
+      const now = await world.workItems.getContext(CONTRACT_PROJECT, story);
+
+      expect(await world.workItems.textAsOf(CONTRACT_PROJECT, story, before)).toEqual({ title: first.workItem.title, description: first.description, acceptanceCriteria: first.acceptanceCriteria });
+      expect(await world.workItems.textAsOf(CONTRACT_PROJECT, story, new Date().toISOString())).toEqual({ title: now.workItem.title, description: 'Export the plan as a PDF.\nRepo: Contoso Web', acceptanceCriteria: 'It exports a PDF.' });
+      expect(now).toMatchObject({ description: 'Export the plan as a PDF.\nRepo: Contoso Web', acceptanceCriteria: 'It exports a PDF.' });
+    });
+
     it("reads a reviewer's vote back, under their identity and sign-in name", async () => {
       const world = makeWorld();
       const location = world.openPullRequest();
@@ -599,6 +629,57 @@ export function gatewayContract(name: string, makeWorld: () => ContractWorld): v
 
       expect(await world.pullRequests.getState(location)).toMatchObject({ mergeStatus: 'succeeded', sourceCommit: 'bbb222' });
       expect(await world.pullRequests.listConflicts(location)).toEqual([]);
+    });
+
+    /** Reads the pull request until its merge is worked out, as the fix stage and the live check do; a fake may answer `queued` first. */
+    const settled = async (world: ContractWorld, location: PullRequestLocation) => {
+      let state = await world.pullRequests.getState(location);
+      for (let reads = 1; (state.mergeStatus === 'queued' || state.mergeStatus === 'notSet') && reads < 20; reads += 1) {
+        state = await world.pullRequests.getState(location);
+      }
+      return state;
+    };
+
+    it('keeps a merge status of succeeded when the target branch moves, until the merge is restarted, which then finds the conflict at the new head (bug 754)', async () => {
+      const world = makeWorld();
+      const location = world.openPullRequest();
+      world.mergeCleanly(location, 'aaa111');
+      const before = await world.pullRequests.getState(location);
+
+      world.targetMoves(location, 'ccc333', ['README.md']);
+
+      expect(await world.pullRequests.branchHead({ project: location.project, repo: location.repo, branch: 'main' })).toBe('ccc333');
+      const stale = await world.pullRequests.getState(location);
+      expect(stale).toMatchObject({ mergeStatus: 'succeeded', sourceCommit: 'aaa111' });
+      expect(stale.targetCommit).not.toBe('ccc333');
+      expect(stale.mergeCommit).toBe(before.mergeCommit);
+
+      await world.pullRequests.restartMerge(location);
+
+      expect(await settled(world, location)).toMatchObject({ mergeStatus: 'conflicts', sourceCommit: 'aaa111', targetCommit: 'ccc333' });
+      expect(await world.pullRequests.listConflicts(location)).toEqual(['README.md']);
+    });
+
+    it('makes a new merge commit with the target branch at its new head when a restarted merge succeeds (bug 754)', async () => {
+      const world = makeWorld();
+      const location = world.openPullRequest();
+      world.mergeCleanly(location, 'aaa111');
+      const before = await world.pullRequests.getState(location);
+      world.targetMoves(location, 'ddd444', []);
+
+      await world.pullRequests.restartMerge(location);
+
+      const after = await settled(world, location);
+      expect(after).toMatchObject({ mergeStatus: 'succeeded', targetCommit: 'ddd444' });
+      expect(after.mergeCommit).toEqual(expect.any(String));
+      expect(after.mergeCommit).not.toBe(before.mergeCommit);
+    });
+
+    it('reads no head for a branch the repo does not have', async () => {
+      const world = makeWorld();
+      const location = world.openPullRequest();
+
+      expect(await world.pullRequests.branchHead({ project: location.project, repo: location.repo, branch: 'no-such-branch' })).toBeNull();
     });
 
     it("puts a reply inside the thread, under the thread's first comment, and refuses one that names a comment the thread does not have", async () => {
@@ -690,6 +771,39 @@ export function gatewayContract(name: string, makeWorld: () => ContractWorld): v
         expect((await world.pullRequests.getState(location)).status).toBe('completed');
         expect((await world.workItems.getContext(CONTRACT_PROJECT, item)).state).toBe('Active');
         expect(world.pullRequestsLinkedTo(item)).toEqual([opened.id]);
+      });
+
+      it('refuses to complete it at a commit its branch was last merged before (409, TF401192), and leaves it active (bug 793, seen live with both credentials)', async () => {
+        const world = makeWorld();
+        const item = world.addWorkItem(['factory:implement'], 'owner@example.com');
+        const opened = await world.pullRequests.ensureOpen({ ...opening(world, item), targetBranch: 'feature/export' });
+        const location = { project: CONTRACT_PROJECT, repo: CONTRACT_REPO, pullRequestId: opened.id };
+        world.mergeCleanly(location, 'source-9');
+        await world.pullRequests.publish(location);
+        world.mergeCleanly(location, 'source-10');
+
+        const refused = await failure(world.pullRequests.complete(location, { sourceCommit: 'source-9', transitionWorkItems: false, deleteSourceBranch: true }));
+
+        expect(refused).toBeInstanceOf(Error);
+        expect(String(refused)).toContain('TF401192');
+        expect(await world.pullRequests.getState(location)).toMatchObject({ status: 'active', sourceCommit: 'source-10' });
+      });
+
+      it('does not merge a completion sent before a push is taken into the pull request: it is refused, or answered active and never done (bug 793: as the app it was answered, with a token refused)', async () => {
+        const world = makeWorld();
+        const item = world.addWorkItem(['factory:implement'], 'owner@example.com');
+        const opened = await world.pullRequests.ensureOpen({ ...opening(world, item), targetBranch: 'feature/export' });
+        const location = { project: CONTRACT_PROJECT, repo: CONTRACT_REPO, pullRequestId: opened.id };
+        world.mergeCleanly(location, 'source-9');
+        await world.pullRequests.publish(location);
+        world.sourcePushed(location, 'source-10');
+
+        const answer = await world.pullRequests.complete(location, { sourceCommit: 'source-9', transitionWorkItems: false, deleteSourceBranch: true }).catch((error: unknown) => error);
+
+        expect(answer instanceof Error || (answer as PullRequestState).status === 'active').toBe(true);
+        expect((await world.pullRequests.getState(location)).status).toBe('active');
+        world.mergeCleanly(location, 'source-10');
+        expect(await world.pullRequests.getState(location)).toMatchObject({ status: 'active', sourceCommit: 'source-10' });
       });
 
       it('reads a pull request opened as a draft as one, refuses to complete it, and reads it as published once it is', async () => {

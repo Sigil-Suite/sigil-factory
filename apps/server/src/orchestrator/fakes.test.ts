@@ -64,6 +64,8 @@ function inMemory(actingAs: TagAdder): () => ContractWorld {
       startThread: (_location, author, text) => pullRequests.addReviewerThread({ author, text }).id,
       conflict: (_location, files, sourceCommit) => pullRequests.conflictIn(files, sourceCommit),
       mergeCleanly: (_location, sourceCommit) => pullRequests.mergesCleanly(sourceCommit),
+      targetMoves: (_location, head, conflicts) => pullRequests.targetMoves(head, conflicts),
+      sourcePushed: (_location, head) => pullRequests.sourcePushed(head),
       builds,
       addRun: (jobs) => builds.addRun(jobs),
     };

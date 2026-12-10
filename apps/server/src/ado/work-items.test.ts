@@ -538,6 +538,31 @@ describe('AdoWorkItemGateway', () => {
     expect(isFactoryComment(comments[0]!.text)).toBe(true);
   });
 
+  describe('textAsOf', () => {
+    it('reads the work item as it was at the time, by asOf, its fields as getContext reads them: Markdown as kept, HTML as text (bug 749)', async () => {
+      const { gateway, requests } = gatewayWith(() => ({
+        json: {
+          id: 42,
+          rev: 3,
+          multilineFieldsFormat: { 'System.Description': 'Markdown' },
+          fields: { 'System.Title': 'Source on GitHub', 'System.Description': 'Add a **Source** link &amp; an icon.', 'Microsoft.VSTS.Common.AcceptanceCriteria': '<div>It links to the repo.</div>' },
+        },
+      }));
+
+      expect(await gateway.textAsOf(PROJECT, 42, '2026-12-09T14:39:00.000Z')).toEqual({ title: 'Source on GitHub', description: 'Add a **Source** link & an icon.', acceptanceCriteria: 'It links to the repo.' });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.method).toBe('GET');
+      expect(requests[0]!.url.pathname).toBe('/example/Contoso%20Labs/_apis/wit/workitems/42');
+      expect(Object.fromEntries(requests[0]!.url.searchParams)).toEqual({ asOf: '2026-12-09T14:39:00.000Z', 'api-version': '7.1' });
+    });
+
+    it('gives empty text for a field the work item had no value in then', async () => {
+      const { gateway } = gatewayWith(() => ({ json: { id: 42, rev: 1, fields: { 'System.Title': 'Export' } } }));
+
+      expect(await gateway.textAsOf(PROJECT, 42, '2026-12-09T14:39:00.000Z')).toEqual({ title: 'Export', description: '', acceptanceCriteria: '' });
+    });
+  });
+
   describe('listComments', () => {
     const page = {
       totalCount: 240,

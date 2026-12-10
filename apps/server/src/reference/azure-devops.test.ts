@@ -48,11 +48,15 @@ describe("the suite's Azure DevOps", () => {
     await suite.createWorkItem('Contoso Labs', 'Bug', { kind: 'bug', title: 'It breaks', description: 'Repo: Reference', reproSteps: '1. Call it.' }, [
       { field: 'Custom.Team', value: 'Platform' },
       { field: 'Microsoft.VSTS.Common.Severity', value: '2 - High' },
+      { field: 'Custom.Ticket#', value: '4711' },
     ]);
-    expect((requests[0]!.body as unknown[]).slice(-2)).toEqual([
+    expect((requests[0]!.body as unknown[]).slice(-3)).toEqual([
       { op: 'add', path: '/fields/Custom.Team', value: 'Platform' },
       { op: 'add', path: '/fields/Microsoft.VSTS.Common.Severity', value: '2 - High' },
+      // A name ending in # goes in the body as it is, never into the request's address (bug 755).
+      { op: 'add', path: '/fields/Custom.Ticket#', value: '4711' },
     ]);
+    expect(requests[0]!.url.href).not.toContain('Ticket');
   });
 
   it("reads a type's fields in its order, required where Azure DevOps fills in no value", async () => {

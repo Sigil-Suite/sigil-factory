@@ -5,7 +5,7 @@ import type { JobSettings } from '../db/job-settings.js';
 import type { JobRow } from '../db/schema.js';
 import { messageOf } from '../errors.js';
 import type { Logger } from '../logger.js';
-import type { OpenPullRequest, OpenReviewThread, StageOutcome, StageProgress, TaskCreator, WorkItemContext, WorkItemSnapshot } from '../orchestrator/ports.js';
+import type { OpenPullRequest, OpenReviewThread, PullRequestState, StageOutcome, StageProgress, TaskCreator, WorkItemContext, WorkItemSnapshot } from '../orchestrator/ports.js';
 import type { Workspace, WorkspaceTarget } from '../workspace/workspaces.js';
 import { noOpenThreadsComment } from './address.js';
 import { earlierFindings, type EarlierFinding } from './earlier-findings.js';
@@ -16,13 +16,13 @@ import { literalText, revisionLead, type Rerun } from './feedback.js';
 import { writePlan, type PlanRun } from './plan-run.js';
 import type { ChangeAuthors } from './independence.js';
 import { catchUpNothingLead } from './catch-up.js';
-import { afterMerge, alreadyMergedLead, decideFixStart, mergeCommitMessage, mergeFailedError, type MergeDone } from './merge.js';
+import { afterMerge, alreadyMergedLead, decideFixStart, mergeCommitMessage, mergeFailedError, mergeWorkedOut, outdatedBuild, type MergeDone } from './merge.js';
 import { buildRefs } from './pipeline.js';
 import { publishAddressed, publishFix, publishImplementation, publishTests, pushMerge } from './publishing.js';
 import { publishFailedError } from './publish.js';
 import { DEFAULT_MAX_FIX_ATTEMPTS, fixAttemptsRefusal, notFactoryBranchError } from './refusals.js';
 import { lastReview, type ScopeInput } from './review-scope.js';
-import { checkOutForReview, finishReview, reviewStart } from './review-run.js';
+import { checkOutForReview, finishReview, reviewStart, sleepUnlessAborted } from './review-run.js';
 import type { FactoryStageRunnerDependencies } from './runner.js';
 import { MAX_THREADS, type FailedRun, type TaskParts } from './task.js';
 import { plannedTasks, planWithTasks, type TaskResult } from './tasks.js';
@@ -102,8 +102,10 @@ export interface Gathered {
   openThreads: OpenReviewThread[];
   /** For release notes with no pull request open: the last one the factory worked on for the item. */
   knownPullRequestId: number | null;
-  /** For a fix: whether Azure DevOps reports the pull request in conflict, so that the fix merges the target branch in first. */
+  /** For a fix: whether Azure DevOps reports the pull request in conflict, or its latest run is outdated, so that the fix merges the target branch in first. */
   mergeTarget: boolean;
+  /** For a fix that merges the target branch in only because the latest run built it with an earlier head of that branch: that run's number (bug 754). */
+  outdatedRun?: string;
   /** For a review: the conflict Azure DevOps reports with the branch the pull request targets, with its files when known; null for none. */
   conflict: { targetBranch: string; files: string[] | null } | null;
   /** For a review: the findings of earlier reviews of the pull request whose threads are still open, which it opens no second thread for. */
@@ -257,10 +259,13 @@ async function refuseAnothersBranch(deps: FactoryStageRunnerDependencies, run: S
 }
 
 /**
- * What a fix works on, if the factory may still try: the failed pipeline run, and whether
- * Azure DevOps reports the pull request in conflict, so that the target branch is merged in
- * first. Either is a reason to run (`decideFixStart`); with neither, the reason the latest run
- * gives not to is the outcome, as it was before fix merged anything.
+ * What a fix works on, if the factory may still try: the failed pipeline run, and whether the
+ * target branch is merged in first. Azure DevOps is asked to work the merge out again first
+ * (`freshMerge`), since the merge status it keeps can be older than the target branch (bug 754).
+ * A conflict is a reason to merge, and so is a latest run that built the merge with an earlier
+ * head of the target branch, when that run gives the only reason not to run (`decideFixStart`).
+ * With none of them, the reason the latest run gives not to is the outcome, as it was before fix
+ * merged anything.
  */
 async function findFixWork(deps: FactoryStageRunnerDependencies, run: StageRun): Promise<Partial<Gathered> | StageOutcome> {
   if (run.catchUp) {
@@ -276,15 +281,65 @@ async function findFixWork(deps: FactoryStageRunnerDependencies, run: StageRun):
     return { status: 'failed', error: tooMany, ...provenance };
   }
   const build = await deps.builds.latest(job.project, buildRefs(branch, pullRequest.id));
-  const conflicted = (await reportedConflict(deps, run)) !== null;
-  const start = decideFixStart({ earlierAttempts, limit, build, conflicted, pullRequestId: pullRequest.id, branch });
+  const merge = await freshMerge(deps, run);
+  const conflicted = merge?.after.mergeStatus === 'conflicts';
+  const outdated = merge !== null && outdatedBuild(build, pullRequest.id, merge.before, merge.after);
+  const start = decideFixStart({ earlierAttempts, limit, build, conflicted, outdated, pullRequestId: pullRequest.id, branch });
   if (start.action === 'refuse') {
     return { status: 'failed', error: start.error, ...provenance };
   }
   if (conflicted) {
     run.log.info({ pullRequestId: pullRequest.id, failedRun: start.failedRun }, 'Azure DevOps reports the pull request in conflict; the fix merges the target branch in first');
   }
-  return { failure: start.failedRun && build ? { build, log: await deps.builds.failureLog(job.project, build.id) } : null, mergeTarget: start.merge };
+  const outdatedRun = start.merge && !conflicted && build ? build.number : undefined;
+  if (outdatedRun !== undefined) {
+    run.log.info({ pullRequestId: pullRequest.id, build: outdatedRun, targetCommit: merge?.after.targetCommit }, 'the latest pipeline run built the merge with an earlier head of the target branch; the fix merges the target branch in, so that the pipeline builds the current one');
+  }
+  return { failure: start.failedRun && build ? { build, log: await deps.builds.failureLog(job.project, build.id) } : null, mergeTarget: start.merge, ...(outdatedRun !== undefined ? { outdatedRun } : {}) };
+}
+
+/** How long a fix waits, at most, for Azure DevOps to work a restarted merge out, and how often it looks meanwhile. */
+export const MERGE_RESTART_WAIT_MS = 60_000;
+export const MERGE_RESTART_POLL_MS = 3_000;
+
+/**
+ * The merge Azure DevOps had worked out when the fix started (`before`), and the one it works out
+ * once asked to again with both branches as they are now (`after`, bug 754), waiting for it a
+ * bounded time. Null when the pull request cannot be read, which is logged: the fix goes on as
+ * it would without a conflict. A restart that is refused, or a merge not worked out in time,
+ * leaves what was read last, and is logged.
+ */
+async function freshMerge(deps: FactoryStageRunnerDependencies, { job, log, pullRequest, signal }: StageRun): Promise<{ before: PullRequestState; after: PullRequestState } | null> {
+  const location = { project: job.project, repo: job.repo, pullRequestId: pullRequest!.id };
+  const { maxWaitMs = MERGE_RESTART_WAIT_MS, pollMs = MERGE_RESTART_POLL_MS, now = Date.now, sleep = sleepUnlessAborted } = deps.mergeRestart ?? {};
+  let before: PullRequestState;
+  try {
+    before = await deps.pullRequests.getState(location);
+  } catch (error) {
+    log.warn({ err: error }, 'could not read whether the pull request conflicts with its target branch; the stage goes on as if it does not');
+    return null;
+  }
+  try {
+    await deps.pullRequests.restartMerge(location);
+  } catch (error) {
+    log.warn({ err: error, mergeStatus: before.mergeStatus }, 'could not ask Azure DevOps to work the merge out again; the fix goes on with the merge it last worked out');
+    return { before, after: before };
+  }
+  const started = now();
+  let after = before;
+  try {
+    after = await deps.pullRequests.getState(location);
+    while (!mergeWorkedOut(after.mergeStatus) && now() - started < maxWaitMs && !signal.aborted) {
+      await sleep(pollMs, signal);
+      after = await deps.pullRequests.getState(location);
+    }
+  } catch (error) {
+    log.warn({ err: error }, 'could not read the merge Azure DevOps worked out again; the fix goes on with the last one read');
+  }
+  if (!mergeWorkedOut(after.mergeStatus)) {
+    log.warn({ mergeStatus: after.mergeStatus, waitedMs: now() - started }, 'Azure DevOps had not worked the merge out again in time; the fix goes on as if the pull request does not conflict');
+  }
+  return { before, after };
 }
 
 /**
@@ -378,7 +433,7 @@ async function mergeTarget(deps: FactoryStageRunnerDependencies, run: StageRun, 
     log.warn({ err: error, targetBranch }, 'could not merge the target branch into the branch');
     return { status: 'failed', error: mergeFailedError(targetBranch, branch, messageOf(error)), ...provenance };
   }
-  const merge: MergeDone = { state: result.outcome, targetBranch, files: result.outcome === 'conflicts' ? result.files : [] };
+  const merge: MergeDone = { state: result.outcome, targetBranch, files: result.outcome === 'conflicts' ? result.files : [], ...(gathered.outdatedRun !== undefined ? { outdatedRun: gathered.outdatedRun } : {}) };
   log.info({ targetBranch, outcome: result.outcome, files: merge.files }, 'merged the target branch into the branch');
   const footer = stageFooter(run.stage, provenance.promptVersion ?? '', workspace.commit, name);
   switch (afterMerge(result.outcome, gathered.failure !== null)) {

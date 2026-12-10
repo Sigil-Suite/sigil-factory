@@ -336,6 +336,8 @@ describe('AdoPullRequests', () => {
         targetRefName: 'refs/heads/main',
         mergeStatus: 'conflicts',
         lastMergeSourceCommit: { commitId: 'abc123' },
+        lastMergeTargetCommit: { commitId: 'def456' },
+        lastMergeCommit: { commitId: 'fed789' },
         reviewers: [
           { id: 'id-ana', displayName: 'Ana Reviewer', uniqueName: 'ana@example.com', vote: -5 },
           { id: 'id-ben', displayName: 'Ben', uniqueName: 'ben@example.com', vote: 10 },
@@ -365,6 +367,8 @@ describe('AdoPullRequests', () => {
       ],
       mergeStatus: 'conflicts',
       sourceCommit: 'abc123',
+      targetCommit: 'def456',
+      mergeCommit: 'fed789',
       targetBranch: 'main',
       closed: null,
     });
@@ -383,7 +387,7 @@ describe('AdoPullRequests', () => {
     expect(requests[0]!.url.pathname).toBe('/example/Contoso%20Labs/_apis/git/repositories/Contoso%20Web/pullrequests/7');
     expect(requests[0]!.url.searchParams.get('api-version')).toBe('7.1');
     expect(requests[0]!.body).toEqual({ status: 'completed', lastMergeSourceCommit: { commitId: 'abc123' }, completionOptions: { transitionWorkItems: false, deleteSourceBranch: true } });
-    expect(state).toEqual({ status: 'active', reviewers: [], mergeStatus: 'queued', sourceCommit: 'abc123', targetBranch: 'feature/670-feature-runs', closed: null });
+    expect(state).toEqual({ status: 'active', reviewers: [], mergeStatus: 'queued', sourceCommit: 'abc123', targetCommit: null, mergeCommit: null, targetBranch: 'feature/670-feature-runs', closed: null });
   });
 
   it('publishes a draft with isDraft false alone, and reads whether a pull request is a draft', async () => {
@@ -462,6 +466,40 @@ describe('AdoPullRequests', () => {
     expect(await pullRequests.listConflicts({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 })).toEqual([]);
   });
 
+  it('asks for the merge to be worked out again with an update of its merge status alone, to queued (bug 754)', async () => {
+    const { pullRequests, requests } = pullRequestsWith(() => ({ json: { pullRequestId: 7, mergeStatus: 'queued' } }));
+
+    await pullRequests.restartMerge({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.method).toBe('PATCH');
+    expect(requests[0]!.url.pathname).toBe('/example/Contoso%20Labs/_apis/git/repositories/Contoso%20Web/pullrequests/7');
+    expect(requests[0]!.url.searchParams.get('api-version')).toBe('7.1');
+    expect(requests[0]!.body).toEqual({ mergeStatus: 'queued' });
+  });
+
+  it("reads a branch's head from the repo's refs, by its whole name, not a longer one the filter also matches (bug 754)", async () => {
+    const { pullRequests, requests } = pullRequestsWith(() => ({
+      json: {
+        value: [
+          { name: 'refs/heads/main-old', objectId: 'old111' },
+          { name: 'refs/heads/main', objectId: 'ccc333' },
+        ],
+      },
+    }));
+
+    expect(await pullRequests.branchHead({ project: 'Contoso Labs', repo: 'Contoso Web', branch: 'main' })).toBe('ccc333');
+    expect(requests[0]!.method).toBe('GET');
+    expect(requests[0]!.url.pathname).toBe('/example/Contoso%20Labs/_apis/git/repositories/Contoso%20Web/refs');
+    expect(Object.fromEntries(requests[0]!.url.searchParams)).toEqual({ filter: 'heads/main', 'api-version': '7.1' });
+  });
+
+  it('reads no head for a branch the repo does not have', async () => {
+    const { pullRequests } = pullRequestsWith(() => ({ json: { value: [{ name: 'refs/heads/main-old', objectId: 'old111' }] } }));
+
+    expect(await pullRequests.branchHead({ project: 'Contoso Labs', repo: 'Contoso Web', branch: 'main' })).toBeNull();
+  });
+
   it.each([
     ['completed', 'completed'],
     ['Abandoned', 'abandoned'],
@@ -471,7 +509,7 @@ describe('AdoPullRequests', () => {
   ])('reads the status %s of a pull request as %s', async (given, read) => {
     const { pullRequests } = pullRequestsWith(() => ({ json: { pullRequestId: 7, ...(given ? { status: given } : {}) } }));
 
-    expect(await pullRequests.getState({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 })).toEqual({ status: read, reviewers: [], mergeStatus: 'notSet', sourceCommit: null, targetBranch: '', closed: null });
+    expect(await pullRequests.getState({ project: 'Contoso Labs', repo: 'Contoso Web', pullRequestId: 7 })).toEqual({ status: read, reviewers: [], mergeStatus: 'notSet', sourceCommit: null, targetCommit: null, mergeCommit: null, targetBranch: '', closed: null });
   });
 
   it('fails with the status when the pull request cannot be read, so that one that does not exist is told from one that could not be reached', async () => {

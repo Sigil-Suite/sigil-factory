@@ -544,8 +544,8 @@ sudo sigil-factory reference-suite --project "Contoso Labs" --repo "Sigil Refere
   required, such as a custom field on Bug, and Azure DevOps refuses a work item without it.
   Give each such field with `--bug-field <field>=<value>` for the bug and
   `--requirement-field <field>=<value>` for the story, as many times as there are fields,
-  naming the field by its reference name (`Custom.Team`, `Microsoft.VSTS.Common.Severity`):
-  `--bug-field Custom.Team=Platform`. The value is written as given, after the suite's own
+  naming the field by its reference name (`Custom.Team`, `Microsoft.VSTS.Common.Severity`, or
+  one that ends in `#`, such as `Custom.Ticket#`): `--bug-field Custom.Team=Platform`. The value is written as given, after the suite's own
   fields; the suite's own (Title, Description, Tags, Repro Steps) cannot be given. The plan
   reads each type the cases are created as from Azure DevOps (`wit/workitemtypes/<type>`), and
   names any field it always requires with no default, other than Azure DevOps's own
@@ -673,6 +673,24 @@ Setup
                                       then moved onto the process in the web UI
   jobs-at-once <1-32>                 How many jobs may run at once, across every project and repo, from 1 to 32
                                       (2 by default). A lower number stops no job that is running
+  turn-limit-triage <1-1000>          The most turns the agent of one triage job may take, from 1 to 1000
+                                      (30 by default). A job that reaches it fails
+  turn-limit-refine <1-1000>          The most turns the agent of one refine job may take, from 1 to 1000
+                                      (30 by default). A job that reaches it fails
+  turn-limit-plan <1-1000>            The most turns the agent of one plan job may take, from 1 to 1000
+                                      (60 by default). A job that reaches it fails
+  turn-limit-implement <1-1000>       The most turns the agent of one implement job may take, from 1 to 1000
+                                      (300 by default). A job that reaches it fails
+  turn-limit-review <1-1000>          The most turns the agent of one review job may take, from 1 to 1000
+                                      (60 by default). A job that reaches it fails
+  turn-limit-fix <1-1000>             The most turns the agent of one fix job may take, from 1 to 1000
+                                      (100 by default). A job that reaches it fails
+  turn-limit-address <1-1000>         The most turns the agent of one address job may take, from 1 to 1000
+                                      (100 by default). A job that reaches it fails
+  turn-limit-test <1-1000>            The most turns the agent of one test job may take, from 1 to 1000
+                                      (150 by default). A job that reaches it fails
+  turn-limit-release-notes <1-1000>   The most turns the agent of one release notes job may take, from 1 to 1000
+                                      (40 by default). A job that reaches it fails
   plan-approval-override <on|off>     Make factory:auto items wait for factory:implement after their plan too
                                       (on by default). Without factory:auto a plan always waits
   allow-factory-auto <on|off>         Whether a trigger on a work item tagged factory:auto runs, chaining the stages
@@ -735,6 +753,9 @@ Setup
                                       factory's. "- -" is the whole factory itself, which takes a value but
                                       not inherit. Settings: allow-anyone, allowed-users (comma separated),
                                       jobs-at-once, max-cost-per-job, daily-cost-cap (dollars or none),
+                                      turn-limit-triage, turn-limit-refine, turn-limit-plan,
+                                      turn-limit-implement, turn-limit-review, turn-limit-fix, turn-limit-address,
+                                      turn-limit-test, turn-limit-release-notes,
                                       plan-approval-override, allow-factory-auto, plan-tasks, plan-work-item-type,
                                       plan-fallback-to-task, pr-reviewer, pr-open-as, auto-review, review-post-severity, auto-address,
                                       auto-fix-conflicts, fix-and-address-rounds, stuck-retries, stuck-action, safety-critical,

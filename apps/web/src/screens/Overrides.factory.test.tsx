@@ -162,7 +162,7 @@ describe('OverridesEditor', () => {
 
       await settled();
       expect(api.sent(OVERRIDES)).toEqual(sentForFactory({ dailyCostCapUsd: 40 }));
-      expect(await aboutText('Spending')).toContain('Estimated at API rates. The daily cap counts every job, except in a project or a repo that sets a cap of its own.');
+      expect(await aboutText('Spending')).toContain('Estimated at API rates. The daily cap counts every job, except in a project or a repo that sets a cap of its own. A turn limit stops a job of its stage once its agent has taken that many turns.');
     });
 
     it('chooses a model for a stage, and puts one back on the default', async () => {

@@ -56,6 +56,8 @@ function overHttp(credential: AdoCredential, caller: FakeIdentity): () => Contra
       startThread: (location, author, text) => ado.addThread(location.pullRequestId, { author, content: text }).id,
       conflict: (location, files, sourceCommit) => void ado.setMerge(location.pullRequestId, { conflicts: files, sourceCommit }),
       mergeCleanly: (location, sourceCommit) => void ado.setMerge(location.pullRequestId, { sourceCommit }),
+      targetMoves: (location, head, conflicts) => void ado.moveTarget(location.pullRequestId, head, conflicts),
+      sourcePushed: (location, head) => void ado.pushSource(location.pullRequestId, head),
       builds: new AdoBuilds(client),
       addRun: (jobs) => ado.addRun(jobs),
     };

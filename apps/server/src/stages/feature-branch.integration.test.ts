@@ -118,7 +118,7 @@ describe("a story built on its Feature's branch, on a real repo", () => {
     const runner = new FactoryStageRunner({
       prompts: (asked): StagePrompt => ({ stage: asked, version: 'v1', instructions: 'Do the work.' }),
       platform: 'linux',
-      context: { getContext: async () => context, listComments: async () => ({ comments: [], totalComments: 0 }) },
+      context: { getContext: async () => context, listComments: async () => ({ comments: [], totalComments: 0 }), textAsOf: async () => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria }) },
       workspaces: new WorkspaceManager({ workDir: path.join(root, 'work'), remoteUrl: () => origin, onFetched: (_target, fetched) => warmFrom.push(fetched.defaultBranch) }),
       builds: { latest: async () => null, failureLog: async () => '', issues: async () => [], failedSteps: async () => ({ steps: [], total: 0 }) },
       pullRequests,

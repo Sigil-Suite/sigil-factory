@@ -160,7 +160,8 @@ describe('AgentRunner', () => {
       tools: ['Read', 'Glob', 'Grep'],
       allowedTools: ['Read', 'Glob', 'Grep'],
       permissionMode: 'dontAsk',
-      maxTurns: STAGE_POLICIES.plan.maxTurns,
+      // With no limit of its own, the plan stage's built-in turn limit.
+      maxTurns: 60,
       maxBudgetUsd: 5,
       settingSources: ['project'],
       strictMcpConfig: true,
@@ -665,7 +666,7 @@ describe('STAGE_POLICIES', () => {
     }
   });
 
-  it('lets triage read exactly as refine does: no shell at all, and the same number of turns', () => {
+  it('lets triage read exactly as refine does: no shell at all', () => {
     expect(STAGE_POLICIES.triage).toEqual(STAGE_POLICIES.refine);
     expect(STAGE_POLICIES.triage.tools).toEqual(['Read', 'Glob', 'Grep']);
   });

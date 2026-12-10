@@ -104,7 +104,9 @@ const ABOUT: Partial<Record<Section, (top: boolean, name: string, above: string)
   safety: () => 'What a change may touch, the sandbox the agent works in, and the records kept of a job.',
   capacity: () => 'How much work the factory takes on at once, on the machine it runs on.',
   spending: (top, name, above) =>
-    top ? 'Estimated at API rates. The daily cap counts every job, except in a project or a repo that sets a cap of its own.' : `A daily cap set here counts only the jobs of ${name}, and replaces the cap from ${above} for them.`,
+    top
+      ? 'Estimated at API rates. The daily cap counts every job, except in a project or a repo that sets a cap of its own. A turn limit stops a job of its stage once its agent has taken that many turns.'
+      : `A daily cap set here counts only the jobs of ${name}, and replaces the cap from ${above} for them. A turn limit set here applies to the jobs of ${name}.`,
   notifications: () => 'Which events are sent to Slack or Teams, and where they go.',
 };
 

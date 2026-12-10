@@ -599,7 +599,10 @@ item, and by default fixes it by itself.
   by itself, some time after either branch moves, so a pull request reads as "not set" or
   "queued" for a while before "succeeded" or "conflicts". Only **conflicts** counts as a
   conflict, and only **succeeded** as its end: anything else changes nothing and says
-  nothing.
+  nothing. Azure DevOps does not always work the merge out again when only the branch the
+  pull request merges into moves, so each look also reads that branch's head, and when it
+  has moved on since the merge was worked out, the factory asks Azure DevOps to work it out
+  again (its "Restart merge"). The next look acts on the answer.
 - **Tagged and told once.** The work item is tagged `factory:conflict`, and one comment
   names the files in conflict, from the pull request's conflicts list (or says that Azure
   DevOps did not list them), and how to resolve it:
@@ -974,6 +977,11 @@ Feature that has none, implement cannot start: the run stops, the Feature is tag
 - **A run completes only into a Feature branch.** The factory completes the pull requests of
   a run's stories into the Feature branch, and is stopped before it could complete one into
   the default branch or any branch not under `feature/`.
+- **A story is merged only at the commit reviewed.** Just before it completes a story's pull
+  request, the factory reads the story's branch with git. If someone pushed to it since the
+  review, the pull request is not completed: the story is reviewed again at the new commit,
+  then merged. A story whose branch was deleted stops the run, as a pull request that could not
+  be completed does.
 - **When every story is merged**, the Feature gets a comment listing them, and the run moves
   on to review by itself: it opens the
   [Feature's pull request](#the-features-pull-request) into the default branch. While a story
@@ -1594,6 +1602,14 @@ whole revised result.
 - **With no new comments** the stage still runs as a rerun: the agent is given its
   previous result and told that nobody has commented, and checks the result against the
   work item as it is now. Use this after editing the description.
+- **What changed in the work item.** Every rerun, with comments or without, is told whether
+  the work item's title, description or acceptance criteria changed since the previous
+  result was posted. The factory reads the work item as it was at that time from its
+  history, and gives each field that changed as it was then, beside the work item as it is
+  now. When the history cannot be read, the agent is told that the factory could not tell.
+  The agent lists in its "What changed" section every difference between its previous
+  result and the new one, and does not call the work item unchanged unless the factory
+  said so.
 - **Where the previous result comes from.** The factory's own record of the earlier job.
   When that record or its transcript has been removed under the
   [retention policy](#retention), the result is read from the factory's comment on the
@@ -1972,7 +1988,8 @@ queue is paused, and carries on at the first poll after it is resumed.
   keeps its stage's running tag (`factory:implementing`, say) and gets one comment saying when the retry is due. After
   the last retry the job fails.
 - **Cost per job.** `npm run factory -- set-limit job-cost 5` stops a job when its estimated
-  cost passes 5 US dollars. Every stage also has a turn limit (`apps/server/src/agent/policy.ts`).
+  cost passes 5 US dollars. Every stage also has a turn limit, a setting of its own under
+  Turn limits in Settings, which a project or a repo can raise (see [Agent runner](#agent-runner)).
 - **Cost per day.** `npm run factory -- set-limit daily-cost 40` starts no new job once the
   jobs finished today have cost that much; queued jobs wait until the next day or until the
   limit is raised. Today is the day in the factory's time zone, UTC until one is set (the
@@ -1982,7 +1999,7 @@ queue is paused, and carries on at the first poll after it is resumed.
   held by the daily limit waits, and the run with it, without stopping; see
   [A Feature run's progress and cost](#a-feature-runs-progress-and-cost).
 
-![The Spending section of Settings: the most one job may cost, and the most all jobs may cost in a day](images/settings-spending.png)
+![The Spending section of Settings: the most one job may cost, the most all jobs may cost in a day, and the turn limit of each stage](images/settings-spending.png)
 
 Costs are estimates at API rates. With a Claude subscription they measure usage, not a bill.
 
@@ -2758,7 +2775,7 @@ address job that does so has not run against the real service: see
 Fix starts from the failed pipeline run of the work item's pull request. The factory gives
 the agent the failed steps, their errors and the end of their logs; the agent finds the
 cause and makes the smallest correct change; the factory pushes it to the same pull
-request. It refuses when there is no failed run to fix and no conflict, and after three fix
+request. It refuses when there is no failed run to fix, no conflict and no out-of-date run (see below), and after three fix
 attempts since the work item was last implemented it stops and asks for a person.
 
 **Fix also resolves a conflict with the branch the pull request merges into.** When Azure
@@ -2769,6 +2786,30 @@ merges that branch, as just fetched from the repo, into it. Azure DevOps' status
 whether fix merges, because fix has to know before anything is checked out; git's merge
 decides what happens, because it is exact for the commit that is pushed, while the
 service's status can lag a push by minutes.
+
+**Fix asks for the merge to be worked out again first.** Azure DevOps keeps the merge it last
+worked out, and does not always work it out again when only the branch the pull request
+merges into moves: a pull request can read "succeeded", and its last pipeline run be green,
+for a merge with that branch as it was before another pull request was merged into it. So
+before fix decides anything, it has Azure DevOps work the merge out again (its "Restart
+merge") and waits up to a minute for the answer. Then:
+
+- **It conflicts.** Fix runs on the conflict, as below.
+- **It merges, but the last pipeline run built it with an earlier head of the branch it
+  merges into, and there is no failed run to fix.** Fix does not stop with "nothing to fix",
+  or wait for a run that is still building that earlier merge: it merges that branch in, as
+  for a clean merge below, verifies and pushes, so that the pipeline builds the merge with
+  the branch as it is now. The comment names the run that was out of date. A failed run is
+  fixed as always.
+- **It merges, and the last run built it as it is.** Nothing changes: with no failed run,
+  fix stops, saying there is nothing to fix.
+
+When the answer does not come in time, or the restart is refused, fix goes on with the merge
+status it read. A break that git merges cleanly and only a build finds still waits for that
+build: fix finds it as a failed run. The factory's watch over its open pull requests also
+restarts the merge when it sees that the branch a pull request merges into has moved on since
+Azure DevOps last worked the merge out, and then handles a conflict as described in
+[Conflicts with the default branch](#conflicts-with-the-default-branch).
 
 - **A clean merge with nothing else to fix.** The factory runs the repo's setup and
   verification commands on the merge, commits it and pushes it. No agent runs, so the job
@@ -3402,12 +3443,17 @@ the Claude Agent SDK, which needs Claude Code's requirements on the host.
 
 - **Tool limits per stage** are in `apps/server/src/agent/policy.ts`. Triage, refine and
   plan only read; review and release notes read and may inspect git history; implement, fix,
-  address and test may edit files and run commands. A job stops after a number of turns: 30
-  for triage and refine, 40 for release notes, 60 for plan and review, 100 for fix and address, 150 for
-  test and 200 for implement. A job that reaches its limit fails saying so, with the turns it
-  took against the stage's limit, and asks for the work item to be split or narrowed before a
-  retry: the limits are not settings. No stage has web access. Anything a stage does not allow is denied, because
-  nobody is there to approve it.
+  address and test may edit files and run commands. No stage has web access. Anything a stage
+  does not allow is denied, because nobody is there to approve it.
+- **Turn limits per stage** are settings, one for each stage, under Turn limits in the Spending
+  section of Settings, for the whole factory, a project or a repo: for example
+  `npm run factory -- override <project> <repo|-> turn-limit-implement 400` (see
+  [Settings](settings.md#turn-limit-for-implement)). By default a job stops after 30 turns
+  for triage and refine, 40 for release notes, 60 for plan and review, 100 for fix and
+  address, 150 for test and 300 for implement. A job runs with the limit in force for its repo
+  when it starts, kept with it, and its page shows that limit. A job that reaches its limit
+  fails saying so, with the turns it took against the limit, names the setting that raises
+  it, and suggests splitting or narrowing the work item before a retry.
 - **The sandbox.** On Linux, WSL2 and macOS, the shell commands of every stage that has a
   shell (implement, review, fix, address, test, release notes) run in Claude Code's sandbox:
   they cannot read the data folder, the master key or another job's workspace, can write

@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { jobEnvironment, type Stage } from '@sigil-factory/shared';
+import { jobEnvironment, turnLimitOf, type Stage } from '@sigil-factory/shared';
 import { DEFAULT_MODEL } from '../agent/models.js';
 import type { AgentRunner, AgentRunRequest } from '../agent/runner.js';
 import { refusedHostsNote, sandboxPlan, sandboxRuns, type ServiceFolders } from '../agent/sandbox.js';
@@ -28,6 +28,7 @@ import type {
   WorkItemGateway,
   WorkItemSnapshot,
   WorkItemStateGateway,
+  WorkItemText,
 } from '../orchestrator/ports.js';
 import { childKind } from '../orchestrator/feature-runs.js';
 import { markStarted } from '../orchestrator/work-item-states.js';
@@ -37,7 +38,7 @@ import type { Workspace, WorkspaceManager } from '../workspace/workspaces.js';
 import { withoutAttribution } from './attribution.js';
 import { withoutLeadIn } from './lead-in.js';
 import { branchFor, isStage, KIND_RULES, STAGE_DEFINITIONS, type StageKind } from './definitions.js';
-import { MAX_SCANNED_COMMENTS, planRerun, rerunMessage, type PreviousRun, type Rerun } from './feedback.js';
+import { MAX_SCANNED_COMMENTS, planRerun, rerunMessage, workItemChanges, type PreviousRun, type Rerun } from './feedback.js';
 import { withGuidance } from './guidance.js';
 import { holdoutRefusal } from './holdout.js';
 import {
@@ -270,6 +271,13 @@ export interface FactoryStageRunnerDependencies {
    * their own so as not to wait.
    */
   pipelineWait?: { maxWaitMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
+  /**
+   * How a fix, having asked Azure DevOps to work the pull request's merge out again, waits for
+   * it: for how long at most, how often it looks, and the clock and sleep it uses. Everything
+   * defaults: a minute (`MERGE_RESTART_WAIT_MS`), three seconds (`MERGE_RESTART_POLL_MS`), the
+   * system clock, and a sleep that ends early when the job is cancelled. Tests pass their own.
+   */
+  mergeRestart?: { maxWaitMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
   /**
    * The platform the factory runs on, which decides whether the agent's sandbox runs there
    * (`agent/sandbox.ts`). A stage that runs any shell command it chooses is refused, before
@@ -626,6 +634,7 @@ export class FactoryStageRunner implements StageRunner {
           maxCostUsd,
           model,
           commandMinutes: settings.values.agentCommandMinutes,
+          maxTurns: turnLimitOf(settings.values, stage),
           environment: { lines: settings.jobEnvironment, places: jobPlaces(workspace) },
           cacheReads: workspace.cache?.reads ?? [],
         };
@@ -771,8 +780,14 @@ export class FactoryStageRunner implements StageRunner {
       context.totalComments > context.comments.length ? await this.deps.context.listComments(job.project, job.workItemId, MAX_SCANNED_COMMENTS) : context;
     const found = planRerun({ stage, previous, comments, totalComments });
     const current = plan?.current ?? null;
-    const rerun = current ? rerunFromPlan(found, current, await planComments(this.deps, job, current, log)) : found;
+    const fromPlan = current ? rerunFromPlan(found, current, await planComments(this.deps, job, current, log)) : found;
+    // What changed in the work item itself since the previous result was posted (bug 749); a plan kept in a work item of its own has no time of its own here.
+    const postedAt = found?.postedAt;
+    const rerun = fromPlan && { ...fromPlan, workItem: workItemChanges(await this.textWhenPosted(job, postedAt, log), workItemTextOf(context)) };
     if (rerun) {
+      if (rerun.workItem.known) {
+        log.info({ changed: rerun.workItem.changed.map((each) => each.field), since: postedAt }, "the work item's text was compared with what it was when the previous result was posted");
+      }
       log.info({ previousJobId: rerun.previousJobId, feedbackComments: rerun.feedback.length, leftOut: rerun.olderLeftOut + rerun.unread }, 'the stage is rerun with feedback');
       await Promise.resolve()
         .then(() => this.deps.recordRerun?.(job, { feedbackComments: rerun.feedback.length, previousJobId: rerun.previousJobId }))
@@ -780,7 +795,27 @@ export class FactoryStageRunner implements StageRunner {
     }
     return rerun;
   }
+
+  /**
+   * The work item's text as it was when the previous result was posted, from its history; null
+   * when that time is not known or the history cannot be read, which is logged: the agent is
+   * then told that the factory could not tell what changed.
+   */
+  private async textWhenPosted(job: JobRow, postedAt: string | undefined, log: Logger): Promise<WorkItemText | null> {
+    if (postedAt === undefined) {
+      return null;
+    }
+    try {
+      return await this.deps.context.textAsOf(job.project, job.workItemId, postedAt);
+    } catch (error) {
+      log.warn({ err: error, postedAt }, 'could not read the work item as it was when the previous result was posted; the agent is told the factory could not tell what changed');
+      return null;
+    }
+  }
 }
+
+/** The work item's text as a stage is given it now, to compare with what it was. */
+const workItemTextOf = (context: WorkItemContext): WorkItemText => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria });
 
 /** What the runner learns of a job once its repo is checked out that the job's comment ends with. */
 interface Started {

@@ -216,6 +216,56 @@ export const parentContext = ({ client, project, runId, gateway, removeWorkItem 
 });
 
 /**
+ * A rerun is told what changed in its work item since its earlier result was posted, from the
+ * work item as it was then (bug 749): `asOf` must give back the revision in force at a time,
+ * its text read as `getContext` reads it, before and after the format changes to Markdown.
+ */
+export const workItemAsOf = ({ client, project, runId, gateway, removeWorkItem }: AdoLiveContext): Check => ({
+  id: 'work-item-as-of',
+  service,
+  title: "A work item's title, description and acceptance criteria are read as they were at a time before an edit, by asOf, and as they are after it",
+  creates: 'a User Story, deleted again at the end',
+  needs: ['work-item'],
+  run: async (context) => {
+    const created = await client.post<{ id: number }>('wit/workitems/$User%20Story', {
+      project,
+      query: { 'api-version': API },
+      contentType: 'application/json-patch+json',
+      body: [
+        { op: 'add', path: '/fields/System.Title', value: `Sigil Factory live check ${runId}, as of` },
+        { op: 'add', path: '/fields/System.Description', value: '<div>Add a "Source on GitHub" link.</div>' },
+      ],
+    });
+    context.cleanup(`work item ${created.id} in ${project}`, removeWorkItem(created.id));
+    const changedAt = async () => {
+      const read = await client.get<{ rev?: number; fields?: Record<string, unknown> }>(`wit/workitems/${created.id}`, { project, query: { 'api-version': API } });
+      return { rev: read.rev ?? 0, at: String(read.fields?.['System.ChangedDate'] ?? '') };
+    };
+    const first = await changedAt();
+    const before = await gateway.getContext(project, created.id);
+    // The edit a person makes: the Description reworded, Acceptance Criteria added, both kept as Markdown as the factory writes a story's.
+    await gateway.setStoryText(project, created.id, first.rev, { description: 'Add a **View on GitHub** button matching `/factory/`.', acceptanceCriteria: '- The button reads "View on GitHub".' });
+    const second = await changedAt();
+    const after = await gateway.getContext(project, created.id);
+
+    const then = await gateway.textAsOf(project, created.id, first.at);
+    const expectedThen = { title: before.workItem.title, description: before.description, acceptanceCriteria: before.acceptanceCriteria };
+    if (JSON.stringify(then) !== JSON.stringify(expectedThen)) {
+      throw new Error(`as of ${first.at} (revision ${first.rev}) the work item read as ${JSON.stringify(then)}, not as it was then: ${JSON.stringify(expectedThen)}`);
+    }
+    const now = await gateway.textAsOf(project, created.id, second.at);
+    const expectedNow = { title: after.workItem.title, description: after.description, acceptanceCriteria: after.acceptanceCriteria };
+    if (JSON.stringify(now) !== JSON.stringify(expectedNow)) {
+      throw new Error(`as of ${second.at} (revision ${second.rev}) the work item read as ${JSON.stringify(now)}, not as getContext reads it: ${JSON.stringify(expectedNow)}`);
+    }
+    if (now.description === then.description || now.acceptanceCriteria === then.acceptanceCriteria) {
+      throw new Error(`the edit at revision ${second.rev} did not change what was read: ${JSON.stringify({ then, now })}`);
+    }
+    return `as of revision ${first.rev}: ${JSON.stringify(then.description)}; as of revision ${second.rev}: ${JSON.stringify(now.description)}`;
+  },
+});
+
+/**
  * A work item's related work items as a stage is given them: a User Story (or the project's
  * story type) with two links, one to a work item of the first type the default requirement
  * patterns match (Sigil's Requirement, CMMI's), with its required fields filled in, and one to
@@ -264,17 +314,18 @@ export const relatedContext = ({ client, project, runId, gateway, removeWorkItem
       true,
     );
     let requirement: { id: number; url: string } | null = null;
-    let custom: string | null = null;
+    let custom: RequiredValue | null = null;
+    let required: RequiredValue[] = [];
     if (requirementType) {
-      // Its required fields of the process's own, filled with the run's ID: Sigil's Requirement ID and Introduced In.
-      const definition = await client.get<{ fields?: { referenceName?: string; alwaysRequired?: boolean }[] }>(`wit/workitemtypes/${encodeURIComponent(requirementType)}`, { project, query: { 'api-version': API } });
-      const required = (definition.fields ?? []).filter((field) => field.alwaysRequired && field.referenceName && !/^(System|Microsoft)\./i.test(field.referenceName)).map((field) => field.referenceName!);
-      custom = required[0] ?? null;
+      // Its required fields of the process's own: Sigil's Requirement ID with the run's ID, and Introduced In with one of its listed versions.
+      const definition = await client.get<{ value?: TypeField[] }>(`wit/workitemtypes/${encodeURIComponent(requirementType)}/fields`, { project, query: { 'api-version': API, $expand: 'allowedValues' } });
+      required = requiredValues(definition.value ?? [], runId);
+      custom = required.find((field) => !field.listed) ?? required[0] ?? null;
       requirement = await create(requirementType, [
         ['System.Title', `Sigil Factory live check ${runId}, a requirement`],
         ['System.Description', `<p><b>Checker</b> ${runId}</p>`],
         ['Microsoft.VSTS.Common.AcceptanceCriteria', `<ul><li>Lists missing targets, ${runId}</li></ul>`],
-        ...required.map((field): [string, unknown] => [field, `live ${runId}`]),
+        ...required.map((field): [string, unknown] => [field.field, field.value]),
       ]);
     }
     const story = await create(storyType, [['System.Title', `Sigil Factory live check ${runId}, with related work items`]]);
@@ -313,15 +364,46 @@ export const relatedContext = ({ client, project, runId, gateway, removeWorkItem
     if (text[0] !== `Description: Checker ${runId}` || text[1] !== `Acceptance Criteria: - Lists missing targets, ${runId}`) {
       throw new Error(`the ${requirementType}'s fields were not read as text from HTML, Description first: ${JSON.stringify(text)}`);
     }
-    if (custom && !found.attributes.some((attribute) => attribute.value === `live ${runId}`)) {
-      throw new Error(`the ${requirementType}'s field ${custom} was not given as an attribute: ${JSON.stringify(found.attributes)}`);
+    if (custom && !found.attributes.some((attribute) => attribute.value === String(custom.value))) {
+      throw new Error(`the ${requirementType}'s field ${custom.field} was not given as an attribute: ${JSON.stringify(found.attributes)}`);
     }
     if (read.related?.[0]?.id !== requirement.id) {
       throw new Error('the requirement was not read before the story');
     }
-    return `${requirementType} ${requirement.id} [${found.state} (${found.stateCategory})] as a requirement with ${found.attributes.length} attributes, and ${storyType} ${background.id} as background, from ${storyType} ${read.workItem.id}`;
+    const listed = required.filter((field) => field.listed).map((field) => `${field.field} from its list, ${JSON.stringify(field.value)}`);
+    return `${requirementType} ${requirement.id} [${found.state} (${found.stateCategory})] as a requirement with ${found.attributes.length} attributes${listed.length > 0 ? ` (${listed.join('; ')})` : ''}, and ${storyType} ${background.id} as background, from ${storyType} ${read.workItem.id}`;
   },
 });
+
+/** A field of a work item type as `workitemtypes/{type}/fields?$expand=allowedValues` gives it. */
+export interface TypeField {
+  referenceName?: string;
+  alwaysRequired?: boolean;
+  allowedValues?: unknown[];
+}
+
+/** A required field and what a check creating the type fills it with. */
+export interface RequiredValue {
+  field: string;
+  value: unknown;
+  /** Whether the value is one of the field's allowed values. */
+  listed: boolean;
+}
+
+/**
+ * What a check fills a type's required fields of the process's own with (not `System.` or
+ * `Microsoft.`, which Azure DevOps fills itself): the first of a field's allowed values where it
+ * has a list of them, which refuses anything else (bug 793: Sigil's Introduced In), and
+ * otherwise `live <run ID>`.
+ */
+export function requiredValues(fields: readonly TypeField[], runId: string): RequiredValue[] {
+  return fields
+    .filter((field): field is TypeField & { referenceName: string } => field.alwaysRequired === true && typeof field.referenceName === 'string' && !/^(System|Microsoft)\./i.test(field.referenceName))
+    .map((field) => {
+      const allowed = field.allowedValues ?? [];
+      return allowed.length > 0 ? { field: field.referenceName, value: allowed[0], listed: true } : { field: field.referenceName, value: `live ${runId}`, listed: false };
+    });
+}
 
 export const tags = ({ project, gateway, found }: AdoLiveContext): Check => ({
   id: 'tags',

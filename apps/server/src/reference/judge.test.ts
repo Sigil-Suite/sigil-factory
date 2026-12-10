@@ -227,6 +227,15 @@ describe('judgeStages', () => {
     expect(stages.map((stage) => `${stage.stage} ${stage.status}`)).toEqual(['refine passed', 'plan passed', 'implement passed', 'review passed']);
   });
 
+  it('takes a review whose comment is the verdict alone, with no heading, as review.md asks for it, and fails an empty one (bug 755)', () => {
+    const chain = REFERENCE_CASES[0]!;
+    const judged = (resultComment: string) => judgeStages(chain, observe({ jobs: [job({ id: 'review', stage: 'review', resultComment })] })).find((stage) => stage.stage === 'review')!.checks.at(-1)!;
+
+    expect(judged('The change is ready to merge: remaining() counts the open tasks, and its tests cover an empty list.')).toMatchObject({ passed: true, detail: 'all there; Verdict as the opening text' });
+    expect(judged('## Verdict\n\nReady to merge.')).toMatchObject({ passed: true, detail: 'all there' });
+    expect(judged('  \n')).toMatchObject({ passed: false, detail: 'missing: Verdict' });
+  });
+
   it("judges implement's sections on the agent's report, which its comment carries only the summary of", () => {
     const chain = REFERENCE_CASES[0]!;
     const report = '**Summary.** s\n**Changes.** c\n**Verification.** v';

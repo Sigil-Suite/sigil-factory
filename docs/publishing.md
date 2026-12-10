@@ -54,6 +54,12 @@ rather than the term; it never prints what a credential pattern matched. It exit
 finds something and 2 when it cannot run, without a deny list for instance. Run it before
 publishing, and after a change that adds names to fixtures or docs.
 
+The pipeline runs it on every build, pull requests included, so a private name fails the pull
+request that adds it rather than the next release. It reads the deny list from the secure file
+`sigil-factory-deny-list.txt` in the project's pipeline library (Pipelines › Library › Secure
+files), which the pipeline must be allowed to use. When the list changes, upload it there again:
+a build without it fails.
+
 ## Making a public commit
 
 `scripts/public-snapshot.mjs` makes the commit and scans it. It never pushes and never adds

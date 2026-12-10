@@ -55,7 +55,7 @@ function fullTask(stage: Stage): string {
         ? { files: [{ path: 'package.json', kind: 'manifest', direct: [{ name: 'left-pad', section: 'dependencies', before: null, after: '^1.3.0', change: 'added', adds: true }], transitive: [] }], unread: [] }
         : undefined,
     rerun: revisesWithFeedback(stage)
-      ? rerunMessage(stage, { previousResult: 'The earlier result.', resultShortened: false, previousJobId: 'job-1', feedback: [{ author: 'Ana', createdAt: '2026-11-21T10:00:00Z', text: 'Shorter.' }], olderLeftOut: 0, unread: 0 })
+      ? rerunMessage(stage, { previousResult: 'The earlier result.', resultShortened: false, previousJobId: 'job-1', feedback: [{ author: 'Ana', createdAt: '2026-11-21T10:00:00Z', text: 'Shorter.' }], olderLeftOut: 0, unread: 0, workItem: { known: true, changed: [{ field: 'Description', before: 'Repo: Contoso Web, as it was.' }] } })
       : null,
     notes: kind === 'notes' ? { workItemId: 42, baseBranch: 'main', knownPullRequestId: 7 } : undefined,
     plan:

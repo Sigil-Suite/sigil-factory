@@ -301,6 +301,7 @@ const AUDIT_LABELS: Record<AuditAction, string> = {
   'settings.direct-message-owner': 'Switched',
   'settings.model': 'Changed the model for',
   'settings.limits': 'Changed the spending limits',
+  'settings.turn-limits': 'Changed the turn limits',
   'settings.overrides': 'Changed the settings of',
   'settings.organization': 'Set the organization to',
   // The name and the accent colour, each old to new. A logo's entry gives whether it was added, replaced or removed, its kind and size, never the image.

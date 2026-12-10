@@ -47,6 +47,14 @@ describe('the fields a run sets on its work items', () => {
     expect(parseReferenceField('Microsoft.VSTS.Common.Severity=2 - High')).toEqual({ ok: true, value: { field: 'Microsoft.VSTS.Common.Severity', value: '2 - High' } });
   });
 
+  it("takes a reference name that ends in #, as an organization's field for a number can, and still refuses # anywhere else (bug 755)", () => {
+    expect(parseReferenceField('Custom.Ticket#=4711')).toEqual({ ok: true, value: { field: 'Custom.Ticket#', value: '4711' } });
+    expect(parseReferenceField('Contoso.Support.Case#=CS-12')).toEqual({ ok: true, value: { field: 'Contoso.Support.Case#', value: 'CS-12' } });
+    for (const name of ['Custom#.Ticket', 'Custom.Ti#cket', 'Custom.Ticket##', '#Custom.Ticket', 'Ticket#', 'Custom.#']) {
+      expect(parseReferenceField(`${name}=1`)).toEqual({ ok: false, problem: expect.stringContaining(`"${name}" is not a field's reference name`) });
+    }
+  });
+
   it('refuses text with no =, a name that is not a reference name, a field the suite sets, an empty value and a long one', () => {
     expect(parseReferenceField('Custom.Team')).toEqual({ ok: false, problem: '"Custom.Team" is not <field>=<value>, such as Custom.Team=Platform.' });
     expect(parseReferenceField('Team=Platform')).toEqual({ ok: false, problem: expect.stringContaining('"Team" is not a field\'s reference name') });

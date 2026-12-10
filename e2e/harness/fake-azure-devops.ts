@@ -63,10 +63,28 @@ export interface FakeWorkItem {
    * Every change, oldest first, with who made it: the creation, then every change. A change of
    * tags says what they were and became; any other field it changed is in `fields`.
    */
-  updates: { by: FakeIdentity; oldTags: string; newTags: string; at?: string; fields?: Record<string, { oldValue?: unknown; newValue?: unknown }> }[];
+  updates: { by: FakeIdentity; oldTags: string; newTags: string; at?: string; fields?: Record<string, { oldValue?: unknown; newValue?: unknown }>; text?: FakeItemText }[];
   /** `System.ChangedDate`, as the service gives it: when the work item was created or its tags last changed. A test may set it back. */
   changedDate: string;
 }
+
+/** A work item's Title, Description and Acceptance Criteria, and how each is kept, as a change left them: what `asOf` reads back. */
+export interface FakeItemText {
+  title: string;
+  description: string;
+  markdown: boolean;
+  criteria?: unknown;
+  criteriaMarkdown?: boolean;
+}
+
+/** The text of a work item as it stands, to keep with a change. */
+const textOf = (item: FakeWorkItem): FakeItemText => ({
+  title: item.title,
+  description: item.description,
+  markdown: item.markdown,
+  ...(item.fields?.[ACCEPTANCE_CRITERIA] !== undefined ? { criteria: item.fields[ACCEPTANCE_CRITERIA] } : {}),
+  ...(item.criteriaMarkdown !== undefined ? { criteriaMarkdown: item.criteriaMarkdown } : {}),
+});
 
 /**
  * Someone Azure DevOps knows, as it names them in a change's `System.AuthorizedAs` and in
@@ -125,6 +143,20 @@ export interface FakePullRequest {
   lastMergeSourceCommit: string | null;
   /** The files it conflicts in, by path from the root, listed by its conflicts list while it is `conflicts`. */
   conflicts: string[];
+  /** The head of the target branch when the merge was last tried, and the merge commit made then; null until then. */
+  lastMergeTargetCommit: string | null;
+  lastMergeCommit: string | null;
+  /**
+   * What the service works out when the merge is restarted, once the target branch moved
+   * (`moveTarget`): the files it conflicts in, none when it merges. Until then the merge status
+   * stays as it was, as the service was seen to leave it (bug 754).
+   */
+  onRestart?: string[];
+  /**
+   * A push to its branch the service has not taken into it yet (`pushSource`): the branch's new
+   * head. It reads the commit before until `setMerge` gives it the new one (bug 793).
+   */
+  pushedHead?: string;
   /**
    * What it was completed with, when the request that completed it gave any: the commit of its
    * branch the completion was for, and its options as sent. A person who completes it in a test
@@ -160,6 +192,8 @@ interface PullRequestBody {
   status?: unknown;
   /** With a status of completed: the head of the branch the completion is for, and how to complete. */
   lastMergeSourceCommit?: { commitId?: unknown };
+  /** `queued` alone: the merge is to be worked out again (its "Restart merge"). */
+  mergeStatus?: unknown;
   completionOptions?: Record<string, unknown>;
   comments?: { content?: unknown }[];
   name?: unknown;
@@ -437,7 +471,7 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     }
     item.markdown = to.markdown ?? item.markdown;
     const tags = to.tags ?? item.tags;
-    item.updates.push({ by: typeof by === 'string' ? fakePerson(by) : by, oldTags: item.tags, newTags: tags, at, fields });
+    item.updates.push({ by: typeof by === 'string' ? fakePerson(by) : by, oldTags: item.tags, newTags: tags, at, fields, text: textOf(item) });
     item.tags = tags;
     item.rev += 1;
     item.changedDate = at;
@@ -511,7 +545,7 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     items.set(id, item);
     // Creating the work item is its first change, made by whoever tagged it.
     item.tags = fields.tags ?? '';
-    item.updates.push({ by: fakePerson(fields.taggedBy ?? FAKE_OWNER), oldTags: '', newTags: item.tags, at: item.changedDate, fields: { 'System.State': { newValue: 'New' }, 'System.Title': { newValue: title }, 'System.ChangedDate': { newValue: item.changedDate } } });
+    item.updates.push({ by: fakePerson(fields.taggedBy ?? FAKE_OWNER), oldTags: '', newTags: item.tags, at: item.changedDate, fields: { 'System.State': { newValue: 'New' }, 'System.Title': { newValue: title }, 'System.ChangedDate': { newValue: item.changedDate } }, text: textOf(item) });
     return item;
   };
 
@@ -561,6 +595,7 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       newTags: item.tags,
       at,
       fields: { 'System.State': { newValue: item.state }, 'System.Title': { newValue: item.title }, 'System.Description': { newValue: item.description }, ...(item.assignedTo ? { 'System.AssignedTo': { newValue: identityRef(item.assignedTo) } } : {}), 'System.ChangedDate': { newValue: at } },
+      text: textOf(item),
     });
     items.set(id, item);
     return json(raw(item));
@@ -613,6 +648,8 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       mergeStatus: 'queued',
       lastMergeSourceCommit: null,
       conflicts: [],
+      lastMergeTargetCommit: null,
+      lastMergeCommit: null,
     };
     nextPullRequestId += 1;
     pullRequests.set(opened.id, opened);
@@ -656,10 +693,52 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
   const setMerge = (pullRequestId: number, merge: { conflicts?: string[]; sourceCommit?: string; status?: string }): FakePullRequest => {
     const pullRequest = requirePullRequest(pullRequestId);
     const conflicts = merge.conflicts ?? [];
+    delete pullRequest.pushedHead;
     pullRequest.mergeStatus = merge.status ?? (conflicts.length > 0 ? 'conflicts' : 'succeeded');
     pullRequest.conflicts = [...conflicts];
     pullRequest.lastMergeSourceCommit = merge.sourceCommit ?? pullRequest.lastMergeSourceCommit ?? 'source-1';
+    pullRequest.lastMergeTargetCommit = branchHeads.get(branchKey(pullRequest.repo, pullRequest.targetRefName)) ?? pullRequest.lastMergeTargetCommit;
+    if (pullRequest.mergeStatus === 'succeeded') {
+      pullRequest.lastMergeCommit = `merge-${pullRequest.lastMergeSourceCommit}`;
+    }
     return pullRequest;
+  };
+
+  /** The heads of branches, by repo and full ref name, as the refs list gives them; a branch not here is one the repo does not have. */
+  const branchHeads = new Map<string, string>();
+  const branchKey = (repo: string, ref: string) => `${repo.toLowerCase()}\n${ref}`;
+
+  /**
+   * The branch a pull request targets moves to `head`, and the service does not work its merge
+   * out again: the merge status stays as it was until the merge is restarted, which then finds
+   * conflicts in `conflicts`, or, with none, that it merges (bug 754).
+   */
+  const moveTarget = (pullRequestId: number, head: string, conflicts: string[] = []): FakePullRequest => {
+    const pullRequest = requirePullRequest(pullRequestId);
+    branchHeads.set(branchKey(pullRequest.repo, pullRequest.targetRefName), head);
+    pullRequest.onRestart = [...conflicts];
+    return pullRequest;
+  };
+
+  /** A push moves a pull request's branch to `head`, and the service has not taken it into the pull request yet (bug 793). */
+  const pushSource = (pullRequestId: number, head: string): FakePullRequest => {
+    const pullRequest = requirePullRequest(pullRequestId);
+    pullRequest.pushedHead = head;
+    return pullRequest;
+  };
+
+  let restarts = 0;
+  /** The merge worked out again, with the target branch at its head: at once here, where the service takes a moment and reads `queued` meanwhile. */
+  const restartMerge = (pullRequest: FakePullRequest): void => {
+    const conflicts = pullRequest.onRestart ?? (pullRequest.mergeStatus === 'conflicts' ? pullRequest.conflicts : []);
+    delete pullRequest.onRestart;
+    pullRequest.mergeStatus = conflicts.length > 0 ? 'conflicts' : 'succeeded';
+    pullRequest.conflicts = [...conflicts];
+    pullRequest.lastMergeTargetCommit = branchHeads.get(branchKey(pullRequest.repo, pullRequest.targetRefName)) ?? pullRequest.lastMergeTargetCommit;
+    restarts += 1;
+    if (conflicts.length === 0) {
+      pullRequest.lastMergeCommit = `merge-restart-${restarts}`;
+    }
   };
 
   /** A pull request as the service gives one back. */
@@ -672,6 +751,8 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     reviewers: entry.reviewers.map((reviewer) => ({ ...reviewer })),
     mergeStatus: entry.mergeStatus,
     ...(entry.lastMergeSourceCommit ? { lastMergeSourceCommit: { commitId: entry.lastMergeSourceCommit } } : {}),
+    ...(entry.lastMergeTargetCommit ? { lastMergeTargetCommit: { commitId: entry.lastMergeTargetCommit } } : {}),
+    ...(entry.lastMergeCommit ? { lastMergeCommit: { commitId: entry.lastMergeCommit } } : {}),
     repository: { id: repoId(entry.repo), name: entry.repo, project: { id: projectId, name: project } },
   });
 
@@ -757,6 +838,11 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
           pullRequest.description = body.description;
           return json(rawPullRequest(pullRequest));
         }
+        // The merge restarted with `mergeStatus: queued` alone, as the factory does before a fix decides and when a target branch moved.
+        if (body.status === undefined && String(body.mergeStatus ?? '').toLowerCase() === 'queued') {
+          restartMerge(pullRequest);
+          return json(rawPullRequest(pullRequest));
+        }
         // Published with `isDraft: false` alone, as the factory does before it completes a draft.
         if (body.status === undefined && typeof body.isDraft === 'boolean') {
           pullRequest.isDraft = body.isDraft;
@@ -769,6 +855,15 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
         // As the service does (not checked live): a draft is published before it can be completed.
         if (status === 'completed' && pullRequest.isDraft) {
           return json({ message: `TF401181: Pull request ${pullRequest.id} is a draft, and a draft cannot be completed.` }, 400);
+        }
+        // As the service was seen to (bug 793): a completion at a commit other than the one its branch was last merged at is refused
+        // with either credential; one sent before a push is taken in was answered active and never done as the app (refused with a token).
+        const completedAt = typeof body.lastMergeSourceCommit?.commitId === 'string' ? body.lastMergeSourceCommit.commitId : null;
+        if (status === 'completed' && completedAt !== null && pullRequest.lastMergeSourceCommit !== null && completedAt !== pullRequest.lastMergeSourceCommit) {
+          return json({ message: 'TF401192: The source branch has been modified since the last merge attempt.' }, 409);
+        }
+        if (status === 'completed' && pullRequest.pushedHead !== undefined) {
+          return json(rawPullRequest(pullRequest));
         }
         pullRequest.status = status;
         // Completed at once, with what it was asked with kept. No linked work item is moved, whatever the options say: what the
@@ -889,6 +984,13 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     if (aboutPullRequests) {
       return aboutPullRequests;
     }
+    const refsRoute = new RegExp(`^${project}/_apis/git/repositories/([^/]+)/refs$`, 'i').exec(route);
+    if (refsRoute && method === 'GET') {
+      // As the service does: every branch whose ref name begins with `refs/` and the filter, so `heads/main` lists `main-old` too.
+      const prefix = `refs/${url.searchParams.get('filter') ?? ''}`;
+      const found = [...branchHeads].filter(([key]) => key.startsWith(`${refsRoute[1]!.toLowerCase()}\n${prefix}`)).map(([key, objectId]) => ({ name: key.split('\n')[1]!, objectId }));
+      return json({ count: found.length, value: found });
+    }
     if (route === `${project}/_apis/wit/fields` && method === 'GET') {
       // The organization's fields with their data types: Azure DevOps's own and the processes' custom ones (ado/process-shapes.ts).
       return json(fieldsAnswer());
@@ -979,6 +1081,16 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       const dated = item.comments.map((text, index) => ({ text, createdDate: item.commentDates[index] ?? new Date().toISOString(), createdBy: { displayName: item.commentAuthors[index] ?? 'Sigil Factory' } }));
       return json({ totalCount: item.comments.length, comments: dated.reverse().slice(0, Number(url.searchParams.get('$top') ?? 200)) });
     }
+    const asOf = url.searchParams.get('asOf');
+    if (item && method === 'GET' && asOf !== null) {
+      // As the live service answers `asOf`: the work item as the last change made at or before that time left it, its text and how it was kept.
+      const wanted = Date.parse(asOf);
+      const then = item.updates.filter((update) => update.text && update.at !== undefined && Date.parse(update.at) <= wanted).at(-1)?.text ?? item.updates.find((update) => update.text)?.text ?? textOf(item);
+      const others = Object.fromEntries(Object.entries(item.fields ?? {}).filter(([field]) => field !== ACCEPTANCE_CRITERIA));
+      return json(
+        raw({ ...item, title: then.title, description: then.description, markdown: then.markdown, criteriaMarkdown: then.criteriaMarkdown, fields: { ...others, ...(then.criteria !== undefined ? { [ACCEPTANCE_CRITERIA]: then.criteria } : {}) } }),
+      );
+    }
     if (item) {
       if (method === 'PATCH') {
         const operations = body as { op: string; path: string; value: unknown }[];
@@ -1039,7 +1151,7 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     return json({ message: `Unexpected ${method} ${route}` }, 404);
   }) as typeof fetch;
 
-  return { fetch: fetchImpl, organizationUrl, project, repos, workItemTypes, items, addRun, addWorkItem, link, assign, removeWorkItem, setTags, editPlan, editStory, moveTo, addPersonComment, childrenOf, pullRequests, addPullRequest, addThread, vote, finishPullRequest, setMerge, dropPullRequestLinks, refusePullRequestLinks, pullRequestsLinkedTo, authorizations, unexpected };
+  return { fetch: fetchImpl, organizationUrl, project, repos, workItemTypes, items, addRun, addWorkItem, link, assign, removeWorkItem, setTags, editPlan, editStory, moveTo, addPersonComment, childrenOf, pullRequests, addPullRequest, addThread, vote, finishPullRequest, setMerge, moveTarget, pushSource, dropPullRequestLinks, refusePullRequestLinks, pullRequestsLinkedTo, authorizations, unexpected };
 }
 
 export type FakeAzureDevOps = ReturnType<typeof fakeAzureDevOps>;

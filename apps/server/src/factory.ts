@@ -332,6 +332,7 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
       publish: (location) => pullRequests.publish(location),
       complete: (location, completion) => guardCompletions(pullRequests, async (project, repo, branch) => (await workspaceManager.remoteHeads(project, repo, branch)).defaultBranch).complete(location, completion),
     },
+    branchHead: async ({ project, repo, branch }) => (await workspaceManager.remoteHeads(project, repo, branch)).head,
     rounds: async (scope) => (await settings.effective(scope)).fixAndAddressRounds,
     reviewPostSeverity: async (scope) => (await settings.effective(scope)).reviewPostSeverity,
     stuckSettings: async (scope) => {

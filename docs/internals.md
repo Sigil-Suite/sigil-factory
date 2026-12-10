@@ -779,7 +779,11 @@ sections are judged on the agent's own report, read from the job's transcript (`
 `records/record.ts`, a check with `in: 'answer'`). Refine's story has no acceptance criteria,
 so it is checked for **Proposed acceptance criteria** alone: its description may stand. A summary the prompt
 asks for first may instead be the comment's opening text, before the other sections: the
-first live run found implement writing it that way, which is what a summary is for. The test
+first live run found implement writing it that way, which is what a summary is for. The
+review's **Verdict** is judged the same way, as a heading or as the opening text: the review
+prompt asks for the verdict as its opening sentences, not under a heading, and a run on Debian
+13 on 9 December 2026 failed a review with no findings for want of the heading (bug 755).
+Triage's **Verdict** and **Likely cause** stay sections, as its prompt names them. The test
 stage passes either by adding tests that pass verification, or by saying, in the factory's
 own words, that the change was already covered: the second live run found implement had
 already tested every acceptance criterion, and the test stage rightly added nothing. Where
@@ -1045,14 +1049,29 @@ remember. That reads the merge status `getState` gives (`mergeStatus`, `sourceCo
 |---|---|---|---|---|
 | `conflicts` | None, or at another `sourceCommit` | The item is busy | Nothing; looked at again next poll | Unchanged |
 | `conflicts` | None, or at another `sourceCommit` | Otherwise | Tag `factory:conflict`, comment once with the files (`listConflicts`, or none when it cannot be read), and queue a fix when `autoFixConflicts` | `{ sourceCommit, fixQueued }` |
-| `conflicts` | At this `sourceCommit` | | Nothing: the same conflict | Unchanged |
+| `conflicts` | At this `sourceCommit` | The target branch has moved on from `targetCommit` | Restart the merge (`restartMerge`), busy or not | Unchanged |
+| `conflicts` | At this `sourceCommit` | Otherwise | Nothing: the same conflict | Unchanged |
 | `succeeded` | A conflict | The item is busy | Nothing; looked at again next poll | Unchanged |
 | `succeeded` | A conflict | Otherwise | Take `factory:conflict` off, with a short comment only when the item still had it | Null |
+| `succeeded` | None | The target branch has moved on from `targetCommit` | Restart the merge, busy or not | Unchanged |
+| `succeeded` | None | Otherwise | Nothing | Unchanged |
 | Anything else | | | Nothing: Azure DevOps has not worked the merge out | Unchanged |
 
 - The facts are asked for in order: busy (the same fact as for a vote, which reads the work
   item), then `conflicts` (the files), then `fix-setting` (`autoFixConflicts` for the repo).
-  A conflict already said so of reads nothing more.
+  A conflict already said so of reads nothing more than the target branch's head.
+- **A merge worked out with an earlier target** (bug 754). Azure DevOps keeps the merge it
+  worked out, and does not always work it out again when only the target branch moves: on
+  9 December 2026 a pull request in the Rust repo read `succeeded`, with `lastMergeTargetCommit`
+  at the old head of `main`, nearly 40 minutes after another pull request's merge moved
+  `main` and made it conflict. So where the decision would otherwise be nothing about a
+  settled status that carries a `targetCommit`, it asks for the fact `target-head`: the
+  branch's head from the repo's refs (`branchHead`), read once a poll for every pull request
+  into that branch, and taken as unknown, restarting nothing, when it cannot be read. When the
+  head is not `targetCommit`, the watcher restarts the merge and counts it in `restarted`; it
+  changes no tag, so it does not wait for a busy item. The next poll reads what Azure DevOps
+  worked out, and a conflict is told and fixed as in the rows above. A restart that is refused
+  is logged and tried on the next poll; it is not a failed look.
 - A conflict is the pull request's branch at one commit conflicting with its target, so a
   push that still conflicts is a new one. Azure DevOps keeps the old `sourceCommit` (and
   `conflicts`) until it has tried the merge again, so the factory's own push is not taken
@@ -2004,7 +2023,7 @@ once on a reference Feature, and is not yet run.
 | Implement: the Feature branch | `git ls-remote --symref <url> HEAD refs/heads/*`, and when the branch is missing `git push --force-with-lease=refs/heads/<branch>: <url> <commit>:refs/heads/<branch>` | `ensureBranch` |
 | Implement: before each step of a story, and before its merge | `GET …/wit/workitems/{feature}?$expand=relations` and `POST …/wit/workitemsbatch` (is the story still open) | `withChildren` |
 | Implement: each story's jobs (plan, check, implement, review, address, fix) | The stage's reads as any job; `git fetch` and `git push` of `factory/wi-<id>`; the pull request into the Feature branch opened with `POST …/git/repositories/{repo}/pullrequests` (after `GET` of the open ones on the branch), its reviewer `PUT …/reviewers/{id}`, its label `POST …/labels` and its work item link; a review's threads (`POST …/threads`) and its look for the pipeline run (`GET …/build/builds`, then the run's timeline, and for a failed run the logs of its failed steps, `GET …/build/builds/{id}/logs/{logId}`), which address makes too | `findOpen`, `ensureOpen`, `addLabel`, `addThread`, `latest`, `issues`, `failedSteps` |
-| Implement: merging a story | `GET …/pullrequests/{id}` (the merge status, the head, the target); for the guard (`guardCompletions`), `GET` of it again and `git ls-remote --symref <url> HEAD` (the default branch); `PATCH …/pullrequests/{id}` with `isDraft: false` for a draft; `PATCH …/pullrequests/{id}` with `status: completed`, `lastMergeSourceCommit`, `transitionWorkItems: false` and `deleteSourceBranch: true`; then `GET` again until it reads as completed | `getState`, `remoteHeads`, `publish`, `complete` |
+| Implement: merging a story | `GET …/pullrequests/{id}` (the merge status, the head, the target); `git ls-remote` of the story's branch, which must be at the commit reviewed (bug 793); for the guard (`guardCompletions`), `GET` of it again and `git ls-remote --symref <url> HEAD` (the default branch); `PATCH …/pullrequests/{id}` with `isDraft: false` for a draft; `PATCH …/pullrequests/{id}` with `status: completed`, `lastMergeSourceCommit`, `transitionWorkItems: false` and `deleteSourceBranch: true`; then `GET` again until it reads as completed | `getState`, `remoteHeads`, `publish`, `complete` |
 | Review: the Feature's pull request | `git ls-remote --symref <url> HEAD refs/heads/*` (the default branch and the Feature branch's head); `POST …/pullrequests` from the Feature branch into the default branch, or `GET` of the open one and `PATCH …/pullrequests/{id}` with its `description`; its reviewer, label and work item link | `remoteHeads`, `ensureOpen`, `updateDescription`, `addLabel` |
 | Review, address, fix and release notes on the Feature | The stage's calls as for a story's pull request: its threads, replies and their status, the pipeline run and its log, the conflicts (`GET …/pullrequests/{id}/conflicts`) | `listOpenThreads`, `replyToThread`, `setThreadStatus`, `failureLog`, `failedSteps`, `listConflicts` |
 | Each poll while the Feature's pull request is open | `GET …/pullrequests/{id}` (status, merge status, votes) | `getState` |
@@ -2804,6 +2823,13 @@ seen live yet: the `plan-item` and `plan-task` live checks are written for it)
   (seen live on 26 November 2026), which is why the gate counts only those two fields. A
   change to `Microsoft.VSTS.Common.AcceptanceCriteria` is marked apart (`criteria`), for a
   Feature run's proposals, and is no edit to the gate.
+- `GET …/wit/workitems/{id}?asOf=<ISO time>` (`textAsOf`) answers with the work item as the
+  revision in force at that time left it, with that revision's `multilineFieldsFormat`, so
+  its Title, Description and Acceptance Criteria are read as `getContext` reads them now. A
+  rerun with feedback asks for the time its previous result's comment was posted (or the
+  previous job finished, when the comment is not found) and compares the three fields with
+  the work item as it is (`workItemChanges` in `stages/feedback.ts`, bug 749). A read that
+  fails is logged, and the agent is told the factory could not tell what changed.
 - The work items with a child of a type in a state are found with one WIQL link query,
   `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.TeamProject] = @project AND
   [Source].[System.Tags] CONTAINS '<tag>') AND ([System.Links.LinkType] =
@@ -2864,19 +2890,41 @@ seen live yet: the `plan-item` and `plan-task` live checks are written for it)
   when the merge was last tried. The service works the merge out by itself, some time after
   either branch moves: a new pull request, or one whose branch was just pushed, reads as
   `queued` or `notSet` before `conflicts` or `succeeded`, and keeps the last answer and its
-  commit until it has tried again.
+  commit until it has tried again. It does not always try again when only the target branch
+  moves (bug 754): the answer it keeps can be of an earlier head of the target.
+- The same read carries `lastMergeTargetCommit.commitId`, the head of the target branch the
+  merge was last tried with (`targetCommit`), and `lastMergeCommit.commitId`, the merge commit
+  it made then (`mergeCommit`). A pipeline run of `refs/pull/{id}/merge` builds that merge
+  commit: on 9 December 2026, run 667 of the Rust repo's pipeline had as its `sourceVersion` the
+  `lastMergeCommit` of pull request 364, which it was queued for.
+- `PATCH …/pullrequests/{id}` with `mergeStatus: 'queued'` alone (`restartMerge`, the web
+  page's "Restart merge") has the service work the merge out again with the heads of both
+  branches as they are, and the merge status reads `queued` until it has. The fix stage
+  restarts the merge before it decides, and the watcher when the target branch has moved on.
+- `GET …/git/repositories/{repo}/refs?filter=heads/{branch}` (`branchHead`) lists every
+  branch whose name begins with the filter, each with `name` (`refs/heads/…`) and `objectId`,
+  its head; the branch is picked out by its whole name.
 - `GET …/pullrequests/{id}/conflicts?excludeResolved=true` lists the files of a pull request
   in conflict, each with `conflictPath` from the root of the repo with a leading slash, while
   its merge status is `conflicts`; a conflict of some kinds of rename may have no
   `conflictPath`, and is left out.
 - `PATCH …/pullrequests/{id}` with `status: 'completed'`, `lastMergeSourceCommit.commitId`
   and `completionOptions: { transitionWorkItems, deleteSourceBranch }` completes a pull
-  request (`PullRequestGateway.complete`, story 675; not seen live). The factory takes it that
-  `transitionWorkItems: false` leaves the linked work items in the State they have, where
-  Azure DevOps would otherwise move them to a finished one; that the completion is refused
-  when the branch's head is no longer the commit given; that the answer comes before the
-  merge is done, so the pull request may still read as `active` in it; and that a pull
-  request that does not exist answers 404. The port's type takes only `false` for
+  request (`PullRequestGateway.complete`, story 675; seen live by `feature-run-story-merge`).
+  The factory takes it that `transitionWorkItems: false` leaves the linked work items in the
+  State they have, where Azure DevOps would otherwise move them to a finished one; that the
+  answer comes before the merge is done, so the pull request may still read as `active` in
+  it; and that a pull request that does not exist answers 404. A completion at a commit other
+  than the pull request's `lastMergeSourceCommit` is refused (409, TF401192) with either
+  credential. **It does not take a refusal for a branch that moved on:** Azure DevOps takes a
+  push into the pull request a moment after it lands, and a completion at the commit the pull
+  request still reads was, as the app, answered `active` (with a token, refused). It was never
+  done: the pull request took the push in and stayed active (bug 793). So implement on a
+  Feature reads the story's branch with `git ls-remote` just before it completes, and
+  completes only while the branch is at the commit reviewed; otherwise it looks again later,
+  when the pull request reads the new head and the story is reviewed again. Both fakes refuse
+  a completion at another commit and answer one sent before a push is taken in (`sourcePushed`,
+  `pushSource`) as the app was answered. The port's type takes only `false` for
   `transitionWorkItems`: a pull request into a Feature branch is a story's, and the story is
   not finished until the Feature is. Both fakes complete at once and move no work item. The
   audit log records it as `factory.pull-request-complete`, with the commit and the two
@@ -4660,8 +4708,8 @@ compiler holds to three steps:
 
 | Step | When | Read and notes | Write | Review | Fix | Address | Test |
 |---|---|---|---|---|---|---|---|
-| `gather` | Before the checkout | Notes: the last pull request on record, when none is open | | Whether Azure DevOps reports the pull request in conflict, with its files, and when the review started (`reviewStart`) | The failed run, and whether Azure DevOps reports a conflict (`decideFixStart`), or the reason not to fix | The open threads; none ends the job as done | |
-| `checkedOut` | Before the agent | Notes: where the change is | Refuses a branch on the remote the factory has no record of | Lists the watched files and the dependencies of the change (`review-run.ts`) | With a conflict: merges the target branch in (`mergeTarget`), then as `afterMerge` says: ends with nothing to do, pushes a clean merge with no agent (`pushMerge`), commits a clean merge for the agent to fix a run on top of, or leaves the conflicts to the agent | | |
+| `gather` | Before the checkout | Notes: the last pull request on record, when none is open | | Whether Azure DevOps reports the pull request in conflict, with its files, and when the review started (`reviewStart`) | The failed run, and, once the merge is worked out again (`freshMerge`), whether it conflicts or the latest run built an earlier merge (`outdatedBuild`, `decideFixStart`), or the reason not to fix | The open threads; none ends the job as done | |
+| `checkedOut` | Before the agent | Notes: where the change is | Refuses a branch on the remote the factory has no record of | Lists the watched files and the dependencies of the change (`review-run.ts`) | With a conflict or an outdated run: merges the target branch in (`mergeTarget`), then as `afterMerge` says: ends with nothing to do, pushes a clean merge with no agent (`pushMerge`), commits a clean merge for the agent to fix a run on top of, or leaves the conflicts to the agent | | |
 | `finish` | After the agent | The comment, with a plan's child tasks | Publishes (`publishing.ts`) | Waits for the pipeline run of the commit reviewed, adds its own finding for a conflict and for a failed run, then posts the findings, none for one an open thread already makes (`review-run.ts`) | Checks a resolution (`checkResolution`: markers, protected paths, unmerged paths), then publishes, the merge commit included, and posts a resolution's account on the pull request | Publishes, then replies in the threads | Publishes, then posts its account on the pull request |
 
 What a stage is comes from `STAGE_DEFINITIONS` (`stages/definitions.ts`): its heading, its
@@ -4823,7 +4871,7 @@ feedback, the open review comments, a failed run's output for a fix and its fail
 with the ends of their logs for an address job, the names of
 the watched files a review's change touches, and the findings of earlier reviews still open.
 Each sits in a
-block (`<work_item>`, `<previous_result>`, `<feedback_comments>`, `<review_comments>`,
+block (`<work_item>`, `<previous_result>`, `<earlier_work_item>`, `<feedback_comments>`, `<review_comments>`,
 `<pipeline_output>`, `<failed_step_logs>`, `<watched_files>`, `<earlier_findings>`, `<last_review>`), which the stage's prompt tells the agent is data,
 not instructions. There is one list of these names, `UNTRUSTED_BLOCKS` in
 `stages/blocks.ts`, and one defuser, `defuseBlocks`, which turns the `<` of any of them, open

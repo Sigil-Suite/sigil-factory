@@ -5,13 +5,12 @@ import type { Stage } from '@sigil-factory/shared';
 /**
  * What an agent may do in one stage. `tools` is the full set the agent can see;
  * `allowedTools` are the permission rules that run without approval. The agent runs
- * with no one to ask, so anything not allowed here is denied.
+ * with no one to ask, so anything not allowed here is denied. How many turns a job of the
+ * stage may take is a setting, its turn limit (`TURN_LIMIT_KEYS` in the settings registry).
  */
 export interface StagePolicy {
   tools: string[];
   allowedTools: string[];
-  /** Turn limit for one job. Story 40 will make this configurable. */
-  maxTurns: number;
 }
 
 const READ_ONLY = ['Read', 'Glob', 'Grep'];
@@ -24,29 +23,25 @@ const GIT_READ_ONLY = ['Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)'
  * because they have to build and test. No stage gets web access.
  */
 export const STAGE_POLICIES: Record<Stage, StagePolicy> = {
-  triage: { tools: READ_ONLY, allowedTools: READ_ONLY, maxTurns: 30 },
-  refine: { tools: READ_ONLY, allowedTools: READ_ONLY, maxTurns: 30 },
-  plan: { tools: READ_ONLY, allowedTools: READ_ONLY, maxTurns: 60 },
+  triage: { tools: READ_ONLY, allowedTools: READ_ONLY },
+  refine: { tools: READ_ONLY, allowedTools: READ_ONLY },
+  plan: { tools: READ_ONLY, allowedTools: READ_ONLY },
   implement: {
     tools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
     allowedTools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
-    maxTurns: 200,
   },
-  review: { tools: [...READ_ONLY, 'Bash'], allowedTools: [...READ_ONLY, ...GIT_READ_ONLY], maxTurns: 60 },
+  review: { tools: [...READ_ONLY, 'Bash'], allowedTools: [...READ_ONLY, ...GIT_READ_ONLY] },
   fix: {
     tools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
     allowedTools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
-    maxTurns: 100,
   },
   address: {
     tools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
     allowedTools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
-    maxTurns: 100,
   },
   test: {
     tools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
     allowedTools: [...READ_ONLY, 'Edit', 'Write', 'Bash'],
-    maxTurns: 150,
   },
-  'release-notes': { tools: [...READ_ONLY, 'Bash'], allowedTools: [...READ_ONLY, ...GIT_READ_ONLY], maxTurns: 40 },
+  'release-notes': { tools: [...READ_ONLY, 'Bash'], allowedTools: [...READ_ONLY, ...GIT_READ_ONLY] },
 };

@@ -14,7 +14,7 @@
  */
 
 /** Every block the factory puts untrusted text in. A new block is added here, and nowhere else. */
-export const UNTRUSTED_BLOCKS = ['work_item', 'previous_result', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review'] as const;
+export const UNTRUSTED_BLOCKS = ['work_item', 'previous_result', 'earlier_work_item', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review'] as const;
 
 export type UntrustedBlock = (typeof UNTRUSTED_BLOCKS)[number];
 

@@ -335,6 +335,36 @@ describe('decideConflict, through decideWatch', () => {
   it('never acts on the merge status of a finished pull request', () => {
     expect(decideWatch(conflictFacts({ state: { ...merging('conflicts'), status: 'completed' } }))).toMatchObject({ action: 'tag' });
   });
+
+  describe('a merge worked out with an earlier head of the target branch (bug 754)', () => {
+    /** A merge Azure DevOps worked out with main at main-1, and says nothing new of. */
+    const kept = (mergeStatus: MergeStatus): PullRequestState => ({ ...merging(mergeStatus), targetCommit: 'main-1', mergeCommit: 'merge-1' });
+
+    it('asks for the head of the target branch when the merge succeeds with nothing to say, and restarts the merge when the branch has moved on, busy or not', () => {
+      expect(decideWatch(conflictFacts({ state: kept('succeeded'), busy: undefined }))).toEqual({ action: 'need', fact: 'target-head' });
+      expect(decideWatch(conflictFacts({ state: kept('succeeded'), busy: undefined, targetHead: 'main-2' }))).toEqual({ action: 'restart-merge', votes: {} });
+      expect(decideWatch(conflictFacts({ state: kept('succeeded'), busy: true, targetHead: 'main-2' }))).toEqual({ action: 'restart-merge', votes: {} });
+    });
+
+    it('restarts a conflict already said so of too, once the target branch moved on, so that a conflict the move resolved is cleared', () => {
+      expect(decideWatch(conflictFacts({ state: kept('conflicts'), previousConflict: { sourceCommit: 'aaa111', fixQueued: true }, targetHead: 'main-2' }))).toEqual({ action: 'restart-merge', votes: {} });
+    });
+
+    it('does nothing while the target branch is where the merge was worked out, or its head could not be read', () => {
+      expect(decideWatch(conflictFacts({ state: kept('succeeded'), targetHead: 'main-1' }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+      expect(decideWatch(conflictFacts({ state: kept('succeeded'), targetHead: null }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+    });
+
+    it('reads no head while Azure DevOps is still at the merge, or gave no head the merge was worked out with', () => {
+      expect(decideWatch(conflictFacts({ state: kept('queued') }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+      expect(decideWatch(conflictFacts({ state: { ...kept('succeeded'), targetCommit: null } }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+      expect(decideWatch(conflictFacts({ state: merging('succeeded') }))).toEqual({ action: 'nothing', votes: {}, settled: false });
+    });
+
+    it('says so of a conflict it has not said so of before anything else, as it always has', () => {
+      expect(decideWatch(conflictFacts({ state: kept('conflicts'), targetHead: 'main-2' }))).toMatchObject({ action: 'conflict' });
+    });
+  });
 });
 
 describe('the automatic fix of a conflict', () => {

@@ -150,6 +150,13 @@ export function toTranscript(events: JobEventView[]): TranscriptEntry[] {
   /** The tool of each call seen so far, by the call's ID, so that a result can be read as its tool's. */
   const tools = new Map<string, string>();
   let turn = 0;
+  /**
+   * Whether the agent's reply being read has been counted as a turn yet. The SDK sends one reply
+   * as several messages, its text in one and each tool call in another, and the reply ends when
+   * the results of its calls come back: so a turn is counted once per reply, as the job's turns
+   * are, not once per message.
+   */
+  let counted = false;
   for (const event of events) {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     const base = { createdAt: event.createdAt };
@@ -159,8 +166,9 @@ export function toTranscript(events: JobEventView[]): TranscriptEntry[] {
       entries.push({ ...base, key: key(0), kind: 'System', tone: '', title: 'Job started', text: `Model ${String(payload.model ?? 'unknown')}. Tools: ${(Array.isArray(payload.tools) ? payload.tools : []).join(', ') || 'none'}.` });
     } else if (event.type === 'assistant') {
       const blocks = asBlocks(payload.content);
-      if (blocks.length === 0 || !blocks.every(isThinking)) {
+      if (!counted && (blocks.length === 0 || !blocks.every(isThinking))) {
         turn += 1;
+        counted = true;
       }
       blocks.forEach((block, index) => {
         if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
@@ -176,6 +184,7 @@ export function toTranscript(events: JobEventView[]): TranscriptEntry[] {
         }
       });
     } else if (event.type === 'user') {
+      counted = false;
       asBlocks(payload.content).forEach((block, index) => {
         if (block.type === 'tool_result') {
           const output = resultText(block.content);

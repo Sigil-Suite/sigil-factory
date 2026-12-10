@@ -124,7 +124,7 @@ export const needsPullRequest = (kind: StageKind) => KIND_RULES[kind].pullReques
 
 /**
  * The blocks of untrusted text a stage's task can hold: the work item always; a rerun's
- * previous result and feedback for a stage that is rerun with feedback; the approved plan for
+ * previous result, the work item's text as it was then where it changed, and feedback for a stage that is rerun with feedback; the approved plan for
  * a stage that builds from one; and what each kind of stage starts from. Each stage's prompt names exactly these, which a test checks against
  * the prompt files and against the tasks `taskMessage` writes.
  */
@@ -132,7 +132,7 @@ export function blocksFor(stage: Stage): UntrustedBlock[] {
   const { kind } = STAGE_DEFINITIONS[stage];
   return [
     'work_item',
-    ...(revisesWithFeedback(stage) ? (['previous_result', 'feedback_comments'] as const) : []),
+    ...(revisesWithFeedback(stage) ? (['previous_result', 'earlier_work_item', 'feedback_comments'] as const) : []),
     ...(STAGE_DEFINITIONS[stage].planItem === 'builds' ? (['plan_item'] as const) : []),
     ...KIND_RULES[kind].blocks,
   ];

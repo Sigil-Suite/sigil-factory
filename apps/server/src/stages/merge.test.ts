@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { STAGES } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
-import type { BuildInfo } from '../orchestrator/ports.js';
+import type { BuildInfo, MergeStatus } from '../orchestrator/ports.js';
 import {
   afterMerge,
   alreadyMergedLead,
@@ -18,6 +18,8 @@ import {
   mergeFailedError,
   mergePushedLead,
   mergeTask,
+  mergeWorkedOut,
+  outdatedBuild,
   mergeVerificationFailedError,
   unmergedError,
   withFixConflicts,
@@ -49,6 +51,56 @@ describe('decideFixStart', () => {
 
   it('stops at the limit of attempts, conflict or not', () => {
     expect(start({ earlierAttempts: 3, conflicted: true })).toMatchObject({ action: 'refuse', error: expect.stringContaining('already tried to fix this build 3 times') });
+    expect(start({ earlierAttempts: 3, outdated: true, build: { ...FAILED, succeeded: true, result: 'succeeded' } })).toMatchObject({ action: 'refuse', error: expect.stringContaining('already tried to fix this build 3 times') });
+  });
+
+  it('merges the target branch in when the run that would stop it built an earlier merge (bug 754)', () => {
+    expect(start({ build: { ...FAILED, succeeded: true, result: 'succeeded' }, outdated: true })).toEqual({ action: 'run', failedRun: false, merge: true });
+    expect(start({ build: { ...FAILED, finished: false, result: 'inProgress' }, outdated: true })).toEqual({ action: 'run', failedRun: false, merge: true });
+  });
+
+  it('fixes a failed run as it always has, outdated or not, merging only for a conflict', () => {
+    expect(start({ outdated: true })).toEqual({ action: 'run', failedRun: true, merge: false });
+  });
+});
+
+describe('mergeWorkedOut', () => {
+  it('is true once Azure DevOps has an answer, and false while it is still at it or says nothing', () => {
+    const answered: MergeStatus[] = ['succeeded', 'conflicts', 'rejectedByPolicy', 'failure'];
+    expect(answered.map(mergeWorkedOut)).toEqual([true, true, true, true]);
+    expect(mergeWorkedOut('queued')).toBe(false);
+    expect(mergeWorkedOut('notSet')).toBe(false);
+  });
+});
+
+describe('outdatedBuild (bug 754)', () => {
+  const OF_MERGE: BuildInfo = { id: 658, number: '20261209.6', pipeline: 'CI', finished: true, succeeded: true, result: 'succeeded', commit: 'merge-1', ref: 'refs/pull/7/merge' };
+  const KEPT = { mergeStatus: 'succeeded' as const, targetCommit: 'main-1', mergeCommit: 'merge-1' };
+
+  it('is false for a run of the merge Azure DevOps kept, when the target branch has not moved since', () => {
+    expect(outdatedBuild(OF_MERGE, 7, KEPT, { ...KEPT, mergeCommit: 'merge-1b' })).toBe(false);
+    expect(outdatedBuild(OF_MERGE, 7, KEPT, KEPT)).toBe(false);
+  });
+
+  it('is true for a run of the merge Azure DevOps kept, once the restarted merge has a newer head of the target branch', () => {
+    expect(outdatedBuild(OF_MERGE, 7, KEPT, { mergeStatus: 'succeeded', targetCommit: 'main-2', mergeCommit: 'merge-2' })).toBe(true);
+  });
+
+  it('is true for a run of a merge older than the one Azure DevOps kept, and false for a run of the merge just worked out', () => {
+    expect(outdatedBuild(OF_MERGE, 7, { ...KEPT, mergeCommit: 'merge-0' }, { ...KEPT, mergeCommit: 'merge-2' })).toBe(true);
+    expect(outdatedBuild({ ...OF_MERGE, commit: 'merge-2' }, 7, KEPT, { ...KEPT, targetCommit: 'main-2', mergeCommit: 'merge-2' })).toBe(false);
+  });
+
+  it('judges nothing it cannot: no run, a run of the branch or of another pull request, no commit, a merge not succeeded, or no target head', () => {
+    const moved = { mergeStatus: 'succeeded' as const, targetCommit: 'main-2', mergeCommit: 'merge-2' };
+    expect(outdatedBuild(null, 7, KEPT, moved)).toBe(false);
+    expect(outdatedBuild({ ...OF_MERGE, ref: 'refs/heads/factory/wi-42' }, 7, KEPT, moved)).toBe(false);
+    expect(outdatedBuild({ ...OF_MERGE, ref: undefined }, 7, KEPT, moved)).toBe(false);
+    expect(outdatedBuild({ ...OF_MERGE, ref: 'refs/pull/8/merge' }, 7, KEPT, moved)).toBe(false);
+    expect(outdatedBuild({ ...OF_MERGE, commit: '' }, 7, KEPT, moved)).toBe(false);
+    expect(outdatedBuild(OF_MERGE, 7, KEPT, { ...moved, mergeStatus: 'conflicts' })).toBe(false);
+    expect(outdatedBuild(OF_MERGE, 7, KEPT, { ...moved, mergeStatus: 'queued' })).toBe(false);
+    expect(outdatedBuild(OF_MERGE, 7, KEPT, { ...moved, targetCommit: null })).toBe(false);
   });
 });
 
@@ -127,6 +179,19 @@ describe('what is said of a merge', () => {
     expect(mergeCommitMessage(item, { ...CONFLICTS, files: ['a.ts'] }, 'Acme Forge')).toBe('Merge main for: Add export\n\nWork item #42. The branch conflicted with main: merged it with the conflicts in 1 file resolved. By Acme Forge.');
     expect(mergeCommitMessage(item, CONFLICTS, 'Acme Forge', '20261123.4')).toBe(
       'Fix the build and merge main for: Add export\n\nWork item #42. Pipeline run 20261123.4 failed, and the branch conflicted with main: merged it with the conflicts in 2 files resolved. Fixed by Acme Forge.',
+    );
+  });
+
+  it('says a merge was made for a run that built an earlier target branch, not for a conflict (bug 754)', () => {
+    const outdated: MergeDone = { ...CLEAN, outdatedRun: '20261209.6' };
+    expect(mergeCommitMessage({ id: 42, title: 'Add export' }, outdated, 'Acme Forge')).toBe(
+      'Merge main for: Add export\n\nWork item #42. Pipeline run 20261209.6 built the pull request with an earlier main: merged the current one with no conflicts. By Acme Forge.',
+    );
+    expect(mergePushedLead(PR, outdated, 'factory/wi-42', 'Verification passed: `npm test`.')).toBe(
+      'Pipeline run 20261209.6 built the pull request with an earlier `main`, which has moved on since. Merged `main` into the branch `factory/wi-42`, with no conflicts. Pushed the merge to pull request [!7](https://dev.azure.com/example/pr/7), so that its pipeline builds it with the current one. Nothing else needed fixing, so no agent was run. Verification passed: `npm test`.',
+    );
+    expect(alreadyMergedLead(PR, { ...outdated, state: 'up-to-date' }, 'factory/wi-42')).toBe(
+      'Pipeline run 20261209.6 built the pull request with an earlier `main`, which has moved on since. The branch `factory/wi-42` already held `main`, so nothing was merged. Pull request [!7](https://dev.azure.com/example/pr/7) had no failed pipeline run to fix either, so nothing was pushed and no agent was run: its next pipeline run builds it with the current `main`.',
     );
   });
 

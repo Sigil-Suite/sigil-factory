@@ -1,7 +1,7 @@
 {
   "name": "sigil-factory",
   "displayName": "Sigil Factory",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Claude skills for Sigil Factory: write and check the Azure DevOps work items the factory builds from, and explain its tags, approvals and stopped stages.",
   "author": {
     "name": "Sigil Suite",

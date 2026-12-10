@@ -172,9 +172,9 @@ bubblewrap needs unprivileged user namespaces. What was found, and what is not v
   no longer relies on (it sets no-new-privileges itself); `CapabilityBoundingSet=` is empty,
   but no capability is needed to make a user namespace, and the process gets a full set
   inside the new one (the bounding set is reset there, by the kernel's source rather than by
-  the man page); `PrivateDevices=`, `ProtectKernelModules=`, `ProtectKernelLogs=`,
-  `ProtectClock=` and `RestrictSUIDSGID=` add system call filters, none of which is
-  documented to block `unshare`, `clone` or `mount`; no `SystemCallFilter=` is set;
+  the man page); `PrivateDevices=`, `ProtectKernelModules=`, `ProtectKernelLogs=` and
+  `ProtectClock=` add system call filters, none of which is documented to block `unshare`,
+  `clone` or `mount`; no `SystemCallFilter=` is set;
   `RestrictAddressFamilies=` keeps `AF_NETLINK`, which bubblewrap uses to bring up the
   loopback of its network namespace.
 - **Three settings the unit leaves out.** bubblewrap mounts a fresh `/proc` for each
@@ -190,6 +190,29 @@ bubblewrap needs unprivileged user namespaces. What was found, and what is not v
   before this change gets the unit at its next upgrade, or a drop-in
   (`sudo systemctl edit sigil-factory`) setting the three to `no`. Under WSL2 the agents'
   commands had run sandboxed under the older unit without the error.
+- **`RestrictSUIDSGID=` is turned off.** Its system call filter cannot inspect the flags of
+  `openat2`, so it answers every `openat2` with ENOSYS. bubblewrap 0.12 opens the source of
+  each bind mount with `openat2` and does not fall back to `openat`, so every sandboxed command
+  failed with `bwrap: Can't open source /tmp/claude-http-<id>.sock: Function not implemented`,
+  and every implement job failed at the repo's setup commands. Seen on a Debian 13 VM (kernel
+  6.12, systemd, bubblewrap 0.12) on 9 December 2026 (bug 755): strace of the service showed
+  `openat2` on the socket answered with ENOSYS, and trying the unit's settings one at a time in
+  transient `systemd-run` units found that only `RestrictSUIDSGID=yes` caused it. With it off,
+  an implement job ran its commands sandboxed. So the unit sets `RestrictSUIDSGID=no`. What is
+  given up: a file the service makes could be made setuid or setgid, and would then run with
+  the service user's rights for another user who runs it. `NoNewPrivileges=yes` still keeps the
+  service's own processes from gaining privileges through a setuid file. A machine installed
+  before this change gets the unit at its next upgrade, or a drop-in
+  (`sudo systemctl edit sigil-factory`) with these lines, followed by
+  `sudo systemctl restart sigil-factory`:
+
+  ```ini
+  [Service]
+  RestrictSUIDSGID=no
+  ```
+
+  The install script copies the unit whole at every upgrade, so neither it nor the Linux checks
+  look for the old setting: only a drop-in of the administrator's own could set it again.
 
 **WSL2.** A Linux process under WSL2 can normally list the Windows drives under `/mnt` and
 start Windows programs as you. The install script hides both from the service on WSL2 (it

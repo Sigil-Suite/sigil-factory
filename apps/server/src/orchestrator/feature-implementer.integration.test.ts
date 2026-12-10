@@ -25,9 +25,16 @@ const REPO = 'Contoso Web';
 const FEATURE = 70;
 const logger = createLogger('silent');
 
-/** The stories' pull requests into the Feature branch, as Azure DevOps keeps them: each a draft until it is published, merged as it is completed unless told otherwise. */
-class StoryPullRequests implements Pick<PullRequestGateway, 'getState' | 'publish' | 'complete'> {
+/**
+ * The stories' pull requests into the Feature branch, as Azure DevOps keeps them: each a draft
+ * until it is published, merged as it is completed unless told otherwise, at whatever commit the
+ * completion names (as the app may have it complete one, bug 793). Story 72's is pull request 172,
+ * from `factory/wi-72`.
+ */
+class StoryPullRequests implements Pick<PullRequestGateway, 'getState' | 'publish' | 'complete' | 'branchHead'> {
   readonly open = new Map<number, PullRequestState & { completion?: PullRequestCompletion }>();
+  /** A branch's head where it has moved on from what its pull request reads: a push Azure DevOps has not taken in yet. */
+  readonly heads = new Map<number, string>();
   /** When set, a completed pull request is still being merged until it is read this many times more. */
   mergeReads = 0;
   refuse: string | null = null;
@@ -53,6 +60,11 @@ class StoryPullRequests implements Pick<PullRequestGateway, 'getState' | 'publis
 
   async publish(location: PullRequestLocation): Promise<void> {
     this.open.get(location.pullRequestId)!.isDraft = false;
+  }
+
+  async branchHead(location: { project: string; repo: string; branch: string }): Promise<string | null> {
+    const id = Number(location.branch.replace('factory/wi-', '')) + 100;
+    return this.heads.get(id) ?? this.open.get(id)?.sourceCommit ?? null;
   }
 
   async complete(location: PullRequestLocation, completion: PullRequestCompletion): Promise<PullRequestState> {
@@ -154,6 +166,7 @@ describe('implement on a Feature', () => {
       runs,
       stories,
       pullRequests,
+      branchHead: (location) => pullRequests.branchHead(location),
       rounds: () => rounds,
       stuckSettings: () => stuck,
       notify: (notice) => void notices.push(notice),
@@ -381,6 +394,42 @@ describe('implement on a Feature', () => {
 
     expect(ran).toEqual(steps(72, [...FULL, 'review']));
     expect(pullRequests.open.get(172)!.completion?.sourceCommit).toBe('f'.repeat(40));
+  });
+
+  it("does not complete a story's pull request at the commit reviewed once its branch has moved on, while the pull request still reads it, and reviews the new head before merging it (bug 793)", async () => {
+    await approved([72]);
+    const pushed = 'f'.repeat(40);
+    const original = pullRequests.getState.bind(pullRequests);
+    pullRequests.getState = async (location) => {
+      // A push lands after the review, and Azure DevOps has not taken it into the pull request yet.
+      if (!pullRequests.heads.has(172) && ran.filter(([, step]) => step === 'review').length === 1) {
+        pullRequests.heads.set(172, pushed);
+      }
+      return original(location);
+    };
+    await implement();
+
+    expect(pullRequests.open.get(172)).toMatchObject({ status: 'active', sourceCommit: commit(72, 1) });
+    expect(pullRequests.open.get(172)!.completion).toBeUndefined();
+    expect((await records())[0]).toMatchObject({ step: 'merge' });
+
+    // Azure DevOps takes the push in, and the repair looks again.
+    pullRequests.open.get(172)!.sourceCommit = pushed;
+    pullRequests.heads.delete(172);
+    expect(await implementer.standsBehind(PROJECT, FEATURE)).toBe(true);
+    await work();
+
+    expect(ran).toEqual(steps(72, [...FULL, 'review']));
+    expect(pullRequests.open.get(172)).toMatchObject({ status: 'completed', completion: { sourceCommit: pushed } });
+  });
+
+  it("stops at a story whose branch is gone when it is to be merged, and does not complete its pull request", async () => {
+    await approved([72]);
+    pullRequests.branchHead = async () => null;
+    await implement();
+
+    expect(pullRequests.open.get(172)!.completion).toBeUndefined();
+    expect((await records())[0]).toMatchObject({ stuck: { kind: 'not-merged', pullRequestId: 172, error: 'Its branch factory/wi-72 is gone.' } });
   });
 
   it('leaves the State of a story whose type has no Resolved State, and records its merge on the run', async () => {

@@ -14,6 +14,7 @@ import { guardCompletions } from '../../orchestrator/feature-reviewer.js';
 import { runChildren, type FeatureRunChild } from '../../orchestrator/feature-runs.js';
 import { RevisionConflictError, type PullRequestLocation, type WorkItemStateGateway, type WorkItemTypeState } from '../../orchestrator/ports.js';
 import { goalStateOf, type StateGoal } from '../../orchestrator/work-item-states.js';
+import { mergeWorkedOut } from '../../stages/merge.js';
 import { PLAN_ITEM_TAG, PLAN_STATES } from '../../stages/plan-items.js';
 import { filedTitle, type ReferenceItem } from '../reference-feature.js';
 import { Skip, type Check, type CheckContext } from '../runner.js';
@@ -438,15 +439,34 @@ export const featureRunStoryMerge = (context: AdoLiveContext): Check => ({
     fs.writeFileSync(path.join(prepared.path, file), `Story ${id}, changed after its review, live check ${runId}. Safe to delete.\n`);
     const pushedAfter = await target.workspaces.commitAll(workspace, prepared.baseBranch, `Live check ${runId}: story ${id}, after its review`);
     await target.workspaces.push(workspace, storyBranch(id));
-    const staleAnswer = await guard.complete(location, completion).then(
-      (answer) => answer.status,
-      (error: unknown) => `refused: ${messageOf(error).split('\n')[0]}`,
-    );
-    if (!staleAnswer.startsWith('refused')) {
-      completed = true;
-      const after = await pullRequests.getState(location);
-      throw new Error(`completing pull request ${opened.id} at ${committed.commit}, after ${pushedAfter.commit} was pushed, was accepted (it answered ${staleAnswer}, and reads as ${after.status} at ${after.sourceCommit ?? 'no commit'}): the fakes and the contract must do what this shows, and the factory may not rely on a refusal`);
+    const tryStale = () =>
+      guard.complete(location, completion).then(
+        (answer) => `accepted (${answer.status} at ${answer.sourceCommit ?? 'no commit'})`,
+        (error: unknown) => `refused: ${messageOf(error).split('\n')[0]}`,
+      );
+    // At once, Azure DevOps may not have taken the push into the pull request yet (bug 793): what it read then, and what came of it.
+    const readAtOnce = (await pullRequests.getState(location)).sourceCommit;
+    const atOnce = await tryStale();
+    const seen = Date.now();
+    let caughtUp = await pullRequests.getState(location);
+    while (caughtUp.status === 'active' && (caughtUp.sourceCommit !== pushedAfter.commit || !mergeWorkedOut(caughtUp.mergeStatus)) && Date.now() - seen < MERGE_WAIT_MS) {
+      await new Promise((resolve) => setTimeout(resolve, MERGE_POLL_MS));
+      caughtUp = await pullRequests.getState(location);
     }
+    if (caughtUp.status !== 'active') {
+      completed = caughtUp.status === 'completed';
+      throw new Error(`completing pull request ${opened.id} at ${committed.commit} straight after ${pushedAfter.commit} was pushed was ${atOnce}, with the pull request reading ${readAtOnce ?? 'no commit'}; it then read as ${caughtUp.status} at ${caughtUp.sourceCommit ?? 'no commit'}, merge ${caughtUp.mergeCommit ?? 'unknown'}: the fakes and the contract must do what this shows, and the factory may not rely on a refusal`);
+    }
+    if (caughtUp.sourceCommit !== pushedAfter.commit) {
+      throw new Error(`pull request ${opened.id} still reads ${caughtUp.sourceCommit ?? 'no commit'} ${Math.round((Date.now() - seen) / 1000)} seconds after ${pushedAfter.commit} was pushed`);
+    }
+    const staleAnswer = await tryStale();
+    if (!staleAnswer.startsWith('refused')) {
+      const after = await pullRequests.getState(location);
+      completed = after.status === 'completed';
+      throw new Error(`completing pull request ${opened.id} at ${committed.commit}, once it read ${pushedAfter.commit}, was ${staleAnswer}, and it reads as ${after.status} at ${after.sourceCommit ?? 'no commit'}: the fakes and the contract must do what this shows, and the factory may not rely on a refusal`);
+    }
+    const raced = `straight after the push, with the pull request reading ${readAtOnce === pushedAfter.commit ? 'the pushed commit' : readAtOnce === committed.commit ? 'the commit before it' : (readAtOnce ?? 'no commit')}, ${atOnce}, and nothing merged`;
     await guard.complete(location, { ...completion, sourceCommit: pushedAfter.commit });
     completed = true;
     const started = Date.now();
@@ -466,7 +486,7 @@ export const featureRunStoryMerge = (context: AdoLiveContext): Check => ({
     const left = await target.workspaces.remoteHeads(project, repo, storyBranch(id));
     run.merged = { storyId: id, file, featureHead: heads.head ?? '' };
     found.featureRun = run;
-    return `pull request ${opened.id}: a draft was refused (${draftRefusal.split('\n')[0]}); at a commit older than its branch's head, ${staleAnswer}; completed ${Math.round((Date.now() - started) / 1000)} seconds after asking; story ${id} still ${stateAfter}; the story's branch ${left.head === null ? 'deleted' : 'left'}; the Feature branch now at ${(heads.head ?? 'nothing').slice(0, 12)}`;
+    return `pull request ${opened.id}: a draft was refused (${draftRefusal.split('\n')[0]}); at a commit older than its branch's head, ${raced}; once it read the pushed commit, ${staleAnswer}; completed ${Math.round((Date.now() - started) / 1000)} seconds after asking; story ${id} still ${stateAfter}; the story's branch ${left.head === null ? 'deleted' : 'left'}; the Feature branch now at ${(heads.head ?? 'nothing').slice(0, 12)}`;
   },
 });
 

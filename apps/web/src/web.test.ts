@@ -457,24 +457,51 @@ describe('toTranscript', () => {
     const entries = toTranscript([
       // As the agent's SDK sends them: the thinking in a message of its own, then the call it led to.
       event(1, 'assistant', { content: [{ type: 'thinking', thinking: ' The service has no tests.\nI will read it first. ' }] }),
-      event(2, 'assistant', { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'src/app/task.service.ts' } }] }),
-      event(3, 'assistant', { content: [{ type: 'thinking', thinking: 'Done.' }, { type: 'text', text: 'It has none.' }] }),
+      event(2, 'assistant', { content: [{ type: 'tool_use', id: 'tool-1', name: 'Read', input: { file_path: 'src/app/task.service.ts' } }] }),
+      result(3, 'tool-1', 'export class TaskService {}', false),
+      event(4, 'assistant', { content: [{ type: 'thinking', thinking: 'Done.' }, { type: 'text', text: 'It has none.' }] }),
+      event(5, 'assistant', { content: [{ type: 'tool_use', id: 'tool-2', name: 'Write', input: { file_path: 'src/app/task.service.spec.ts' } }] }),
+      result(6, 'tool-2', 'Written', false),
       // Thinking that was not shown, or was redacted, has nothing to show, and is still not a turn.
-      event(4, 'assistant', { content: [{ type: 'thinking', thinking: '   ' }, { type: 'redacted_thinking' }] }),
-      event(5, 'assistant', { content: [{ type: 'thinking' }] }),
-      event(6, 'assistant', { content: [{ type: 'text', text: 'Adding one.' }] }),
+      event(7, 'assistant', { content: [{ type: 'thinking', thinking: '   ' }, { type: 'redacted_thinking' }] }),
+      event(8, 'assistant', { content: [{ type: 'thinking' }] }),
+      event(9, 'assistant', { content: [{ type: 'text', text: 'Added one.' }] }),
     ]);
 
     expect(entries.map((entry) => [entry.kind, entry.title])).toEqual([
       ['Thinking', '10 words'],
       ['Tool call', 'Read src/app/task.service.ts'],
+      ['Tool result', '1 line'],
       ['Thinking', '1 word'],
       ['Assistant', 'Turn 2'],
+      ['Tool call', 'Write src/app/task.service.spec.ts'],
+      ['Tool result', '1 line'],
       ['Assistant', 'Turn 3'],
     ]);
     expect(entries[0]).toMatchObject({ tone: '', body: 'The service has no tests.\nI will read it first.' });
     expect(entries[0]!.text).toBeUndefined();
-    expect(entries[2]!.body).toBe('Done.');
+    expect(entries[3]!.body).toBe('Done.');
+  });
+
+  it("counts one reply of the agent as one turn, though the SDK sends its text and each tool call as messages of their own, as the job's turns are counted", () => {
+    const entries = toTranscript([
+      // One reply: what the agent says, then its call.
+      event(1, 'assistant', { content: [{ type: 'text', text: 'I will run the tests.' }] }),
+      bash(2, 'tool-1', 'npm test'),
+      result(3, 'tool-1', 'Exit code 1\n1 failed'),
+      // One reply of two calls at once, with no text.
+      bash(4, 'tool-2', 'cat src/a.ts'),
+      bash(5, 'tool-3', 'cat src/b.ts'),
+      result(6, 'tool-2', 'a', false),
+      result(7, 'tool-3', 'b', false),
+      // The last reply.
+      event(8, 'assistant', { content: [{ type: 'text', text: 'Fixed.' }] }),
+    ]);
+
+    expect(entries.filter((entry) => entry.kind === 'Assistant').map((entry) => [entry.title, entry.text])).toEqual([
+      ['Turn 1', 'I will run the tests.'],
+      ['Turn 3', 'Fixed.'],
+    ]);
   });
 
   const bash = (seq: number, id: string, command: string) => event(seq, 'assistant', { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] });

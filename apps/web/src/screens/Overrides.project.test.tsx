@@ -34,7 +34,7 @@ describe('OverridesEditor', () => {
         'Which events are sent to Slack or Teams, and where they go. What Sandbox sets here is used instead of the factory\'s setting, for every repo in the project that does not set its own. Anything left as "Same as the factory" follows the factory, including when it changes later.',
       );
       await goTo('spending');
-      expect(await aboutText('Spending')).toContain('A daily cap set here counts only the jobs of Sandbox, and replaces the cap from the factory for them.');
+      expect(await aboutText('Spending')).toContain('A daily cap set here counts only the jobs of Sandbox, and replaces the cap from the factory for them. A turn limit set here applies to the jobs of Sandbox.');
       expect(api.unanswered).toEqual([]);
     });
 

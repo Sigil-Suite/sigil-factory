@@ -138,6 +138,14 @@ describe('deployment files', () => {
     }
   });
 
+  it('turns RestrictSUIDSGID off, under whose filter bubblewrap 0.12 cannot open a bind source (bug 755)', () => {
+    const unit = deploy('sigil-factory.service');
+    // Its filter answers openat2 with ENOSYS, and bubblewrap 0.12 does not fall back to openat (Debian 13).
+    expect(unit.match(/^RestrictSUIDSGID=.*$/gm)).toEqual(['RestrictSUIDSGID=no']);
+    // What still keeps the service's processes from gaining privileges through a setuid file.
+    expect(unit).toMatch(/^NoNewPrivileges=yes$/m);
+  });
+
   it("delegates its cgroup to the service, which then keeps a job's processes in one of their own (bug 699)", () => {
     const unit = deploy('sigil-factory.service');
     const env = parseEnvFile(unit.split('\n').filter((line) => line.startsWith('Environment=')).map((line) => line.slice('Environment='.length)).join('\n'));

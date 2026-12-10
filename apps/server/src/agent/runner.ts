@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { Stage } from '@sigil-factory/shared';
+import { turnLimitSetting, type Stage } from '@sigil-factory/shared';
 import type { JobRepository } from '../db/jobs.js';
 import { messageOf } from '../errors.js';
 import type { Logger } from '../logger.js';
@@ -59,7 +59,7 @@ export interface AgentRunRequest {
   /** Stage instructions added after Claude Code's own system prompt. */
   instructions?: string;
   model?: string;
-  /** Overrides the stage's default turn limit. */
+  /** The job's turn limit (`turnLimitOf` its settings); without it, the stage's built-in default. */
   maxTurns?: number;
   /** Stops the run when its estimated cost passes this many US dollars. */
   maxCostUsd?: number;
@@ -232,7 +232,7 @@ export class AgentRunner {
       log.debug({ stderr: redact(data, credential.value) }, 'agent stderr');
     };
     const lowPriority = this.deps.priority && lowersPriority(this.deps.priority) ? this.deps.priority : null;
-    const maxTurns = request.maxTurns ?? policy.maxTurns;
+    const maxTurns = request.maxTurns ?? turnLimitSetting(request.stage).default;
     try {
       const stream = this.query({
         prompt: request.prompt,
@@ -440,15 +440,19 @@ interface TurnsTaken {
 
 /**
  * What a job says when its agent stopped short: at its turn limit, how many turns it took
- * against the stage's limit and what a person can do, since the limit is not a setting (bug 728).
+ * against the limit the job ran with, and what a person can do: raise the setting that holds it,
+ * or make the work smaller (bug 728).
  */
 function describeFailure(subtype: string, errors: string[], turns: TurnsTaken): string {
   switch (subtype) {
-    case 'error_max_turns':
+    case 'error_max_turns': {
+      const setting = turnLimitSetting(turns.stage);
       return [
         `The agent reached its turn limit before finishing: it took ${turns.used} turns, and the ${turns.stage} stage allows ${turns.limit}.`,
-        "Each stage's limit is the same for every repo. Before you retry, split the work item into smaller ones, or say more narrowly what it asks for, so the agent can finish within it.",
+        `To allow more, raise "${setting.label}" (\`${setting.command}\`) under Turn limits in Settings, for the repo, its project or the factory.`,
+        'Or, before you retry, split the work item into smaller ones, or say more narrowly what it asks for, so the agent can finish within it.',
       ].join(' ');
+    }
     case 'error_max_budget_usd':
       return 'The agent reached its cost limit before finishing';
     default:

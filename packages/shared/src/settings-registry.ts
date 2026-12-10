@@ -3,6 +3,7 @@
 // The small build of zod, made to be bundled: the dashboard loads the registry too.
 import { z } from 'zod/mini';
 import type { AuditAction } from './audit-actions.js';
+import type { Stage } from './index.js';
 import { DEFAULT_ALLOWED_HOSTS, hostProblem, MAX_ALLOWED_HOSTS, tidyHost } from './hosts.js';
 import { DEFAULT_DEPENDENCY_FILES, DEFAULT_WATCHED_PATHS, MAX_PATH_PATTERNS, pathPatternProblem, tidyPathPattern } from './path-patterns.js';
 import { findingsFrom, REVIEW_SEVERITIES } from './review-severity.js';
@@ -53,7 +54,7 @@ export const STUCK_ACTIONS = ['stop', 'skip'] as const;
 export type StuckAction = (typeof STUCK_ACTIONS)[number];
 
 /** The groups of the dashboard's editor that hold simple settings, in the order they are shown. */
-export const SETTING_GROUPS = ['Capacity', 'Spending limits', 'Plans and pull requests', 'What a stage reads', 'What a change may touch', 'Agent sandbox', 'Records', 'Notifications', 'Models'] as const;
+export const SETTING_GROUPS = ['Capacity', 'Spending limits', 'Turn limits', 'Plans and pull requests', 'What a stage reads', 'What a change may touch', 'Agent sandbox', 'Records', 'Notifications', 'Models'] as const;
 export type SettingGroup = (typeof SETTING_GROUPS)[number];
 
 /** What one position of a switch is called: as a choice in the editor, and as what a level below is told it inherits. */
@@ -253,6 +254,26 @@ const switchAudit = (action: AuditAction, words: string, field: string): SwitchS
 const limitAudit = (key: string): AmountSetting['audit'] => ({ action: 'settings.limits', target: () => 'limits', detail: (usd) => ({ [key]: usd }) });
 
 /**
+ * A stage's turn limit: the most turns the agent of one job of the stage may take, `turns` by
+ * default. `name` is the stage as the dashboard calls it, `word` as a sentence does.
+ */
+const turnLimit = (stage: Stage, name: string, word: string, turns: number): CountSetting =>
+  count({
+    default: turns,
+    min: 1,
+    max: 1_000,
+    unit: 'turns',
+    label: `Turn limit for ${name}`,
+    help: `A turn is one reply of the agent's model, with the tools it called. A ${word} job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose ${word} jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.`,
+    group: 'Turn limits',
+    stored: `turn-limit-${stage}`,
+    command: `turn-limit-${stage}`,
+    usage: [`The most turns the agent of one ${word} job may take, from 1 to 1000`, `(${turns} by default). A job that reaches it fails`],
+    audit: { action: 'settings.turn-limits', target: () => 'turn limits', detail: (limit) => ({ [stage]: limit }) },
+    said: (limit) => `From the next job, the agent of ${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word} job may take up to ${limit === 1 ? '1 turn' : `${limit} turns`}. A job that is running keeps the limit it started with.`,
+  });
+
+/**
  * Every simple setting, in the order the editor shows them within their group. A new one is
  * one entry here and the code that uses its value.
  */
@@ -313,6 +334,15 @@ export const SIMPLE_SETTINGS = {
     audit: limitAudit('dailyCostCapUsd'),
     said: (usd, timeZone) => (usd === null ? 'The daily-cost limit is removed.' : `No new job starts once the jobs finished today (${timeZone}) have cost $${usd.toFixed(2)}.`),
   }),
+  turnLimitTriage: turnLimit('triage', 'Triage', 'triage', 30),
+  turnLimitRefine: turnLimit('refine', 'Refine', 'refine', 30),
+  turnLimitPlan: turnLimit('plan', 'Plan', 'plan', 60),
+  turnLimitImplement: turnLimit('implement', 'Implement', 'implement', 300),
+  turnLimitReview: turnLimit('review', 'Review', 'review', 60),
+  turnLimitFix: turnLimit('fix', 'Fix build', 'fix', 100),
+  turnLimitAddress: turnLimit('address', 'Address review', 'address', 100),
+  turnLimitTest: turnLimit('test', 'Add tests', 'test', 150),
+  turnLimitReleaseNotes: turnLimit('release-notes', 'Release notes', 'release notes', 40),
   planApproval: toggle({
     default: true,
     label: 'Plan approval override',
@@ -874,6 +904,25 @@ export const SIMPLE_SETTINGS = {
 export type SimpleKey = keyof typeof SIMPLE_SETTINGS;
 /** The value of each simple setting, as its schema gives it. */
 export type SimpleValues = { [K in SimpleKey]: z.output<(typeof SIMPLE_SETTINGS)[K]['schema']> };
+
+/** The setting that holds each stage's turn limit. */
+export const TURN_LIMIT_KEYS = {
+  triage: 'turnLimitTriage',
+  refine: 'turnLimitRefine',
+  plan: 'turnLimitPlan',
+  implement: 'turnLimitImplement',
+  review: 'turnLimitReview',
+  fix: 'turnLimitFix',
+  address: 'turnLimitAddress',
+  test: 'turnLimitTest',
+  'release-notes': 'turnLimitReleaseNotes',
+} as const satisfies Record<Stage, SimpleKey>;
+
+/** The entry of a stage's turn limit: its default, its name and its admin command. */
+export const turnLimitSetting = (stage: Stage): CountSetting => SIMPLE_SETTINGS[TURN_LIMIT_KEYS[stage]];
+
+/** A stage's turn limit in some level's values, such as those a job runs with. */
+export const turnLimitOf = (values: Pick<SimpleValues, (typeof TURN_LIMIT_KEYS)[Stage]>, stage: Stage): number => values[TURN_LIMIT_KEYS[stage]];
 
 /** The keys of the simple settings, in the registry's order. */
 export const SIMPLE_KEYS = Object.keys(SIMPLE_SETTINGS) as SimpleKey[];

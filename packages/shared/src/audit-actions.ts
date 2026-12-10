@@ -123,6 +123,7 @@ export const AUDIT_ACTIONS = [
   'settings.direct-message-owner',
   'settings.model',
   'settings.limits',
+  'settings.turn-limits',
   'settings.overrides',
   'settings.organization',
   'settings.branding',

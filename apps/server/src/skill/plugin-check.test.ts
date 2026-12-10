@@ -47,6 +47,9 @@ describe('the marketplace repository', () => {
   it('says how to install the plugin, and where it comes from', () => {
     const readme = marketplaceFiles(plugin)['README.md']!;
     expect(readme).toContain('- **sigil-factory** 1.0.1: Skills for the factory.');
+    expect(readme).toContain(
+      'The marketplace is this repository, [github.com/Sigil-Suite/sigil-plugins](https://github.com/Sigil-Suite/sigil-plugins).',
+    );
     expect(readme).toContain('claude plugin marketplace add Sigil-Suite/sigil-plugins\nclaude plugin install sigil-factory@sigil-suite\n');
     expect(readme).toContain('Do not change it here');
   });

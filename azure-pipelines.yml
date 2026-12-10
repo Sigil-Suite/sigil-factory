@@ -41,6 +41,22 @@ steps:
   - script: npm run lint
     displayName: Lint
 
+  # No private name and no credential, on every build: the same scan as the public snapshot's
+  # (docs/publishing.md), so a name in a fixture or a doc fails the pull request that adds it,
+  # not the release that publishes it. The deny list names what it keeps out, so it is a secure
+  # file, never in the repo; the scan prints its line numbers, never its terms. A build without
+  # it fails: the scan cannot pass without a list.
+  - task: DownloadSecureFile@1
+    name: denyList
+    displayName: Download the deny list
+    inputs:
+      secureFile: sigil-factory-deny-list.txt
+
+  - script: npm run scan:private
+    displayName: Scan for private names and credentials
+    env:
+      SIGIL_FACTORY_DENY_LIST: $(denyList.secureFilePath)
+
   # ShellCheck on the install scripts and the service scripts. The Ubuntu image has it; it is
   # installed only if it is missing, and the check fails in the pipeline if it cannot run.
   - script: |

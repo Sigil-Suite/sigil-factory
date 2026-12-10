@@ -75,7 +75,9 @@ export function registerJobRoutes(app: FastifyInstance, api: ApiContext, options
     // The job a rerun revised may have been removed under the retention policy since.
     // What the agent was told is shown with the job, to anyone who can see it.
     const texts = await jobs.texts([job.instructionsSha256, job.taskSha256]);
-    const detail = jobDetailView(job, await api.organizationUrl(), (await settings.factoryValues()).maxCostPerJobUsd, job.previousJobId !== null && (await jobs.get(job.previousJobId)) !== undefined, texts);
+    // A job that has not started yet is shown the turn limit in force for its repo now; one that has, the limit kept with it.
+    const inForce = job.status === 'queued' ? await settings.effective({ project: job.project, repo: job.repo }) : null;
+    const detail = jobDetailView(job, await api.organizationUrl(), (await settings.factoryValues()).maxCostPerJobUsd, job.previousJobId !== null && (await jobs.get(job.previousJobId)) !== undefined, texts, inForce);
     return { ...detail, featureRun: jobViewIn(job, await runsOf([job])).featureRun };
   });
 

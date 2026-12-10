@@ -68,7 +68,7 @@ describe('fix on a pull request in conflict, on a real repo', () => {
     new FactoryStageRunner({
       // The real prompts, and the real conflict instructions beside them.
       platform: 'linux',
-      context: { getContext: async () => context, listComments: async () => ({ comments: [], totalComments: 0 }) },
+      context: { getContext: async () => context, listComments: async () => ({ comments: [], totalComments: 0 }), textAsOf: async () => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria }) },
       workspaces: new WorkspaceManager({ workDir: path.join(root, 'work'), remoteUrl: () => origin }),
       builds: { latest: async () => null, failureLog: async () => '', issues: async () => [], failedSteps: async () => ({ steps: [], total: 0 }) },
       pullRequests,

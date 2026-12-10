@@ -48,6 +48,15 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 | [Most disk all warm caches may use](#most-disk-all-warm-caches-may-use) | `warmCachesGb` | 1 to 10000 | 8 | `warm-caches-gb` | no |
 | [Most one job may cost](#most-one-job-may-cost) | `maxCostPerJobUsd` | US dollars, or none | none | `max-cost-per-job` | no |
 | [Most all jobs may cost per day](#most-all-jobs-may-cost-per-day) | `dailyCostCapUsd` | US dollars, or none | none | `daily-cost-cap` | no |
+| [Turn limit for Triage](#turn-limit-for-triage) | `turnLimitTriage` | 1 to 1000 | 30 | `turn-limit-triage` | no |
+| [Turn limit for Refine](#turn-limit-for-refine) | `turnLimitRefine` | 1 to 1000 | 30 | `turn-limit-refine` | no |
+| [Turn limit for Plan](#turn-limit-for-plan) | `turnLimitPlan` | 1 to 1000 | 60 | `turn-limit-plan` | no |
+| [Turn limit for Implement](#turn-limit-for-implement) | `turnLimitImplement` | 1 to 1000 | 300 | `turn-limit-implement` | no |
+| [Turn limit for Review](#turn-limit-for-review) | `turnLimitReview` | 1 to 1000 | 60 | `turn-limit-review` | no |
+| [Turn limit for Fix build](#turn-limit-for-fix-build) | `turnLimitFix` | 1 to 1000 | 100 | `turn-limit-fix` | no |
+| [Turn limit for Address review](#turn-limit-for-address-review) | `turnLimitAddress` | 1 to 1000 | 100 | `turn-limit-address` | no |
+| [Turn limit for Add tests](#turn-limit-for-add-tests) | `turnLimitTest` | 1 to 1000 | 150 | `turn-limit-test` | no |
+| [Turn limit for Release notes](#turn-limit-for-release-notes) | `turnLimitReleaseNotes` | 1 to 1000 | 40 | `turn-limit-release-notes` | no |
 | [Plan approval override](#plan-approval-override) | `planApproval` | on or off | on | `plan-approval-override` | yes |
 | [Work items tagged factory:auto](#work-items-tagged-factoryauto) | `allowFactoryAuto` | on or off | on | `allow-factory-auto` | yes |
 | [Child tasks from a plan](#child-tasks-from-a-plan) | `planTasks` | on or off | off | `plan-tasks` | yes |
@@ -132,6 +141,123 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 - **Password asked again:** never.
 - **Audit log:** `settings.limits` for the whole factory, with the target `limits` and the detail `{ dailyCostCapUsd }`, one entry with `maxCostPerJobUsd` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
 - **Stored as:** `daily-cost-cap-usd`.
+
+### Turn limit for Triage
+
+`turnLimitTriage`. The most turns the agent of one triage job may take, from 1 to 1000 (30 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A triage job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose triage jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 30.
+- **Dashboard:** "Turn limit for Triage", under Turn limits.
+- **Admin command:** `factory turn-limit-triage <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-triage <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ triage }`, one entry with `turnLimitRefine`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitReview`, `turnLimitFix`, `turnLimitAddress`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-triage`.
+
+### Turn limit for Refine
+
+`turnLimitRefine`. The most turns the agent of one refine job may take, from 1 to 1000 (30 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A refine job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose refine jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 30.
+- **Dashboard:** "Turn limit for Refine", under Turn limits.
+- **Admin command:** `factory turn-limit-refine <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-refine <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ refine }`, one entry with `turnLimitTriage`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitReview`, `turnLimitFix`, `turnLimitAddress`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-refine`.
+
+### Turn limit for Plan
+
+`turnLimitPlan`. The most turns the agent of one plan job may take, from 1 to 1000 (60 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A plan job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose plan jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 60.
+- **Dashboard:** "Turn limit for Plan", under Turn limits.
+- **Admin command:** `factory turn-limit-plan <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-plan <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ plan }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitImplement`, `turnLimitReview`, `turnLimitFix`, `turnLimitAddress`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-plan`.
+
+### Turn limit for Implement
+
+`turnLimitImplement`. The most turns the agent of one implement job may take, from 1 to 1000 (300 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A implement job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose implement jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 300.
+- **Dashboard:** "Turn limit for Implement", under Turn limits.
+- **Admin command:** `factory turn-limit-implement <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-implement <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ implement }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitPlan`, `turnLimitReview`, `turnLimitFix`, `turnLimitAddress`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-implement`.
+
+### Turn limit for Review
+
+`turnLimitReview`. The most turns the agent of one review job may take, from 1 to 1000 (60 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A review job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose review jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 60.
+- **Dashboard:** "Turn limit for Review", under Turn limits.
+- **Admin command:** `factory turn-limit-review <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-review <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ review }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitFix`, `turnLimitAddress`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-review`.
+
+### Turn limit for Fix build
+
+`turnLimitFix`. The most turns the agent of one fix job may take, from 1 to 1000 (100 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A fix job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose fix jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 100.
+- **Dashboard:** "Turn limit for Fix build", under Turn limits.
+- **Admin command:** `factory turn-limit-fix <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-fix <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ fix }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitReview`, `turnLimitAddress`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-fix`.
+
+### Turn limit for Address review
+
+`turnLimitAddress`. The most turns the agent of one address job may take, from 1 to 1000 (100 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A address job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose address jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 100.
+- **Dashboard:** "Turn limit for Address review", under Turn limits.
+- **Admin command:** `factory turn-limit-address <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-address <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ address }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitReview`, `turnLimitFix`, `turnLimitTest`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-address`.
+
+### Turn limit for Add tests
+
+`turnLimitTest`. The most turns the agent of one test job may take, from 1 to 1000 (150 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A test job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose test jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 150.
+- **Dashboard:** "Turn limit for Add tests", under Turn limits.
+- **Admin command:** `factory turn-limit-test <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-test <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ test }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitReview`, `turnLimitFix`, `turnLimitAddress`, `turnLimitReleaseNotes` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-test`.
+
+### Turn limit for Release notes
+
+`turnLimitReleaseNotes`. The most turns the agent of one release notes job may take, from 1 to 1000 (40 by default). A job that reaches it fails. A turn is one reply of the agent's model, with the tools it called. A release notes job that reaches the limit fails, saying how many turns it took and naming this setting. Raise it for a repo whose release notes jobs need more; a lower one stops a job sooner. A job that is running keeps the limit it started with.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 1 to 1000; at a project or a repo also `"inherit"`.
+- **Default:** 40.
+- **Dashboard:** "Turn limit for Release notes", under Turn limits.
+- **Admin command:** `factory turn-limit-release-notes <1-1000>` for the whole factory; `factory override <project> <repo|-> turn-limit-release-notes <1-1000|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.turn-limits` for the whole factory, with the target `turn limits` and the detail `{ release-notes }`, one entry with `turnLimitTriage`, `turnLimitRefine`, `turnLimitPlan`, `turnLimitImplement`, `turnLimitReview`, `turnLimitFix`, `turnLimitAddress`, `turnLimitTest` when they change together; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `turn-limit-release-notes`.
 
 ### Plan approval override
 

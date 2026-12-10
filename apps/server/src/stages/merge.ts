@@ -2,7 +2,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import type { Stage } from '@sigil-factory/shared';
-import type { BuildInfo } from '../orchestrator/ports.js';
+import type { BuildInfo, MergeStatus, PullRequestState } from '../orchestrator/ports.js';
 import { CONFLICT_TAG, TRIGGER_TAGS } from '../orchestrator/tags.js';
 import { defuseBlocks, untrustedBlock } from './blocks.js';
 import type { Finding } from './findings.js';
@@ -48,19 +48,51 @@ export type FixStart =
 /**
  * Whether a fix job runs, and on what. It stops once the limit of attempts is reached, as it
  * always has. Otherwise a failed pipeline run is a reason to run, and so is a pull request that
- * Azure DevOps reports in conflict (`conflicted`); with neither, it stops for the reason the
- * latest run gives (`buildRefusal`), as it did before it merged anything.
+ * Azure DevOps reports in conflict (`conflicted`), and a latest run that built the merge with an
+ * earlier head of the target branch (`outdated`, bug 754), which would otherwise give a reason
+ * not to run that no longer holds. With none of them, it stops for the reason the latest run
+ * gives (`buildRefusal`), as it did before it merged anything. A failed run is fixed as it
+ * always was, without the target branch merged in unless the pull request conflicts.
  */
-export function decideFixStart(input: { earlierAttempts: number; limit: number; build: BuildInfo | null; conflicted: boolean; pullRequestId: number; branch: string }): FixStart {
+export function decideFixStart(input: { earlierAttempts: number; limit: number; build: BuildInfo | null; conflicted: boolean; outdated?: boolean; pullRequestId: number; branch: string }): FixStart {
   const tooMany = fixAttemptsRefusal(input.earlierAttempts, input.limit, input.pullRequestId);
   if (tooMany) {
     return { action: 'refuse', error: tooMany };
   }
   const refusal = buildRefusal(input.build, input.pullRequestId, input.branch);
-  if (refusal !== null && !input.conflicted) {
+  const outdated = refusal !== null && input.outdated === true;
+  if (refusal !== null && !input.conflicted && !outdated) {
     return { action: 'refuse', error: refusal };
   }
-  return { action: 'run', failedRun: refusal === null, merge: input.conflicted };
+  return { action: 'run', failedRun: refusal === null, merge: input.conflicted || outdated };
+}
+
+/** What `outdatedBuild` reads of a pull request's merge, as `getState` gives it. */
+export type MergeSeen = Pick<PullRequestState, 'mergeStatus' | 'targetCommit' | 'mergeCommit'>;
+
+/** True once Azure DevOps has worked a merge out: neither still at it (`queued`) nor saying nothing (`notSet`). */
+export const mergeWorkedOut = (status: MergeStatus) => status !== 'queued' && status !== 'notSet';
+
+/**
+ * Whether the latest pipeline run of a pull request built its merge with an earlier head of the
+ * target branch than the one the merge has now (bug 754). `before` is the merge Azure DevOps had
+ * worked out when the fix started, and `after` the one it worked out once asked to again.
+ *
+ * Only a run of the pull request's merge ref is judged, once the merge succeeds: a run of the
+ * branch itself merged nothing, and a conflict is a reason to merge of its own. The run built
+ * the current merge when it built the merge Azure DevOps had (its commit is that merge commit:
+ * seen live, a run's `sourceVersion` is the pull request's `lastMergeCommit`) and the target
+ * branch had not moved by the time the merge was worked out again. A run of any other merge
+ * commit is outdated: Azure DevOps has worked the merge out since it was queued.
+ */
+export function outdatedBuild(build: BuildInfo | null, pullRequestId: number, before: MergeSeen, after: MergeSeen): boolean {
+  if (!build || build.ref !== `refs/pull/${pullRequestId}/merge` || !build.commit || after.mergeStatus !== 'succeeded' || !after.targetCommit) {
+    return false;
+  }
+  if (build.commit === after.mergeCommit) {
+    return false;
+  }
+  return build.commit !== before.mergeCommit || before.targetCommit !== after.targetCommit;
 }
 
 /** What git's merge of the target branch came to, as `WorkspaceManager.mergeTarget` gives it. */
@@ -89,6 +121,11 @@ export interface MergeDone {
   files: string[];
   /** The merge commit, for a clean merge the factory committed before the agent ran: the agent's own change is measured from it. */
   commit?: string;
+  /**
+   * The number of the pipeline run that built the pull request with an earlier head of the
+   * target branch, when that, and not a conflict, is why the target branch was merged in (bug 754).
+   */
+  outdatedRun?: string;
 }
 
 /** A conflict marker git writes, at the start of a line: `<<<<<<<`, `=======`, `>>>>>>>`, and the `|||||||` of a three-way style. */
@@ -147,11 +184,17 @@ export function mergedSentence(merge: MergeDone, branch: string): string {
 
 /** The comment of a fix that merged the target branch in cleanly and had nothing else to fix: no agent was run. */
 export const mergePushedLead = (pullRequest: { id: number; url: string }, merge: MergeDone, branch: string, verified: string) =>
-  `${mergedSentence(merge, branch)} Pushed the merge to pull request ${link(pullRequest)}. Nothing else needed fixing, so no agent was run. ${verified}`;
+  `${outdatedSentence(merge)}${mergedSentence(merge, branch)} Pushed the merge to pull request ${link(pullRequest)}${merge.outdatedRun === undefined ? '' : ', so that its pipeline builds it with the current one'}. Nothing else needed fixing, so no agent was run. ${verified}`;
 
 /** The comment of a fix that found the branch already holding the target branch and had no failed run to fix. */
 export const alreadyMergedLead = (pullRequest: { id: number; url: string }, merge: MergeDone, branch: string) =>
-  `${mergedSentence(merge, branch)} Pull request ${link(pullRequest)} had no failed pipeline run to fix either, so nothing was pushed and no agent was run. Azure DevOps may not have worked out the merge again since the branch last changed; the \`${CONFLICT_TAG}\` tag is taken off.`;
+  merge.outdatedRun === undefined
+    ? `${mergedSentence(merge, branch)} Pull request ${link(pullRequest)} had no failed pipeline run to fix either, so nothing was pushed and no agent was run. Azure DevOps may not have worked out the merge again since the branch last changed; the \`${CONFLICT_TAG}\` tag is taken off.`
+    : `${outdatedSentence(merge)}${mergedSentence(merge, branch)} Pull request ${link(pullRequest)} had no failed pipeline run to fix either, so nothing was pushed and no agent was run: its next pipeline run builds it with the current \`${merge.targetBranch}\`.`;
+
+/** What a fix that merged the target branch in for an outdated pipeline run says of that run first; nothing otherwise. */
+const outdatedSentence = (merge: MergeDone) =>
+  merge.outdatedRun === undefined ? '' : `Pipeline run ${merge.outdatedRun} built the pull request with an earlier ${codeSpan(merge.targetBranch)}, which has moved on since. `;
 
 /** How a merge commit message says what the merge came to. */
 const mergedWith = (merge: MergeDone) => (merge.files.length === 0 ? 'with no conflicts' : `with the conflicts in ${merge.files.length} ${merge.files.length === 1 ? 'file' : 'files'} resolved`);
@@ -165,6 +208,9 @@ export function mergeCommitMessage(workItem: { id: number; title: string }, merg
   const target = merge.targetBranch;
   if (failedRun !== undefined) {
     return `Fix the build and merge ${target} for: ${workItem.title}\n\nWork item #${workItem.id}. Pipeline run ${failedRun} failed, and the branch conflicted with ${target}: merged it ${mergedWith(merge)}. Fixed by ${name}.`;
+  }
+  if (merge.outdatedRun !== undefined) {
+    return `Merge ${target} for: ${workItem.title}\n\nWork item #${workItem.id}. Pipeline run ${merge.outdatedRun} built the pull request with an earlier ${target}: merged the current one ${mergedWith(merge)}. By ${name}.`;
   }
   return `Merge ${target} for: ${workItem.title}\n\nWork item #${workItem.id}. The branch conflicted with ${target}: merged it ${mergedWith(merge)}. By ${name}.`;
 }

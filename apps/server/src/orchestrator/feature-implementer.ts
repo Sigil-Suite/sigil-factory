@@ -31,6 +31,7 @@ import type { FeaturePhaseHandler, FeaturePhaseStart } from './feature-phases.js
 import { featureBranchName } from './feature-branch.js';
 import { decideCatchUp } from './feature-catch-up.js';
 import { buildOrder, featureBugMergedComment, planEdited, planWaitComment } from './feature-run-changes.js';
+import { branchFor } from '../stages/definitions.js';
 import { planSha256 } from '../stages/plan-items.js';
 import type { BetweenStories, FeatureRunWatch } from './feature-run-watch.js';
 import {
@@ -79,6 +80,12 @@ export interface FeatureImplementerDependencies {
   stories: Pick<FeatureRunStoryRepository, 'forRun' | 'byJob' | 'begin' | 'find' | 'moveTo' | 'record' | 'takeJob' | 'claimStep' | 'claimMerge' | 'releaseMerge' | 'markMerged'>;
   /** The story's pull request: read, published when it is a draft, and completed into the Feature branch. The run is the one caller of the last two. */
   pullRequests: Pick<PullRequestGateway, 'getState' | 'publish' | 'complete'>;
+  /**
+   * The commit a branch is at on the remote now, null when it is not there: the factory reads it
+   * with `git ls-remote`. A story's pull request is completed only while its branch is at the
+   * commit it is completed at (bug 793).
+   */
+  branchHead(location: { project: string; repo: string; branch: string }): Promise<string | null>;
   /** The fix and address rounds in force for the run's repo (`fixAndAddressRounds`). */
   rounds(scope: { project: string; repo: string }): Promise<number> | number;
   /**
@@ -630,6 +637,24 @@ export class FeatureImplementer implements FeaturePhaseJobs {
         return { kind: 'later' };
       case 'complete':
         break;
+    }
+    // Azure DevOps reads a push into the pull request a moment after it lands, and as the app it
+    // accepts a completion at the commit the pull request still reads (bug 793): the branch's own
+    // head is read, and a branch that moved on is not completed but looked at again, by then
+    // reviewed again at its new head.
+    let head: string | null;
+    try {
+      head = await this.deps.branchHead({ project: run.project, repo: run.repo, branch: branchFor(row.storyId) });
+    } catch (error) {
+      log.warn({ err: error }, "could not read the head of the story's branch to merge it; the repair tries again");
+      return { kind: 'later' };
+    }
+    if (head === null) {
+      return { kind: 'stuck', reason: { kind: 'not-merged', pullRequestId, error: `Its branch ${branchFor(row.storyId)} is gone.` } };
+    }
+    if (head !== decision.sourceCommit) {
+      log.info({ commit: decision.sourceCommit, head }, "the story's branch has moved on from the commit that was reviewed; it is not merged, and is looked at again once its pull request reads the new head");
+      return { kind: 'later' };
     }
     let answered: PullRequestState;
     try {

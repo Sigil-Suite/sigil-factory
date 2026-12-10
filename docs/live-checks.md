@@ -13,9 +13,8 @@ time, this page says "not recorded".
 
 The live checks and the order they run in are the list in
 `apps/server/src/live/azure-devops.ts`, one `Check` each, with its title saying what it
-asserts. There are 55 Azure DevOps checks. The twelve of the `feature-run` area (story 683)
-have not run; the run of 30 November 2026 ran the others there were then, and
-`failed-steps` (story 712) and `failed-step-command` (bug 738) have run on their own.
+asserts. There are 57 Azure DevOps checks. The runs of 9 December 2026 ran all of them, the
+twelve of the `feature-run` area (story 683) for the first time.
 
 ## Runs
 
@@ -50,6 +49,9 @@ sandbox repo in it, kept for trying things, unless the row says otherwise.
 | 27 November 2026 | The personal access token | `--only azure-devops`: 39 passed, 0 failed, 0 skipped; everything created was removed | Mentioning a work item's owner in Slack: the first run of `work-item-owner`, which read the test work item's Assigned To with the work item, as the notifier reads it, with the token owner's sign-in name, an email address. Also run with the local store: `--only chat`, every Slack check skipped, since the Slack tokens are stored only on the demo server |
 | 27 November 2026 | The personal access token, then the service principal | `--only azure-devops`: 37 passed, 0 failed; then 35 passed, 2 skipped (`pull-request-vote` and `webhook`, as before); everything created was removed | The fixes the run before found: a plan written with `&` and `<` escaped (`plan-item` wrote and read back `Map<string, number> &`), a run with no timeline read for why it was refused (`failure-log` and `timeline-issues`, on build 321), and a pull request run's head taken from its `parameters` (`builds`) |
 | 6 December 2026 | The personal access token, from this machine's local store | `failed-steps` alone, against the test project: passed. It is read-only, so it was run by itself through the live runner's `runChecks`, not as `--only azure-devops`, whose other checks create things. The latest failed run, 20261206.9: 1 failed step, "Unit tests" in the job "Desktop (Windows)", 150 of its 358 log lines kept, 1 error. Of the 10 latest failed runs, 6 had failed steps, each named with its matrix job ("Desktop (Windows)", "Desktop (macOS)", "Build and test"), and 4 (502, 498, 495 and 492) had no failed task on their timeline, which was not looked into further: such a run is given to a review with its issues only | The failed steps of a failed run, with the ends of their logs, for review and address (story 712): the first read of a step's job through the timeline's `parentId`; its log is read as `failure-log` reads it, with the timestamps stripped |
+| 9 December 2026 | The personal access token, from this machine's local store | `--only azure-devops` against the test project and its sandbox repo: 56 passed, 1 failed, 0 skipped; nothing was left behind. `related-context` failed creating its Requirement: the process's Requirement type now has Introduced In as a list of values, and the check fills each required field of the process's own with free text. `work-item-as-of` read the Description as of revision 1 as first written and as of revision 2 as edited, both as `getContext` reads them. `merge-restart`, after the target branch moved: read at once as still `succeeded` with the earlier head of the target; once restarted, `queued`, then `conflicts` in 5 s, with the target at its new head. The twelve `feature-run` checks passed, their first run: completion at a commit the branch had moved on from was refused with 409 (TF401192) | Reruns told what changed in the work item (bug 749): the first run of `work-item-as-of`, the `asOf` read. A target branch that moves under a pull request (bug 754): the first run of `merge-restart` (`restartMerge`, `branchHead`, and `lastMergeTargetCommit`) |
+| 9 December 2026 | The service principal (`--ado-credential service-principal`) | 49 passed, 2 failed, 3 skipped (`work-item-owner`, `pull-request-vote` and `webhook`, as before), 3 not attempted. `related-context` failed as above. `work-item-as-of` passed. `merge-restart` read the merge as still `succeeded` with the earlier head after the target moved, and as `conflicts` at the new head at the first read after the restart. `feature-run-story-merge` failed: completing the story's pull request at the commit its branch had moved on from **was accepted** as the app, where the token's run the same hour was refused; the three checks after it that need the merge were not attempted. The check then took the pull request (373) for completed and did not abandon it: it was left active, at the pushed commit and never merged, and was abandoned by hand the same evening. Looked into by the next two runs (bug 793) | The same change, as the app |
+| 9 December 2026 | The service principal, then the personal access token | `--only azure-devops`, each run once: 54 passed, 3 skipped (`work-item-owner`, `pull-request-vote` and `webhook`, as before); then 57 passed; nothing was left behind either time. `related-context` filled the Requirement's Introduced In with the first of its allowed values, and passed both ways. `feature-run-story-merge` now tries the stale completion twice: straight after the push, and again once the pull request reads the pushed commit. Straight after the push the pull request still read the commit before it both times. As the app, that completion **was accepted** (answered `active`) a second time; it was never done: the pull request took the push in and stayed active. With the token it was refused (409, TF401192). Once the pull request read the pushed commit, it was refused both ways (TF401192). Then completed at the head, 4 seconds after asking | Bug 793: a completion Azure DevOps accepts before it takes a push in, now refused by the factory itself (it reads the story's branch with `git ls-remote` before completing); the `related-context` check's list-of-values field |
 
 ## Whole jobs
 
@@ -161,6 +163,11 @@ not run live.
   factory's own are told from a person's by their marker, which survives storage and
   renders as nothing (`feedback-comments`).
 - A deleted work item is read as 404 (`deleted-work-item`).
+- A work item as it was at a time (bug 749, `work-item-as-of`, 9 December 2026, as the token
+  and as the app): `GET …/wit/workitems/{id}?asOf=` at the `System.ChangedDate` of revision 1
+  gave the Description as first written (HTML, read as text), and at that of revision 2 the
+  Description and Acceptance Criteria the factory had written as Markdown, each as `getContext`
+  read them.
 - A plan in a Plan work item (26 November 2026, `plan-item`, as the token's owner and as the
   app):
   - the Plan is created as a child in Draft, and its Description reads back as the
@@ -203,6 +210,20 @@ not run live.
 - Review threads, one on a line; a reply lands inside its thread, under the first comment; a
   thread set to fixed is stored as fixed and is no longer listed as open; a thread posted as
   closed is on the pull request and is never listed as open.
+- A merge kept from before the target branch moved (bug 754, `merge-restart`, 9 December
+  2026, as the token and as the app): right after a push to the target branch, the pull
+  request still read `succeeded`, with `lastMergeTargetCommit` at the earlier head. An update
+  of `mergeStatus` to `queued` alone was accepted; the merge then read `queued` for about 5
+  seconds as the token, and `conflicts` at once as the app, both with the target's new head.
+  The branch's head was read from the refs by its whole name. The same day, by hand through
+  the Azure DevOps tools: pipeline run 667 of the Rust repo, on `refs/pull/364/merge`, had as its
+  `sourceVersion` the `lastMergeCommit` of pull request 364.
+- Completing a pull request at a commit its branch moved on from (bug 793,
+  `feature-run-story-merge`, 9 December 2026, two runs as the app and two with the token):
+  once the pull request reads the push, a completion at the earlier commit is refused with
+  409, TF401192, either way. Sent straight after the push, while the pull request still read
+  the earlier commit, it was answered `active` as the app, both times, and never done: the
+  pull request took the push in and stayed active. With the token it was refused then too.
 
 ### Pipelines
 
@@ -395,6 +416,10 @@ What the fakes got wrong, each now fixed in the code and the fakes:
   type's Resolved State is the first State of the Resolved category, or else the State named
   Resolved when it is not Proposed, Completed or Removed
   ([internals.md](internals.md#a-work-items-state-and-owner)). The fix itself has not run live.
+- Both fakes completed a pull request at whatever commit they were given. Azure DevOps refuses
+  one at a commit other than the pull request's `lastMergeSourceCommit`, and as the app
+  answers, without doing it, one sent before it takes a push in (bug 793). Fixed in both fakes
+  and the contract; the factory reads the story's branch itself before it completes.
 
 ## Not verified live
 
@@ -403,8 +428,9 @@ The latest list. Each is checked against the fakes only, or not at all.
 - **A plan's work item created with its owner** (bug 694): checked against both fakes through
   the contract and in the unit tier (the gateway's request). Not seen live: the `POST
   …/wit/workitems/$Plan` with `System.AssignedTo` given as a sign-in name, as the `work-item`
-  check creates a work item and as `setAssignedTo` sets one. The `feature-run-plan` check now
-  creates its Plan that way and reads the owner back; it waits for the owner's go-ahead.
+  check creates a work item and as `setAssignedTo` sets one. The `feature-run-plan` check
+  creates its Plan that way and reads the owner back; it passed with the token on 9 December
+  2026 (plan 776, assigned to the token's owner), and as the app, which assigns nobody.
 - **A job's warm cache** (story 652): a job given its cache, and npm reading it read-only in the
   setup commands' sandbox, ran live on 4 December 2026 (see [Whole jobs](#whole-jobs)). Not
   seen live: that Claude Code's sandbox keeps the cache's read paths from the agent's writes,
@@ -562,8 +588,15 @@ The latest list. Each is checked against the fakes only, or not at all.
   factory reads them; and a Plan work item created, revised and approved under a work item of
   the type Feature (the same calls under a User Story are `plan-item`'s). The live check is
   planned in the Feature run's check (story 683, below) and waits for the owner's go-ahead.
-- **A Feature run, live** (story 683): planned, not run, and waiting for the owner's
-  go-ahead. It is the live check the entries above for stories 671 to 681 wait on. Two parts:
+- **A Feature run, live** (story 683): the `feature-run` area ran on 9 December 2026 with the
+  token, all twelve passing, and as the app, where `feature-run-story-merge` failed: Azure
+  DevOps **accepted** completing the story's pull request at the commit its branch had moved
+  on from. The two runs after it showed why (bug 793): the completion was sent before Azure
+  DevOps took the push into the pull request, and as the app it was answered `active` and
+  never done; with the token it was refused; once the pull request read the push it was
+  refused both ways. Both later runs passed all twelve. The factory now reads the branch
+  itself before completing (see [Runs](#runs)). The entries above for stories 671 to 681 are
+  not moved out of this list here: each is to be read against those runs. Two parts:
   - **The `feature-run` area of `npm run test:live`**, after `webhook`, twelve checks in
     `apps/server/src/live/azure-devops/feature-run.ts`, unit-tested for their order and what
     they create (`live/azure-devops.test.ts`) and run against nothing yet. On the target repo
@@ -585,9 +618,10 @@ The latest list. Each is checked against the fakes only, or not at all.
     factory looks the branch up by its exact name, and the completion guard wants a lower-case
     `feature/` (`feature-run-branch`); open a story's draft pull request into the Feature
     branch, see its completion refused as a draft, publish it twice, push a second commit and
-    **complete it at the stale commit**, which the factory takes Azure DevOps to refuse (both
-    fakes complete whatever `lastMergeSourceCommit` says; the check fails if the service
-    completes it, and the fakes and the contract are then to follow what it shows), then
+    **complete it at the stale commit**: straight after the push, which must not merge it, and
+    once the pull request reads the push, which must be refused (bug 793; the check fails if
+    the service completes it, and the fakes and the contract are then to follow what it
+    shows), then
     complete it at the head with `transitionWorkItems: false` and see the story keep its State
     (`feature-run-story-merge`); start the second story's workspace from the Feature branch and
     find the first story's file there (`feature-run-built-on-merged`); open the pull request
@@ -682,6 +716,26 @@ The latest list. Each is checked against the fakes only, or not at all.
   conflict. Not checked live at all: a whole fix job that merges and resolves a conflict and
   pushes the merge, the watcher's conflict comment, tag and automatic fix, and a review's
   conflict finding.
+- **A merge kept from before the target branch moved** (bug 754): the calls passed live on
+  9 December 2026 (`merge-restart`, see [Pull requests](#pull-requests)). Checked against the
+  fakes and the contract only: the fix stage restarting the merge and waiting for it, merging
+  the target in and pushing for a run that built an earlier merge, and the watcher reading a
+  target branch's head and restarting the merge, then telling and fixing the conflict on the
+  next poll. Not seen live at all: a whole fix job or watcher poll doing so; how long the
+  service takes to work out a large repo's merge against the fix's one-minute wait; and whether
+  the service makes a new merge commit when a merge is restarted with neither branch moved,
+  which would make a fix take a green run of the earlier merge commit for outdated and merge
+  the target in (the decision is `outdatedBuild` in `stages/merge.ts`).
+- **A story merged only at the commit reviewed** (bug 793): Azure DevOps was seen, as the app,
+  to accept a completion sent before it took a push into the pull request, and not to do it
+  (twice, 9 December 2026); with the token it refused the same completion both times, so
+  whether a token can be accepted in that window is not known. The factory's own check, the
+  story's branch read with `git ls-remote` before it completes, is checked in the integration
+  tier and in the end-to-end tier against a local remote only: no whole Feature run has met a
+  push between a story's review and its merge.
+- **A reference name ending in `#`** (bug 755): `Custom.Ticket#` is accepted by the reference
+  suite's check and sent as written, in the unit tier only. The test project has no such field,
+  and making one would change its process, so no live run has read or written one.
 - **Pipelines:** a pull request's run on the merge ref and `triggerInfo['pr.sourceSha']`
   (the sandbox repo's pipeline does not build pull requests); a run queued by hand on the merge
   ref; a run whose pull request is pushed to again while the review waits; `status` going

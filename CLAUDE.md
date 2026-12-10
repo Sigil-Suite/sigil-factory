@@ -214,6 +214,11 @@ services. A wrong assumption passes every test and fails live.
   Code", no `Co-Authored-By` trailer.
 - Never print, log or commit a credential. Credentials go in through the admin command's
   prompt or the Credentials screen.
+- Never name a private project, repo, organization, host or person in code, tests or docs,
+  live-check records included: the repo is published. Use the made-up names in
+  [docs/publishing.md](docs/publishing.md#what-must-not-be-published), or say "the Rust repo"
+  or "the sandbox repo". The pipeline scans every build against a deny list kept outside the
+  repo, and fails the build on a find.
 - The factory is not run on this repository. Keep the Sigil Factory repo switched off in
   the factory's settings and try it on a sandbox repo of your own.
 - Work goes in through a pull request into `main`; the pipeline in `azure-pipelines.yml`

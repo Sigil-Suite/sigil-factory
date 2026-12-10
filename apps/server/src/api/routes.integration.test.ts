@@ -481,13 +481,30 @@ describe('dashboard API', () => {
       expect(detail).toMatchObject({
         id: job.id,
         status: 'succeeded',
-        maxTurns: 200,
+        maxTurns: 300,
         maxCostUsd: 5,
         workItemUrl: 'https://dev.azure.com/example/Contoso%20Labs/_workitems/edit/42',
         pullRequestUrl: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/16',
       });
       expect(detail.rerun).toBeNull();
       expect((await get('/api/jobs/unknown')).statusCode).toBe(404);
+    });
+
+    it("shows a job's turn limit: its repo's in force while it waits, then the one it started with", async () => {
+      const scope = { project: PROJECT, repo: 'Contoso Web' };
+      await settings.addRepo(PROJECT, 'Contoso Web');
+      await settings.setOverrides(null, { turnLimitImplement: 400 });
+      await settings.setOverrides(scope, { turnLimitImplement: 450 });
+      const job = await jobs.create(newJob({ stage: 'implement' }));
+
+      expect((await get(`/api/jobs/${job.id}`)).json().maxTurns).toBe(450);
+
+      // The worker keeps with the job the settings it reads when it starts it; a change after that is not the job's.
+      await jobs.claimNext();
+      await jobs.recordSettings(job.id, await settings.jobSettings(scope));
+      await settings.setOverrides(scope, { turnLimitImplement: 500 });
+
+      expect((await get(`/api/jobs/${job.id}`)).json().maxTurns).toBe(450);
     });
 
     it('shows that a job was a rerun with feedback, and its previous job only while that job is kept', async () => {

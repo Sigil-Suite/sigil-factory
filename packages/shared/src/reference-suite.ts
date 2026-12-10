@@ -54,8 +54,12 @@ export const REFERENCE_KIND_WORDS: Record<ReferenceWorkItemKind, { noun: string;
   bug: { noun: 'bug', flag: '--bug-field' },
 };
 
-/** A field's reference name: parts of letters, digits and underscores joined by dots, at least two of them. */
-const REFERENCE_NAME = /^[A-Za-z_][\w-]*(\.[\w-]+)+$/;
+/**
+ * A field's reference name: parts of letters, digits and underscores joined by dots, at least
+ * two of them, the last of which may end in `#`, as a field an organization made for a number
+ * can (bug 755). It goes to Azure DevOps in a request's body, never in its address.
+ */
+const REFERENCE_NAME = /^[A-Za-z_][\w-]*(\.[\w-]+)+#?$/;
 
 /** Why the field value cannot be set, as a sentence, or null when it can. */
 export function referenceFieldProblem({ field, value }: ReferenceFieldValue): string | null {

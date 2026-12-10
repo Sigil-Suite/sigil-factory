@@ -156,6 +156,8 @@ describe('bugs under a running Feature, and changes during its run', () => {
       runs,
       stories: new FeatureRunStoryRepository(handle.db, () => now),
       pullRequests,
+      // A story's branch is where its pull request (100 more than the story) last read it.
+      branchHead: async ({ branch }) => pullRequests.open.get(100 + Number(branch.replace('factory/wi-', '')))?.sourceCommit ?? null,
       rounds: () => 4,
       stuckSettings: () => ({ stuckRetries: 0, stuckAction: 'stop' as const }),
       logger,

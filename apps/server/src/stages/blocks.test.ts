@@ -5,7 +5,7 @@ import { defuseBlocks, UNTRUSTED_BLOCKS, untrustedBlock } from './blocks.js';
 
 describe('defuseBlocks', () => {
   it('defuses the opening and closing tag of every block, in any case and with spaces, and nothing else', () => {
-    expect(UNTRUSTED_BLOCKS).toEqual(['work_item', 'previous_result', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review']);
+    expect(UNTRUSTED_BLOCKS).toEqual(['work_item', 'previous_result', 'earlier_work_item', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review']);
     for (const name of UNTRUSTED_BLOCKS) {
       expect(defuseBlocks(`<${name}> </${name.toUpperCase()}> < /${name}> </ ${name}>`), name).toBe(`&lt;${name}> &lt;/${name.toUpperCase()}> &lt; /${name}> &lt;/ ${name}>`);
     }

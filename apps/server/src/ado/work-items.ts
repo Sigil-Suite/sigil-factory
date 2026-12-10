@@ -27,6 +27,7 @@ import {
   type WorkItemPerson,
   type WorkItemSnapshot,
   type WorkItemStateGateway,
+  type WorkItemText,
   type WorkItemTypeState,
   type WorkItemWithState,
 } from '../orchestrator/ports.js';
@@ -632,6 +633,16 @@ export class AdoWorkItemGateway implements WorkItemGateway, TriggerSource, Runni
         .reverse(),
       totalComments: page.totalCount ?? comments.length,
     };
+  }
+
+  /**
+   * The work item as it was at `at`, by Azure DevOps' `asOf`, which answers with the revision in
+   * force then: its Title, and its Description and Acceptance Criteria as `getContext` reads
+   * them, Markdown or text from HTML by the format that revision kept them in.
+   */
+  async textAsOf(project: string, id: number, at: string): Promise<WorkItemText> {
+    const raw = await this.client.get<RawWorkItem>(`wit/workitems/${id}`, { project, query: { asOf: at, 'api-version': API_VERSION } });
+    return { title: text(raw.fields?.['System.Title']), description: fieldText(raw, DESCRIPTION), acceptanceCriteria: fieldText(raw, ACCEPTANCE_CRITERIA) };
   }
 
   async findTriggered(project: string): Promise<WorkItemSnapshot[]> {

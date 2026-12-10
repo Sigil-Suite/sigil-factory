@@ -104,7 +104,7 @@ describe('FactoryStageRunner with the worker', () => {
 
   const runner = () =>
     new FactoryStageRunner({
-      context: { getContext: async () => ({ ...context, comments, totalComments: comments.length }), listComments: async () => ({ comments, totalComments: comments.length }) },
+      context: { getContext: async () => ({ ...context, comments, totalComments: comments.length }), listComments: async () => ({ comments, totalComments: comments.length }), textAsOf: async () => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria }) },
       previousRun: (job) => jobs.previousRun(job),
       recordRerun: (job, rerun) => jobs.markRerun(job.id, rerun),
       lastPullRequest: (job) => jobs.lastPullRequest(job.project, job.workItemId),
@@ -173,7 +173,7 @@ describe('FactoryStageRunner with the worker', () => {
     /** The runner as the factory wires it; the worker hands each job the settings read for its repo. */
     const configured = (extra: Partial<FactoryStageRunnerDependencies> = {}) =>
       new FactoryStageRunner({
-        context: { getContext: async () => ({ ...context, assignedTo }), listComments: async () => ({ comments: [], totalComments: 0 }) },
+        context: { getContext: async () => ({ ...context, assignedTo }), listComments: async () => ({ comments: [], totalComments: 0 }), textAsOf: async () => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria }) },
         workspaces: {
           prepare: async (target, options = {}) => ({ path: `/work/${target.jobId}`, commit: COMMIT, baseBranch: 'main', branch: options.branch ?? null, resumed: false, clone: '/work/repos/sandbox.git', home: `/work/homes/${target.jobId}`, reference: `/work/references/${target.jobId}` }),
           remove: async () => undefined,
@@ -295,7 +295,7 @@ describe('FactoryStageRunner with the worker', () => {
       const run = async (stage: 'implement' | 'plan' = 'implement', featureRunId?: string) => {
         const audited = auditedWorkItems(gateway, (entry) => audit.record(entry), logger);
         const stages = configured({
-          context: { getContext: async () => ({ ...context, workItem: await gateway.getWorkItem(PROJECT, 42), state: gateway.stateOf(PROJECT, 42), assignedTo }), listComments: async () => ({ comments: [], totalComments: 0 }) },
+          context: { getContext: async () => ({ ...context, workItem: await gateway.getWorkItem(PROJECT, 42), state: gateway.stateOf(PROJECT, 42), assignedTo }), listComments: async () => ({ comments: [], totalComments: 0 }), textAsOf: async () => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria }) },
           workItemStates: audited,
         });
         // The work item is claimed for the stage, as intake leaves it.

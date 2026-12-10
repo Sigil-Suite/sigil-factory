@@ -42,7 +42,7 @@ describe('stage definitions', () => {
       ['implement', 'builds'],
     ]);
     expect(blocksFor('implement')).toEqual(['work_item', 'plan_item']);
-    expect(blocksFor('plan')).toEqual(['work_item', 'previous_result', 'feedback_comments']);
+    expect(blocksFor('plan')).toEqual(['work_item', 'previous_result', 'earlier_work_item', 'feedback_comments']);
   });
 
   it('knows that work on a work item starts at implement, and at no other stage', () => {

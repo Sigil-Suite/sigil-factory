@@ -89,7 +89,7 @@ describe('PullRequestWatcher', () => {
 
       const result = await watcher().pollOnce();
 
-      expect(result).toEqual({ seen: 1, tagged: 1, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, errors: 0, finishedAt: now });
+      expect(result).toEqual({ seen: 1, tagged: 1, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, restarted: 0, errors: 0, finishedAt: now });
       expect(workItems.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:done']);
       expect(await record()).toMatchObject({ status: 'completed', settledAt: now, checkedAt: now, failures: 0 });
       // The tag change is in the audit log, under the factory's name.
@@ -352,7 +352,7 @@ describe('PullRequestWatcher', () => {
       workItems.remove(PROJECT, 42);
       const w = watcher();
 
-      expect(await w.pollOnce()).toEqual({ seen: 1, tagged: 0, queued: 0, noted: 0, gone: 1, conflicts: 0, cleared: 0, errors: 0, finishedAt: now });
+      expect(await w.pollOnce()).toEqual({ seen: 1, tagged: 0, queued: 0, noted: 0, gone: 1, conflicts: 0, cleared: 0, restarted: 0, errors: 0, finishedAt: now });
       expect(await record()).toMatchObject({ status: 'abandoned', settledAt: now, failures: 0, votes: null });
       expect(await records.watched()).toEqual([]);
 

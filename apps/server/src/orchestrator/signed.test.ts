@@ -30,6 +30,8 @@ function fakePullRequests() {
     publish: async () => undefined,
     updateDescription: async () => undefined,
     listConflicts: async () => [],
+    restartMerge: async () => undefined,
+    branchHead: async () => null,
   };
   return { gateway, threads, replies, statuses };
 }

@@ -495,3 +495,108 @@ export const mergeConflicts = ({ client, project, repo, runId, pullRequests, fou
     },
   };
 };
+
+/**
+ * What the fix stage and the watcher take Azure DevOps to do when the branch a pull request
+ * targets moves (bug 754): `branchHead` reads the branch's new head; `restartMerge` (an update of
+ * `mergeStatus` to `queued` alone) is accepted, and the merge is then worked out again with the
+ * target branch at its new head, which here conflicts. Whether the service had already worked the
+ * merge out again by itself is said, not asserted: the factory restarts it either way.
+ */
+export const mergeRestart = ({ client, project, repo, runId, pullRequests, found }: AdoLiveContext): Check => {
+  const base = `factory/live-check-${runId}-restart-base`;
+  const other = `factory/live-check-${runId}-restart-other`;
+  const file = `live-check-${runId}-restart.md`;
+  return {
+    id: 'merge-restart',
+    service,
+    title: "A pull request whose target branch moves after its merge was worked out has the merge worked out again with the target's new head once restarted, and the new head is read from the refs",
+    creates: `the branches ${base} and ${other} in ${repo}, and a draft pull request between them, abandoned at the end`,
+    needs: ['push', 'work-item'],
+    run: async (context) => {
+      const refs = `git/repositories/${encodeURIComponent(repo)}/refs`;
+      const pushes = `git/repositories/${encodeURIComponent(repo)}/pushes`;
+      const commitOnto = async (branch: string, from: string, content: string, change: 'add' | 'edit', isNew: boolean) => {
+        const pushed = await client.post<RawPush>(pushes, {
+          project,
+          query: { 'api-version': API },
+          body: {
+            refUpdates: [{ name: `refs/heads/${branch}`, oldObjectId: isNew ? ZERO_COMMIT : from }],
+            commits: [{ comment: `Live check ${runId}: ${content}`, parents: [from], changes: [{ changeType: change, item: { path: `/${file}` }, newContent: { content: `${content}\n`, contentType: 'rawtext' } }] }],
+          },
+        });
+        const commit = pushed.commits?.[0]?.commitId;
+        if (!commit) {
+          throw new Error(`a push to ${branch} was answered with no commit`);
+        }
+        return commit;
+      };
+      const heads = new Map<string, string>();
+      const cleanBranch = (branch: string) =>
+        context.cleanup(`the branch ${branch} in ${repo}`, () =>
+          client.post<unknown>(refs, { project, query: { 'api-version': API }, body: [{ name: `refs/heads/${branch}`, oldObjectId: heads.get(branch)!, newObjectId: ZERO_COMMIT }] }).then(() => undefined),
+        );
+
+      // 1. A base branch from the default branch with a file of one line, and a branch from it that changes the line.
+      const start = await pullRequests.branchHead({ project, repo, branch: found.baseBranch });
+      if (!start) {
+        throw new Error(`the head of the default branch ${found.baseBranch} was not read`);
+      }
+      const baseStart = await commitOnto(base, start, 'the line as it started', 'add', true);
+      heads.set(base, baseStart);
+      cleanBranch(base);
+      heads.set(other, await commitOnto(other, baseStart, 'the line as the pull request changes it', 'edit', true));
+      cleanBranch(other);
+      // 2. A pull request between them, which merges, as Azure DevOps works out by itself.
+      const opened = await pullRequests.ensureOpen({
+        project,
+        repo,
+        sourceBranch: other,
+        targetBranch: base,
+        title: `Sigil Factory live check ${runId}: merge restart`,
+        description: 'Opened by the factory live checks to restart a merge. It is abandoned when they finish.',
+        workItemId: found.itemId,
+        draft: true,
+      });
+      const location = { project, repo, pullRequestId: opened.id };
+      context.cleanup(`pull request ${opened.id} in ${repo}`, () =>
+        client.patch<unknown>(`git/repositories/${encodeURIComponent(repo)}/pullrequests/${opened.id}`, { project, query: { 'api-version': API }, body: { status: 'abandoned' } }).then(() => undefined),
+      );
+      /** Reads the pull request until Azure DevOps has worked the merge out, within the limit, keeping each status read. */
+      const workedOut = async (startedAt: number, seen: string[]) => {
+        let state = await pullRequests.getState(location);
+        seen.push(state.mergeStatus);
+        while ((state.mergeStatus === 'queued' || state.mergeStatus === 'notSet') && Date.now() - startedAt < MERGE_STATUS_WAIT_MS) {
+          await new Promise((resolve) => setTimeout(resolve, MERGE_STATUS_POLL_MS));
+          state = await pullRequests.getState(location);
+          if (seen.at(-1) !== state.mergeStatus) {
+            seen.push(state.mergeStatus);
+          }
+        }
+        return state;
+      };
+      const first = await workedOut(Date.now(), []);
+      if (first.mergeStatus !== 'succeeded' || first.targetCommit !== baseStart || !first.mergeCommit) {
+        throw new Error(`the merge was first read as ${first.mergeStatus}, worked out with the target at ${first.targetCommit ?? 'none'} (not ${baseStart}), making ${first.mergeCommit ?? 'no merge commit'}`);
+      }
+      // 3. The target branch changes the same line another way, pushed straight to it: it is a branch of the check's own.
+      const moved = await commitOnto(base, baseStart, 'the line as the target branch changed it', 'edit', false);
+      heads.set(base, moved);
+      const head = await pullRequests.branchHead({ project, repo, branch: base });
+      if (head !== moved) {
+        throw new Error(`the head of ${base} was read as ${head ?? 'none'}, not ${moved}`);
+      }
+      const kept = await pullRequests.getState(location);
+      const keptSaid = kept.targetCommit === baseStart ? `still ${kept.mergeStatus} with the earlier head` : `${kept.mergeStatus} with ${kept.targetCommit === moved ? 'the new head already' : `the head ${kept.targetCommit ?? 'none'}`}`;
+      // 4. The merge restarted: worked out again with the new head, in conflict.
+      const restartedAt = Date.now();
+      await pullRequests.restartMerge(location);
+      const seen: string[] = [];
+      const after = await workedOut(restartedAt, seen);
+      if (after.mergeStatus !== 'conflicts' || after.targetCommit !== moved) {
+        throw new Error(`once restarted, the merge was read as ${seen.join(', then ')}, with the target at ${after.targetCommit ?? 'none'}: not conflicts at ${moved}`);
+      }
+      return `after the target moved, read at once as ${keptSaid}; once restarted, read as ${seen.join(', then ')} in ${Math.round((Date.now() - restartedAt) / 1000)} s, with the target at its new head`;
+    },
+  };
+};

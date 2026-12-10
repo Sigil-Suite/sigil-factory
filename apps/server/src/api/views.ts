@@ -28,8 +28,12 @@ import {
   type RetentionPeriods,
   type RetentionRun,
   type RetentionView,
+  type ScopeValues,
   type SetupStatus,
   type Stage,
+  TURN_LIMIT_KEYS,
+  turnLimitOf,
+  turnLimitSetting,
   type WorkItemDetailView,
   type WorkItemList,
   type WorkItemSummary,
@@ -37,7 +41,6 @@ import {
   zoneInEffect,
 } from '@sigil-factory/shared';
 import { BEARER_REFUSED } from '../ado/client.js';
-import { STAGE_POLICIES } from '../agent/policy.js';
 import { ADO_CREDENTIAL_NAMES } from '../credentials/choices.js';
 import type { AuditRow, JobEventRow, JobRow } from '../db/schema.js';
 import { retentionNotes } from '../retention/policy.js';
@@ -121,10 +124,17 @@ export const pullRequestUrl = (organizationUrl: string | null, project: string, 
  * the stored texts the job refers to (`texts`). For a rerun with feedback, the earlier job is
  * named only while its record is still kept.
  */
-export function jobDetailView(job: JobRow, organizationUrl: string | null, maxCostUsd: number | null, previousJobKept = false, texts: ReadonlyMap<string, string> = new Map()): JobDetailView {
+export function jobDetailView(
+  job: JobRow,
+  organizationUrl: string | null,
+  maxCostUsd: number | null,
+  previousJobKept = false,
+  texts: ReadonlyMap<string, string> = new Map(),
+  inForce: Pick<ScopeValues, TurnLimitKey> | null = null,
+): JobDetailView {
   return {
     ...jobView(job),
-    maxTurns: isStage(job.stage) ? STAGE_POLICIES[job.stage].maxTurns : 0,
+    maxTurns: jobTurnLimit(job, inForce),
     maxCostUsd,
     workItemUrl: workItemUrl(organizationUrl, job.project, job.workItemId),
     pullRequestUrl: pullRequestUrl(organizationUrl, job.project, job.repo, job.pullRequestId),
@@ -135,6 +145,26 @@ export function jobDetailView(job: JobRow, organizationUrl: string | null, maxCo
     reviewPostSeverity: ranReviewPostSeverity(job),
     holdoutOutputKept: job.holdoutOutput !== null,
   };
+}
+
+type TurnLimitKey = (typeof TURN_LIMIT_KEYS)[Stage];
+
+/**
+ * A job's turn limit: given the values in force for its repo now (`inForce`), as for a job
+ * that has not started, the limit there, which it will be read with when it starts; otherwise
+ * the one in the settings kept with it, which it ran with; and for a job kept without one, from
+ * before the limits were settings, its stage's built-in limit. 0 for a stage the factory does
+ * not know.
+ */
+export function jobTurnLimit(job: Pick<JobRow, 'stage' | 'settings'>, inForce: Pick<ScopeValues, TurnLimitKey> | null): number {
+  if (!isStage(job.stage)) {
+    return 0;
+  }
+  if (inForce) {
+    return turnLimitOf(inForce, job.stage);
+  }
+  const kept = (job.settings?.values as Record<string, unknown> | undefined)?.[TURN_LIMIT_KEYS[job.stage]];
+  return typeof kept === 'number' && Number.isInteger(kept) && kept > 0 ? kept : turnLimitSetting(job.stage).default;
 }
 
 /** Whether the settings a job started with, as kept with it, had its repo safety-critical. A job with none kept was not. */

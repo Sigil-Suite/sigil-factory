@@ -45,6 +45,7 @@ const ORDER = [
   'bug-fields',
   'parent-context',
   'related-context',
+  'work-item-as-of',
   'missing-pull-request',
   'child-task',
   'reference-files',
@@ -67,6 +68,7 @@ const ORDER = [
   'builds',
   'pull-request-abandoned',
   'merge-conflicts',
+  'merge-restart',
   'failure-log',
   'timeline-issues',
   'failed-steps',
@@ -105,7 +107,7 @@ describe('the Azure DevOps live checks', () => {
 
     expect(asApp[0]!.title).toBe('The stored service principal signs in, and Azure DevOps says it is the app, not a person');
     expect(asOwner[0]!.title).toBe('The stored token signs in, and Azure DevOps says who it is: a person');
-    expect(asOwner.filter((check) => check.creates).map((check) => check.id)).toEqual(['work-item', 'deleted-work-item', 'bug-fields', 'parent-context', 'related-context', 'reference-files', 'push', 'pull-request', 'pull-request-vote', 'merge-conflicts', 'webhook', 'feature-run-file', 'feature-run-branch', 'feature-run-story-merge', 'feature-run-pull-request']);
+    expect(asOwner.filter((check) => check.creates).map((check) => check.id)).toEqual(['work-item', 'deleted-work-item', 'bug-fields', 'parent-context', 'related-context', 'work-item-as-of', 'reference-files', 'push', 'pull-request', 'pull-request-vote', 'merge-conflicts', 'merge-restart', 'webhook', 'feature-run-file', 'feature-run-branch', 'feature-run-story-merge', 'feature-run-pull-request']);
     expect(asOwner.find((check) => check.id === 'push')!.creates).toBe("the branch factory/live-check-run1 in Contoso Web (if the repo's pipeline builds factory/* branches, the push starts a run of it)");
   });
 

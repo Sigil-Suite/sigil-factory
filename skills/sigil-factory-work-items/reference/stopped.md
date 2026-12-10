@@ -79,6 +79,14 @@ whole revised result.
 - **With no new comments** the stage still runs as a rerun: the agent is given its
   previous result and told that nobody has commented, and checks the result against the
   work item as it is now. Use this after editing the description.
+- **What changed in the work item.** Every rerun, with comments or without, is told whether
+  the work item's title, description or acceptance criteria changed since the previous
+  result was posted. The factory reads the work item as it was at that time from its
+  history, and gives each field that changed as it was then, beside the work item as it is
+  now. When the history cannot be read, the agent is told that the factory could not tell.
+  The agent lists in its "What changed" section every difference between its previous
+  result and the new one, and does not call the work item unchanged unless the factory
+  said so.
 - **Where the previous result comes from.** The factory's own record of the earlier job.
   When that record or its transcript has been removed under the
   retention policy (`docs/using-the-factory.md#retention`), the result is read from the factory's comment on the
@@ -104,7 +112,8 @@ are checked by `npm run test:live` and have not been run there.
   keeps its stage's running tag (`factory:implementing`, say) and gets one comment saying when the retry is due. After
   the last retry the job fails.
 - **Cost per job.** `npm run factory -- set-limit job-cost 5` stops a job when its estimated
-  cost passes 5 US dollars. Every stage also has a turn limit (`apps/server/src/agent/policy.ts`).
+  cost passes 5 US dollars. Every stage also has a turn limit, a setting of its own under
+  Turn limits in Settings, which a project or a repo can raise (see Agent runner (`docs/using-the-factory.md#agent-runner`)).
 - **Cost per day.** `npm run factory -- set-limit daily-cost 40` starts no new job once the
   jobs finished today have cost that much; queued jobs wait until the next day or until the
   limit is raised. Today is the day in the factory's time zone, UTC until one is set (the

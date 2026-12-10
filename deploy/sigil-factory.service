@@ -50,7 +50,12 @@ ProtectClock=yes
 # agents' and the repo's commands (bubblewrap) mounts a fresh /proc for each command, and with
 # any of them the kernel refuses it ("bwrap: Can't mount proc on /newroot/proc: Operation not
 # permitted"), so no sandboxed command can run. See the Linux playbook.
-RestrictSUIDSGID=yes
+# RestrictSUIDSGID=no: its system call filter answers openat2 with ENOSYS, and bubblewrap 0.12
+# opens each bind source with openat2 and does not fall back, so no sandboxed command can run
+# ("bwrap: Can't open source ...: Function not implemented", Debian 13, bug 755).
+# NoNewPrivileges=yes still keeps the service's own processes from gaining privileges through
+# a setuid file. See the Linux playbook.
+RestrictSUIDSGID=no
 RestrictRealtime=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

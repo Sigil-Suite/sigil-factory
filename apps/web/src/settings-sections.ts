@@ -41,6 +41,7 @@ import { GUIDANCE_KEYS, NO_VERIFICATION_WARNING, pieceLabel, publishesUnchecked,
 export const GROUP_SECTIONS: Record<SettingGroup, Section> = {
   Capacity: 'capacity',
   'Spending limits': 'spending',
+  'Turn limits': 'spending',
   'Plans and pull requests': 'plans',
   'What a stage reads': 'plans',
   'What a change may touch': 'safety',

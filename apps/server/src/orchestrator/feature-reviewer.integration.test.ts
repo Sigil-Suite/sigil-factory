@@ -31,7 +31,7 @@ const OWNER = { id: 'id-owner', name: 'Olive Owner', signIn: 'owner@example.com'
 type Kept = PullRequestState & { id: number; sourceBranch: string; description: string; title: string; workItemId: number; reviewer?: NewPullRequest['reviewer']; completion?: PullRequestCompletion; threads: ReviewThread[] };
 
 /** Every pull request of the run, as Azure DevOps keeps them: the stories' into the Feature branch, and the Feature's into main. */
-class PullRequests implements Pick<PullRequestGateway, 'getState' | 'publish' | 'complete' | 'ensureOpen' | 'addLabel' | 'updateDescription' | 'addThread' | 'listOpenThreads' | 'listConflicts'> {
+class PullRequests implements Pick<PullRequestGateway, 'getState' | 'publish' | 'complete' | 'ensureOpen' | 'addLabel' | 'updateDescription' | 'addThread' | 'listOpenThreads' | 'listConflicts' | 'restartMerge' | 'branchHead'> {
   readonly all = new Map<number, Kept>();
   readonly labels: [number, string][] = [];
 
@@ -103,6 +103,13 @@ class PullRequests implements Pick<PullRequestGateway, 'getState' | 'publish' | 
 
   async listConflicts(): Promise<string[]> {
     return ['src/a.ts'];
+  }
+
+  /** The merge status here is set by each test; nothing reads a target branch's head, so nothing is restarted. */
+  async restartMerge(): Promise<void> {}
+
+  async branchHead(): Promise<string | null> {
+    return null;
   }
 }
 
@@ -263,6 +270,8 @@ describe('the Feature’s pull request into the default branch', () => {
       stories,
       // The guard of the running factory: the stories' pull requests into the Feature branch may be completed, and no other.
       pullRequests: { getState: (location) => pullRequests.getState(location), publish: (location) => pullRequests.publish(location), complete: guardCompletions(pullRequests, async () => 'main').complete },
+      // The story's branch is where its pull request last read it.
+      branchHead: async ({ branch }) => [...pullRequests.all.values()].find((each) => each.sourceBranch === branch)?.sourceCommit ?? null,
       rounds: () => 4,
       // A stuck story stops the run at once, as before FR-07.
       stuckSettings: () => ({ stuckRetries: 0, stuckAction: 'stop' }),

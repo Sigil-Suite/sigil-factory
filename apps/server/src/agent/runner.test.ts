@@ -3,7 +3,6 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from '../logger.js';
-import { STAGE_POLICIES } from './policy.js';
 import { AgentRunner, type AgentRunnerDependencies, type AgentRunRequest, type QueryFunction } from './runner.js';
 
 // The SDK's message types carry many fields the runner never reads; tests supply only those it does.
@@ -66,6 +65,8 @@ describe('AgentRunner at its turn limit (bug 728)', () => {
     expect(result).toMatchObject({ status: 'failed', reason: 'error_max_turns', usage: { numTurns: 61, costUsd: 1.5 } });
     const error = result.status === 'failed' ? result.error : '';
     expect(error).toContain('The agent reached its turn limit before finishing: it took 61 turns, and the plan stage allows 60.');
+    // It names the setting that raises the limit, and the other way out.
+    expect(error).toContain('To allow more, raise "Turn limit for Plan" (`turn-limit-plan`) under Turn limits in Settings, for the repo, its project or the factory.');
     expect(error).toContain('split the work item into smaller ones');
     expect(error).not.toContain('stopped unexpectedly');
     // The result is the record of why; no error event is added after it.
@@ -78,15 +79,17 @@ describe('AgentRunner at its turn limit (bug 728)', () => {
     const result = await runner.run(request({ stage: 'implement', maxTurns: 12 }), new AbortController().signal);
 
     expect(result.status === 'failed' && result.error).toContain('it took 12 turns, and the implement stage allows 12.');
+    expect(result.status === 'failed' && result.error).toContain('raise "Turn limit for Implement" (`turn-limit-implement`)');
   });
 
-  it('reads a turn limit the SDK reported only by throwing', async () => {
+  it('reads a turn limit the SDK reported only by throwing, against the built-in limit of a request with none', async () => {
     const { runner, jobs } = runnerOf([init], thrownAtLimit(30));
 
-    const result = await runner.run(request({ stage: 'triage' }), new AbortController().signal);
+    const result = await runner.run(request({ stage: 'release-notes' }), new AbortController().signal);
 
     expect(result).toMatchObject({ status: 'failed', reason: 'error_max_turns' });
-    expect(result.status === 'failed' && result.error).toContain(`it took 30 turns, and the triage stage allows ${STAGE_POLICIES.triage.maxTurns}.`);
+    expect(result.status === 'failed' && result.error).toContain('it took 30 turns, and the release-notes stage allows 40.');
+    expect(result.status === 'failed' && result.error).toContain('raise "Turn limit for Release notes" (`turn-limit-release-notes`)');
     expect(jobs.events.at(-1)).toMatchObject({ type: 'error' });
   });
 

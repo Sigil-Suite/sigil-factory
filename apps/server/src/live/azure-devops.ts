@@ -9,6 +9,7 @@ import {
   authoredAs,
   findOpen,
   mergeConflicts,
+  mergeRestart,
   missingPullRequest,
   pullRequest,
   pullRequestAbandoned,
@@ -24,7 +25,7 @@ import {
 import { referenceFiles } from './azure-devops/reference-files.js';
 import { webhook } from './azure-devops/service-hooks.js';
 import { appComment, appIdentity, appToken, identity } from './azure-devops/sign-in.js';
-import { brandedComments, bugFields, childTask, comment, deletedWorkItem, feedbackComments, parentContext, planItem, relatedContext, planTask, runningQuery, tags, whoTagged, workItem, workItemContext, workItemOwner, workItemTypes } from './azure-devops/work-items.js';
+import { brandedComments, bugFields, childTask, comment, deletedWorkItem, feedbackComments, parentContext, planItem, relatedContext, planTask, runningQuery, tags, whoTagged, workItem, workItemAsOf, workItemContext, workItemOwner, workItemTypes } from './azure-devops/work-items.js';
 
 export type { AzureDevOpsTarget } from './azure-devops/context.js';
 
@@ -54,6 +55,7 @@ const IN_ORDER: ((context: AdoLiveContext) => Check)[] = [
   bugFields,
   parentContext,
   relatedContext,
+  workItemAsOf,
   missingPullRequest,
   childTask,
   referenceFiles,
@@ -78,6 +80,7 @@ const IN_ORDER: ((context: AdoLiveContext) => Check)[] = [
   pullRequestAbandoned,
   // A pull request of its own, between two branches of its own, in conflict.
   mergeConflicts,
+  mergeRestart,
   failureLog,
   timelineIssues,
   failedSteps,

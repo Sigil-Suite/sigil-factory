@@ -66,7 +66,7 @@ The licence of each is in `/usr/share/doc/<package>/copyright` once installed.
 
 | Licence | Packages |
 |---|---|
-| MIT | 149 |
+| MIT | 148 |
 | ISC | 11 |
 | SEE LICENSE IN LICENSE.md | 8 |
 | BSD-3-Clause | 7 |
@@ -138,7 +138,7 @@ The licence of each is in `/usr/share/doc/<package>/copyright` once installed.
 | cookie | 2.0.2 | MIT |
 | cookie-signature | 1.2.2 | MIT |
 | cors | 2.8.6 | MIT |
-| cross-spawn | 7.0.6 | MIT |
+| cross-spawn | 7.1.2 | MIT |
 | debug | 4.4.3 | MIT |
 | depd | 2.0.0 | MIT |
 | dequal | 2.0.3 | MIT |
@@ -259,6 +259,5 @@ The licence of each is in `/usr/share/doc/<package>/copyright` once installed.
 | which | 2.0.2 | ISC |
 | wrappy | 1.0.2 | ISC |
 | ws | 8.23.0 | MIT |
-| zod | 3.25.76 | MIT |
 | zod | 4.6.7 | MIT |
 | zod-to-json-schema | 3.25.2 | ISC |

@@ -961,7 +961,8 @@ describe('JobDetail', () => {
       events[0]!,
       { seq: 2, type: 'assistant', payload: { content: [{ type: 'thinking', thinking: SUMMARY }] }, createdAt: 1_780_000_061_500 },
       { ...events[1]!, seq: 3 },
-      { seq: 4, type: 'assistant', payload: { content: [{ type: 'thinking', thinking: 'They passed.' }, { type: 'text', text: 'All tests pass.' }] }, createdAt: 1_780_000_063_500 },
+      { ...events[2]!, seq: 4 },
+      { seq: 5, type: 'assistant', payload: { content: [{ type: 'thinking', thinking: 'They passed.' }, { type: 'text', text: 'All tests pass.' }] }, createdAt: 1_780_000_063_500 },
     ];
 
     it('shows each summary as a folded Thinking line before the answer or tool call it led to', async () => {
@@ -976,6 +977,7 @@ describe('JobDetail', () => {
         expect.stringContaining('Thinking14 words'),
         expect.stringContaining('AssistantTurn 1'),
         expect.stringContaining('Tool callBash npm test'),
+        expect.stringContaining('Tool result2 lines'),
         expect.stringContaining('Thinking2 words'),
         expect.stringContaining('AssistantTurn 2'),
       ]);

@@ -318,6 +318,11 @@ Feature that has none, implement cannot start: the run stops, the Feature is tag
 - **A run completes only into a Feature branch.** The factory completes the pull requests of
   a run's stories into the Feature branch, and is stopped before it could complete one into
   the default branch or any branch not under `feature/`.
+- **A story is merged only at the commit reviewed.** Just before it completes a story's pull
+  request, the factory reads the story's branch with git. If someone pushed to it since the
+  review, the pull request is not completed: the story is reviewed again at the new commit,
+  then merged. A story whose branch was deleted stops the run, as a pull request that could not
+  be completed does.
 - **When every story is merged**, the Feature gets a comment listing them, and the run moves
   on to review by itself: it opens the
   [Feature's pull request](#the-features-pull-request) into the default branch. While a story

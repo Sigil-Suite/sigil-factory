@@ -103,7 +103,7 @@ describe('PullRequestWatcher, with its record kept in memory', () => {
       },
     };
 
-    expect(await watcher().pollOnce()).toEqual({ seen: 1, tagged: 0, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, errors: 0, finishedAt: 5_000 });
+    expect(await watcher().pollOnce()).toEqual({ seen: 1, tagged: 0, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, restarted: 0, errors: 0, finishedAt: 5_000 });
     expect(pullRequests.stateReads).toEqual([7]);
     expect(settingReads).toBe(0);
     expect(rows[0]).toMatchObject({ votes: { 'id-ana': 10 }, checkedAt: 5_000 });
@@ -265,7 +265,7 @@ describe('PullRequestWatcher, with its record kept in memory', () => {
 
   it('reports a record that cannot be read, or a failure that cannot be counted, without throwing', async () => {
     recordsError = new Error('The database is locked');
-    expect(await watcher().pollOnce()).toEqual({ seen: 0, tagged: 0, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, errors: 1, finishedAt: 5_000 });
+    expect(await watcher().pollOnce()).toEqual({ seen: 0, tagged: 0, queued: 0, noted: 0, gone: 0, conflicts: 0, cleared: 0, restarted: 0, errors: 1, finishedAt: 5_000 });
 
     recordsError = null;
     pullRequests.unreadable = true;
@@ -399,6 +399,69 @@ describe('PullRequestWatcher, with its record kept in memory', () => {
       expect(await w.pollOnce()).toMatchObject({ cleared: 1 });
       expect(workItems.comments).toHaveLength(said);
       expect(rows[0]!.conflict).toBeNull();
+    });
+  });
+
+  describe('a target branch that moves on while Azure DevOps keeps the merge it worked out before (bug 754)', () => {
+    beforeEach(() => {
+      pullRequests.branchHeads.set('main', 'main-1');
+      pullRequests.mergesCleanly('aaa111');
+      pullRequests.targetMoves('main-2', ['README.md']);
+    });
+
+    it('asks for the merge to be worked out again, then tags the conflict it finds and queues a fix on the next poll', async () => {
+      const w = watcher();
+
+      expect(await w.pollOnce()).toMatchObject({ restarted: 1, conflicts: 0, errors: 0 });
+      expect(pullRequests.restarts).toBe(1);
+      expect(workItems.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:awaiting-review']);
+
+      expect(await w.pollOnce()).toMatchObject({ restarted: 0, conflicts: 1, queued: 1 });
+      expect(created).toMatchObject([{ stage: 'fix', automatic: true }]);
+      expect(workItems.tagsOf(PROJECT, 42)).toEqual(['mvp', 'factory:conflict', 'factory:fixing']);
+      expect(pullRequests.restarts).toBe(1);
+    });
+
+    it('restarts nothing while the target branch is where the merge was worked out', async () => {
+      pullRequests.branchHeads.set('main', 'main-1');
+
+      expect(await watcher().pollOnce()).toMatchObject({ restarted: 0, conflicts: 0 });
+      expect(pullRequests.restarts).toBe(0);
+    });
+
+    it('reads the head of a target branch once a poll, however many pull requests go into it', async () => {
+      rows = [row(), row({ pullRequestId: 8, workItemId: 43, branch: 'factory/wi-43' })];
+      workItems.add({ project: PROJECT, id: 43, title: 'Add import', tags: ['factory:awaiting-review'] });
+      let headReads = 0;
+      const readHead = pullRequests.branchHead.bind(pullRequests);
+      pullRequests.branchHead = async (location) => {
+        headReads += 1;
+        return readHead(location);
+      };
+
+      await watcher().pollOnce();
+
+      expect(headReads).toBe(1);
+    });
+
+    it('tries again on the next poll when the restart is refused, and counts no failure', async () => {
+      pullRequests.failRestart = true;
+      const w = watcher();
+
+      expect(await w.pollOnce()).toMatchObject({ restarted: 0, errors: 0 });
+      expect(rows[0]!.failures).toBe(0);
+
+      pullRequests.failRestart = false;
+      expect(await w.pollOnce()).toMatchObject({ restarted: 1 });
+    });
+
+    it('restarts nothing when the head of the target branch cannot be read', async () => {
+      pullRequests.branchHead = async () => {
+        throw new Error('fetch failed');
+      };
+
+      expect(await watcher().pollOnce()).toMatchObject({ restarted: 0, errors: 0 });
+      expect(pullRequests.restarts).toBe(0);
     });
   });
 

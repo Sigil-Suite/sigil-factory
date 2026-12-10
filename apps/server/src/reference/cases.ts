@@ -130,7 +130,8 @@ export const REFERENCE_CASES: readonly ReferenceCase[] = [
       refine: [succeeded, sections('Proposed acceptance criteria')],
       plan: [succeeded, summaryThen('Changes')],
       implement: [succeeded, { kind: 'pull-request' }, { kind: 'verified' }, { kind: 'touches', files: ['lib/tasks.js', 'lib/tasks.test.js'] }, reportedSummaryThen('Changes', 'Verification')],
-      review: [succeeded, { kind: 'pull-request' }, sections('Verdict')],
+      // review.md asks for the verdict as its opening sentences, not under a heading (bug 755).
+      review: [succeeded, { kind: 'pull-request' }, { kind: 'sections', lead: 'Verdict', names: [] }],
     },
   },
   {
