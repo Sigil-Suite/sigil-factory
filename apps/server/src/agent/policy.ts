@@ -13,12 +13,18 @@ export interface StagePolicy {
   allowedTools: string[];
 }
 
-const READ_ONLY = ['Read', 'Glob', 'Grep'];
+/**
+ * Reading, and the skills of the plugins a repo turns on (story 848), which are text the agent
+ * reads: a skill cannot widen what a stage may do, as the factory takes `allowed-tools` out of
+ * the job's copy of every plugin (`plugins/job-copy.ts`). No stage gets the Agent tool, so a
+ * plugin's agents are not run.
+ */
+const READ_ONLY = ['Read', 'Glob', 'Grep', 'Skill'];
 /** Git commands that only read history, for stages that must not change the workspace. */
 const GIT_READ_ONLY = ['Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git status:*)'];
 
 /**
- * Tool limits per stage. Triage, refine and plan only read. Review and release notes read and
+ * Tool limits per stage. Triage, refine and plan only read, and use skills. Review and release notes read and
  * may inspect git history. Implement, fix, address and test may edit files and run commands,
  * because they have to build and test. No stage gets web access.
  */

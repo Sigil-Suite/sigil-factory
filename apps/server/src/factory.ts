@@ -10,6 +10,11 @@ import { askAsPrincipal, OwnIdentitySource } from './ado/own-identity.js';
 import { AdoPullRequests } from './ado/pull-requests.js';
 import { AdoWorkItemGateway } from './ado/work-items.js';
 import { AdoReferenceFetcher } from './stages/reference-fetch.js';
+import { AdoDiscovery, discoveryClients } from './discovery/ado-discovery.js';
+import { readerCredentialFrom, type ReaderCredentialSource } from './ado/reader-credential.js';
+import { PlanSources, sourcesOfLastImplement, sourcesOfLastPlan } from './discovery/source-fetch.js';
+import type { DiscoveryCall } from './discovery/sources.js';
+import { DiscoveryTools } from './discovery/tools.js';
 import { claudeCredentialFrom } from './agent/environment.js';
 import { AgentRunner, type QueryFunction } from './agent/runner.js';
 import { sandboxRuns, type ServiceFolders } from './agent/sandbox.js';
@@ -65,6 +70,7 @@ import type { GitRunner } from './workspace/git.js';
 import { priorityWords } from './workspace/priority.js';
 import { jobPriorityTools } from './workspace/shell.js';
 import { adoRemoteUrl, jobFolders, WorkspaceManager } from './workspace/workspaces.js';
+import { PluginFetcher } from './plugins/fetcher.js';
 import { WarmUpRepository } from './db/warm-ups.js';
 import { CacheKeeper, CacheUse } from './warm-up/cache-keeper.js';
 import { JobCaches } from './warm-up/job-caches.js';
@@ -527,9 +533,42 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
   const pullRequests = signedPullRequests(auditedPullRequests(new AdoPullRequests(client, organizationUrl), record, logger), signature, logger);
   // The record of the pull requests the factory opened. It alone says whose a pull request is.
   const pullRequestRecords = new PullRequestRecords(db);
+  // The discovery tools sign in as the reader identity, never as the factory: the reader credential stored on the Credentials
+  // screen or with `set-reader` (story 896), read afresh for each job and each call. With none stored, no job is given them.
+  // A reader service principal's Entra tokens are kept by an `EntraTokens` of its own, apart from the factory's `tokens`.
+  const readerCredential: ReaderCredentialSource = readerCredentialFrom(credentials, { tokens: new EntraTokens({ fetch: deps.fetch }) });
+  const discoveryGateway = new AdoDiscovery(
+    discoveryClients(
+      organizationUrl,
+      async () => {
+        const reader = await readerCredential();
+        if (!reader) {
+          throw new Error('no reader credential is stored now, so the discovery tools cannot read Azure DevOps');
+        }
+        return reader;
+      },
+      deps.fetch,
+    ),
+  );
+  const discoveryTools = new DiscoveryTools({
+    gateway: discoveryGateway,
+    readerCredential,
+    record: (jobId, payload) => jobs.appendEvent(jobId, 'discovery', payload),
+    logger,
+  });
   const stages = new FactoryStageRunner({
     context: gateway,
     references: new AdoReferenceFetcher(client, record),
+    // Plan, implement and review are given them where the setting turns discovery on for the repo and a reader credential is stored.
+    discovery: discoveryTools,
+    // A plan's sources are pinned and fetched as the reader identity too, and what each job pinned or was given is kept with it (story 898).
+    sources: new PlanSources({ gateway: discoveryGateway, readerCredential }),
+    recordSources: (job, sources) => jobs.appendEvent(job.id, 'sources', sources).then(() => undefined),
+    // A review reads the copy its work item's last implement job was given; implement's pull request names what it read beyond it.
+    pinnedSources: (job) => sourcesOfLastImplement(jobs, job),
+    // Implement is given only what the plan job pinned, as its record holds it: the plan's text can add nothing.
+    plannedSources: (job, plan) => sourcesOfLastPlan(jobs, job, plan),
+    discoveryCalls: async (job) => (await jobs.listEvents(job.id)).filter((event) => event.type === 'discovery').map((event) => event.payload as DiscoveryCall),
     workspaces,
     pullRequests,
     ownership: pullRequestRecords,
@@ -558,6 +597,9 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
     // A story or a bug of a Feature run in implement works from the run's Feature branch, which the run's first job creates; the job's record says so.
     featureBranches: new FeatureBranches(featureRuns, gateway, logger, notifyRunStopped),
     recordTargetBranch: (job, record) => jobs.appendEvent(job.id, 'target-branch', record).then(() => undefined),
+    // Each job is given the plugins its repo's settings turn on, cloned by the factory: a repo in its own organization with its token, any other only anonymously.
+    plugins: new PluginFetcher({ workDir: deps.workDir, organizationUrl: () => organizationUrl, authHeader: async () => gitAuthHeader(await adoCredential()), git: deps.git }),
+    recordPlugins: (job, record) => jobs.appendEvent(job.id, 'plugins', record).then(() => undefined),
     // A job of a Feature run is given the Feature's stories: in refine, all of them for the Feature's own job and its siblings' titles
     // for a story's; in plan, those still to be built, with their text and the Predecessor links between them.
     featureRun: (job) => featureRunJobs.partOf(job),

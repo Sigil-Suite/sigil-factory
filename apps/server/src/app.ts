@@ -9,6 +9,7 @@ import { registerWebhooks } from './api/webhooks.js';
 import type { Accounts } from './auth/accounts.js';
 import { registerAuth } from './auth/http.js';
 import type { FirstRunSetup } from './auth/setup.js';
+import type { ReaderAccessMonitor } from './credentials/reader-check.js';
 import type { CredentialStore } from './credentials/store.js';
 import { registerDashboard } from './dashboard.js';
 import type { AuditIntegrity } from './audit/integrity.js';
@@ -54,9 +55,11 @@ export interface AppDependencies {
   folders?: HoldoutHost;
   /** Runs the reference suite from the Validation screen. Replaceable for tests; without one, the API makes its own. */
   referenceSuite?: ReferenceSuiteRunner;
+  /** The check of the reader credential's access. The service shares the one it checks with at start-up; without one, the API makes its own. */
+  reader?: ReaderAccessMonitor;
 }
 
-export function buildApp({ db, logger, credentials = null, factory, accounts = null, setup = null, retention, integrity, models, slack, dashboardDir, fetch, query, now, machine, folders, referenceSuite }: AppDependencies): FastifyInstance {
+export function buildApp({ db, logger, credentials = null, factory, accounts = null, setup = null, retention, integrity, models, slack, dashboardDir, fetch, query, now, machine, folders, referenceSuite, reader }: AppDependencies): FastifyInstance {
   const app: FastifyInstance = Fastify({ loggerInstance: logger as FastifyBaseLogger });
   const jobs = new JobRepository(db);
 
@@ -64,7 +67,7 @@ export function buildApp({ db, logger, credentials = null, factory, accounts = n
   const audit = new AuditLog(db);
   registerAuth(app, accounts, setup, audit);
   const host = factory instanceof FactoryHost ? factory : new FactoryHost(factory);
-  registerApi(app, { db, credentials, factory: host, accounts, fetch, query, audit, integrity, retention: retention ?? new RetentionRunner({ db, logger }), models, slack, now, machine, folders, referenceSuite });
+  registerApi(app, { db, credentials, factory: host, accounts, fetch, query, audit, integrity, retention: retention ?? new RetentionRunner({ db, logger }), models, slack, now, machine, folders, referenceSuite, reader });
   // Azure DevOps notifications carry their own secret instead of a session.
   registerWebhooks(app, { db, credentials, host });
 

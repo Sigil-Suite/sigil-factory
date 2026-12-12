@@ -13,8 +13,16 @@ time, this page says "not recorded".
 
 The live checks and the order they run in are the list in
 `apps/server/src/live/azure-devops.ts`, one `Check` each, with its title saying what it
-asserts. There are 57 Azure DevOps checks. The runs of 9 December 2026 ran all of them, the
-twelve of the `feature-run` area (story 683) for the first time.
+asserts. There are 70 Azure DevOps checks. The runs of 9 December 2026 ran all but
+`plugins-marketplace` (story 848, added after them), the twelve of the `feature-run` area
+(story 683) for the first time. The run of 11 December 2026 ran all of the 58 there were then,
+`plugins-marketplace` for the first time, in another repo (see its row). The six `discovery-*`
+checks (story 897) first ran later that day, `discovery-work-item-revision` (story 898) after
+them, and `reader-scopes` and `reader-permissions` (story 896), which change nothing, were
+first run by themselves the same day (see their rows). The three `reader-*` checks of the
+stored reader credential (story 900) first ran on 12 December 2026, with a token that may only
+read stored as the reader; `reader-memberships` was skipped (see its row and [Not verified
+live](#not-verified-live)).
 
 ## Runs
 
@@ -52,6 +60,28 @@ sandbox repo in it, kept for trying things, unless the row says otherwise.
 | 9 December 2026 | The personal access token, from this machine's local store | `--only azure-devops` against the test project and its sandbox repo: 56 passed, 1 failed, 0 skipped; nothing was left behind. `related-context` failed creating its Requirement: the process's Requirement type now has Introduced In as a list of values, and the check fills each required field of the process's own with free text. `work-item-as-of` read the Description as of revision 1 as first written and as of revision 2 as edited, both as `getContext` reads them. `merge-restart`, after the target branch moved: read at once as still `succeeded` with the earlier head of the target; once restarted, `queued`, then `conflicts` in 5 s, with the target at its new head. The twelve `feature-run` checks passed, their first run: completion at a commit the branch had moved on from was refused with 409 (TF401192) | Reruns told what changed in the work item (bug 749): the first run of `work-item-as-of`, the `asOf` read. A target branch that moves under a pull request (bug 754): the first run of `merge-restart` (`restartMerge`, `branchHead`, and `lastMergeTargetCommit`) |
 | 9 December 2026 | The service principal (`--ado-credential service-principal`) | 49 passed, 2 failed, 3 skipped (`work-item-owner`, `pull-request-vote` and `webhook`, as before), 3 not attempted. `related-context` failed as above. `work-item-as-of` passed. `merge-restart` read the merge as still `succeeded` with the earlier head after the target moved, and as `conflicts` at the new head at the first read after the restart. `feature-run-story-merge` failed: completing the story's pull request at the commit its branch had moved on from **was accepted** as the app, where the token's run the same hour was refused; the three checks after it that need the merge were not attempted. The check then took the pull request (373) for completed and did not abandon it: it was left active, at the pushed commit and never merged, and was abandoned by hand the same evening. Looked into by the next two runs (bug 793) | The same change, as the app |
 | 9 December 2026 | The service principal, then the personal access token | `--only azure-devops`, each run once: 54 passed, 3 skipped (`work-item-owner`, `pull-request-vote` and `webhook`, as before); then 57 passed; nothing was left behind either time. `related-context` filled the Requirement's Introduced In with the first of its allowed values, and passed both ways. `feature-run-story-merge` now tries the stale completion twice: straight after the push, and again once the pull request reads the pushed commit. Straight after the push the pull request still read the commit before it both times. As the app, that completion **was accepted** (answered `active`) a second time; it was never done: the pull request took the push in and stayed active. With the token it was refused (409, TF401192). Once the pull request read the pushed commit, it was refused both ways (TF401192). Then completed at the head, 4 seconds after asking | Bug 793: a completion Azure DevOps accepts before it takes a push in, now refused by the factory itself (it reads the story's branch with `git ls-remote` before completing); the `related-context` check's list-of-values field |
+| 11 December 2026 | The personal access token, from this machine's local store | `--only azure-devops`: 4 passed, 15 failed, 39 not attempted; nothing was left behind. The test project named in the command was not found (TF200016): it is no longer in the organization, nor its sandbox repo, so every check that reads or writes in it failed, `plugins-marketplace` among them. Run again the same afternoon in another project and repo (that day's last row) | Story 848 |
+| 11 December 2026 | The personal access token, from this machine's local store | By hand, read-only, with the factory's `PluginFetcher` and a script not kept: a job's settings declared a marketplace at the address of a private repo of the factory's own organization. With the factory's header, `ls-remote` and `fetch --depth 1` took the repo (1,055 files in the cache, 3.4 s), and the plugin was recorded `marketplace-unreadable`, as the repo has no `marketplace.json`; none of the files held the header, nor did the record. With no header, the same address failed at `ls-remote` ("could not read Username … terminal prompts disabled"), so the repo is not public and the header is what let git in | Story 848: an Azure DevOps marketplace cloned with the factory's credential, given in the environment of one command |
+| 11 December 2026 | The Claude subscription token | `--only claude`, twice (the second after the check also asserted where the plugin was loaded from): 5 passed, 4 skipped each time (the API key, not stored, and the sandbox, on native Windows). `claude-plugins` passed: see [Claude, Slack and Teams](#claude-slack-and-teams) | Story 848 |
+| 11 December 2026 | The personal access token, from this machine's local store | `--only azure-devops` from the story's branch, against the owner's main project and the empty repo the reference suite seeds, which the checks now use (the test project and its sandbox repo are gone): 58 passed, 0 failed, 0 skipped. `plugins-marketplace` passed, its first run: the marketplace branch it pushed was cloned at `ebaf82559eb2` with the factory's token, which none of the 56 files kept held; the job's copy had the skill; a second job took the same commit without a new fetch. Everything was removed but the service-hook subscription: the clean-up's `GET hooks/subscriptions` timed out after 60 s, and it was deleted by hand | Story 848: a marketplace in the factory's own organization, cloned with its token |
+| 11 December 2026 | The Claude subscription token | `--only claude` from the story's branch after its review fixes (the manifest allowlist, `allowed-tools` taken out, the `Skill` tool for every stage), four times on native Windows. The first two failed `claude-plugins`: the allowlist dropped the public plugin's `"skills": "./"` as a path outside the plugin, so its skill was not loaded (fixed: the plugin's own folder counts as inside it, with a unit test). The last two, the last with the check as committed: 5 passed, 4 skipped (the API key, not stored, and the sandbox, on native Windows). `claude-plugins` passed: see [Claude, Slack and Teams](#claude-slack-and-teams). On Linux: see the next row | Story 848: the review fixes |
+| 11 December 2026 | The Claude subscription token, from the WSL install's own store, read in place as its service account | `--only claude` on Linux in WSL, from a copy of the story's branch after its review fixes, run as the install's service account with the install's data folder and key (nothing copied; the install's service stayed stopped and disabled): 6 passed, 0 failed, 3 skipped (the API key, not stored). The sandbox check passed, so bubblewrap ran: without the sandbox all three commands did what they asked, in it none did. `claude-plugins` passed: the public plugin taken at `b6f5278587c8`, its skill `sigil-factory:sigil-factory-work-items` listed; the plan stage used the token plugin's skill with the `Skill` tool and answered with its passphrase, which the session without that plugin did not give; the unstripped plugin's hook and MCP server ran only in the control without the factory's options | Story 848: the review fixes, on Linux |
+| 11 December 2026 | The personal access token, from this machine's local store | `--only azure-devops` from the story's branch after its review fixes (a plugin's own repo in the organization fetched with the token only when its marketplace is there too), against the same project and repo as the run above: 58 passed, 0 failed, 0 skipped; nothing was left behind, the service-hook subscription included. `plugins-marketplace` passed: the marketplace branch was cloned at `a7d3022d59d3` with the factory's token, which none of the 56 files kept held; the job's copy had the skill; a second job took the same commit | Story 848: the review fixes |
+| 11 December 2026 | The personal access token, then the service principal, from this machine's local store | `reader-scopes` and `reader-permissions` alone, through the live runner's `runChecks` from a script not kept, against the owner's main project and the empty repo the reference suite seeds: 2 passed each time. They are read-only: the probes are empty changes that cannot succeed, and the permissions are evaluated, not used. The token's probes both answered 400 (past the scope), so it is flagged as able to write; so did the app's with its Entra token. The app's evaluation found 18 write permissions, all in the one project it can see, Contribute on the repo and Edit work items in this node on the root area among them, so it is flagged too. Before the checks, by hand with the token: the same 400s, `permissionevaluationbatch` answering `true` for the project, repo and area tokens, and a probe at `workitems/0` answering 404 with an HTML page, which is why the probe uses an ID that cannot exist instead | Story 896: the reader credential's check that it cannot write, with credentials that can |
+| 11 December 2026 | The personal access token, then the service principal, from this machine's local store | `reader-scopes` and `reader-permissions` alone again after the review widened the check, the same way and against the same project and repo: 2 passed each time. With both credentials all 5 probes answered 400, past the scope: the three new ones, a thread with no comments on a pull request of the repo with the empty GUID ("Value cannot be null … comments"), a wiki with no project ("A team project Id or name is required"), and a build with no definition in the project with the empty GUID ("must not be Guid.Empty"). The app's evaluation, now of every write bit of the Git, area and project namespaces on every node of the area tree, found 68 write permissions, 27 of them on child areas, Delete and restore work items among them. Before the change, by hand with both: `GET _apis/securitynamespaces` for the bit tables now in `ado/access.ts`; the ACLs of the area namespace, whose child tokens are the parent's, a colon and the child's; the app, a Contributor, answered `false` for Force push, Edit policies, Manage permissions, Edit this node, Edit work item comments and Edit project-level information, and `true` for the rest it would have as a Contributor, so the evaluation tells its access from an administrator's; `build/builds` with no project (400 VS800075), a page of a wiki that cannot exist and `release/releases` (404) were found unusable as probes | Story 896's review: the wider check of the reader credential, three new scope probes, the area tree with depth, and the Project namespace |
+| 11 December 2026 | The service principal, from this machine's local store | `reader-scopes` and `reader-permissions` alone again after the search was made 8 requests at a time and to stop at the first write, the same way and against the same project and repo: 2 passed. The factory's search took 2.3 s and checked the 1 project the app can see, finding 68 write permissions in its one batch; searched in full, as the check then does to see the tokens, the same 68, 27 of them on child areas. Run again once the check compared the bit tables with `GET _apis/securitynamespaces/{id}` for the Git, area and project namespaces: every action listed is in a table or left out on purpose, and it passed again (2.4 s) | Story 896's second review: the search of a service principal's write permissions, made a few requests at a time and stopping at the first write |
+| 11 December 2026 | The personal access token, from this machine's local store, as the reader identity (no reader credential is stored yet) | `--only azure-devops` from story 897's branch, against the same project and repo as story 848's last run: 63 passed, 1 failed; nothing was left behind. `discovery-read` failed: a commit the repo does not have was taken for a path not there, as the code took a 404 for an unknown commit to be `GitUnresolvableToCommitException`. Azure DevOps answers `GitCommitDoesNotExistException` (TF401029), seen with a request by hand; the code, the HTTP fake and the contract were changed | Story 897: the discovery tools |
+| 11 December 2026 | The personal access token, as above | `--only azure-devops` again after the fix: 64 passed, 0 failed, 0 skipped; nothing was left behind, the annotated tag included. See [Discovery](#discovery) | Story 897: the discovery tools |
+| 11 December 2026 | The Claude subscription token | `--only claude` from story 897's branch on native Windows: 6 passed, 4 skipped (the API key, not stored, and the sandbox, on native Windows). `claude-discovery-tools` passed, its first run: see [Claude, Slack and Teams](#claude-slack-and-teams) | Story 897: the discovery tools' MCP server |
+| 11 December 2026 | The personal access token, as above | `--only azure-devops` after the fixes of story 897's review: 64 passed, 0 failed, 0 skipped; nothing was left behind. `discovery-read` now also reads at a commit in a project that is not there: refused 404 `ProjectDoesNotExistWithNameException`, read and listed, and no longer taken for a missing path | Story 897: the discovery tools, after review |
+| 11 December 2026 | The Claude subscription token | `--only claude` after the fixes of story 897's review, on native Windows: 6 passed, 4 skipped, as before. `claude-discovery-tools` passed with the tools registered on the server itself with loose input shapes: Claude Code was shown them and called `read_file` | Story 897: the discovery tools' MCP server, after review |
+| 11 December 2026 | The personal access token, from this machine's local store, as the reader identity (no reader credential is stored yet) | `--only azure-devops` from story 898's branch, against the same project and repo: 65 passed, 0 failed, 0 skipped; nothing was left behind. `discovery-work-item-revision` passed, its first run: see [Discovery](#discovery) | Story 898: the plan's sources |
+| 11 December 2026 | The personal access token, from this machine's local store, the discovery checks reading as it | `--only azure-devops` from story 900's branch, against the owner's main project and the sandbox repo: 67 passed, 0 failed, 3 skipped (`reader-read-only`, `reader-reads` and `reader-memberships`: no reader credential is stored); nothing was left behind. The contract's new case of a project not there at a commit, read and listed, is the one `discovery-read` has seen since story 897 | Story 900: discovery's fakes, live checks and docs |
+| 11 December 2026 | The Claude subscription token | `--only claude` from story 900's branch on native Windows: 6 passed, 4 skipped (the API key, not stored, and the sandbox, on native Windows). `claude-discovery-tools` passed as before | Story 900 |
+| 12 December 2026 | A personal access token with read scopes only (Code, Work Items, and the pipeline and wiki read scopes), stored as the reader with `set-reader pat`; the factory's personal access token for the suite | `--only reader` from the 1.2.0 release branch, against the owner's main project and the reference repo: 2 passed, 0 failed, 1 skipped; nothing was left behind. `set-reader` and `reader-read-only` read it as "No write access found": Azure DevOps refused all five probes for want of a scope. `reader-reads`: a file read at the default branch and at its commit, a word of it found with Code Search, and 545 work items found in the project, as many as the suite's token finds. `reader-memberships` skipped: the reader lists all 6 repos the suite's token does, so no refusal could be seen | Story 900: the reader checks' first run with a reader stored, before the 1.2.0 release |
+| 12 December 2026, 10:28 ET | The stored reader credential, a personal access token that may only read, with the suite's token beside it | `--only reader` from story 994's branch, against the owner's main project and the reference repo: 3 passed, 0 failed, 1 skipped (`reader-memberships`: the reader sees every repo the suite's token does); creates nothing. `reader-read-only` found the reader read-only, its first run with such a reader stored; `reader-other-reads` passed, its first run: see [Discovery](#discovery) | Story 994: discovery's wikis, pipeline runs, pull requests and comments |
+| 12 December 2026, 10:29 ET | The personal access token, from this machine's local store, the discovery checks reading as it | `--only azure-devops` from story 994's branch, against the same project and repo: 73 passed, 1 failed, 1 skipped (`reader-memberships`, as above); nothing was left behind. `discovery-pull-requests` failed: a search of the titles found every live check's pull request, not this run's alone (see [Found by live runs](#found-by-live-runs)) | Story 994 |
+| 12 December 2026, 10:33 ET | The personal access token, as above | `--only azure-devops` again after the fix: 74 passed, 0 failed, 1 skipped (`reader-memberships`, as above); nothing was left behind. The four new `discovery-*` checks passed: see [Discovery](#discovery) | Story 994, after the fix |
 
 ## Whole jobs
 
@@ -124,6 +154,15 @@ not run live.
   `who-tagged` asserts both, and passed as the app and as a person.
 - An app with Basic access in the Contributors group could do everything the suite does
   except create a service-hook subscription (see [Service hooks](#service-hooks)).
+- The reader credential's check (story 896, 11 December 2026): with the token and with the
+  app, empty changes of a work item, of a repo's refs, of a pull request's threads, of a
+  build in a project, all of which cannot exist, and of a wiki with no project are refused for
+  themselves (400), past the scope (`reader-scopes`); the app's permission evaluation finds
+  its writes on the project, the repo, the area tree's child nodes and the project itself
+  (`reader-permissions`). A token that may only read was seen on 12 December 2026: Azure
+  DevOps refused it all five probes for want of a scope, and the check read it as "No write
+  access found" (`reader-read-only`). An app in a project's Readers group has not been seen
+  (see [Not verified live](#not-verified-live)).
 
 ### Projects and repos
 
@@ -262,6 +301,78 @@ not run live.
   agent reads it as text with `pdfinfo` and `pdftotext` from the shell inside its sandbox
   (8 December 2026, story 732, on the demo server).
 
+### Discovery
+
+What the discovery tools read (story 897), through `AdoDiscovery`, on 11 December 2026, with
+the personal access token standing in for the reader identity, which was not stored then:
+
+- `discovery-repos`: the project's repos, each with its default branch, and every project's
+  at the organization (6 repos, the project's 5 among them).
+- `discovery-read`: the file the `push` check pushed, read at its branch and at its commit,
+  each naming the pushed commit; a path not on the default branch is a 404
+  `GitItemNotFoundException`; the root read with `$format=octetStream` is its metadata as JSON,
+  a folder; a file over the bytes asked for is not read; a branch and a commit the repo does
+  not have are no ref (the commit a 404 `GitCommitDoesNotExistException`, TF401029); the
+  branch's root listed one level down (7 entries); a repo that is not there refused 404
+  `GitRepositoryNotFoundException`, at a branch and at a commit; a project that is not there,
+  at a commit ID (not looked up first), refused 404 `ProjectDoesNotExistWithNameException`, read
+  and listed.
+- `discovery-tag`: an annotated tag made with `POST …/annotatedtags` on the pushed commit is
+  listed by `refs?filter=tags/…&peelTags=true` with its own object as `objectId` and the commit
+  as `peeledObjectId`; the file was read at the commit, by the tag's name and by `refs/tags/…`.
+- `discovery-work-item`: the test work item read at the organization by its ID alone, with
+  `System.TeamProject`, its state's category, its fields with text and 9 links (children, a
+  pull request, two attachments, a Wiki page); a work item that is not there refused 404
+  (`WorkItemUnauthorizedAccessException`).
+- `discovery-work-item-revision` (story 898, its first run the same day): the test work item
+  read with `GET _apis/wit/workitems/{id}/revisions/{rev}?$expand=relations` at revision 1 of 13,
+  with its ID, revision, project, title and type, and at revision 13 the same as the item reads
+  now, fields and links; revision 14, which it never had, refused 404
+  (`WitResourceNotFoundException`).
+- `discovery-search-work-items`: at `almsearch.dev.azure.com`, a search in the project found
+  545 work items, gave the 5 asked for with `system.id` as text, and passages marked with
+  `<highlighthit>`, which the factory takes out; information code 0. Words in no work item
+  found none.
+- `discovery-search-code`: at `almsearch.dev.azure.com`, Code Search was available in the
+  organization with nothing installed. A word of a file at the root of the default branch was
+  found in that repo, the file among the results, with its branch (`main`) and commit under
+  `versions`, and 8 times in the organization; information code 0. Words in no file found
+  none.
+
+What story 994 added, on 12 December 2026, with the personal access token and then the stored
+reader credential:
+
+- `discovery-wiki`: the project's own wiki is named for the name the project had when it was
+  made, not its name now, so it is found by `type: projectWiki` in `GET _apis/wiki/wikis`.
+  `GET …/wiki/wikis/{wiki}/pages?path=/&recursionLevel=oneLevel&includeContent=true` gave the
+  root with no text of its own and its top pages under `subPages`; a top page with its text
+  and the pages under it. Wiki search (`POST almsearch…/_apis/search/wikisearchresults`) named
+  each page by its file, `/Design/Some-Page-Name.md`, which read back as the page
+  `/Design/Some Page Name`, with `wiki.mappedPath` `/`. A page that is not there is a 404
+  `WikiPageNotFoundException`; a wiki that is not there a 404 `WikiNotFoundException`. The
+  project has no code wiki.
+- `discovery-pipeline-runs`: `GET …/build/builds?queryOrder=queueTimeDescending` listed 10
+  runs newest first, with `result` null while one runs; filtered by `definitions`,
+  `branchName` (a full ref) and `resultFilter=failed`, each gave only what it was asked for. A
+  failed run read with `GET …/build/builds/{id}` and its timeline gave one failed step and the
+  26 lines of its log; asked for no lines, no log was read. A run that is not there is a 404
+  `BuildNotFoundException`.
+- `discovery-pull-requests`: `GET …/pullrequests?searchCriteria.status=all` listed the repo's
+  pull requests newest first; without a status Azure DevOps lists only the active ones. A list
+  gives only the first 400 characters of each description, so one is read alone for the whole.
+  `searchCriteria.title` finds a title that holds any one of the words asked for, whole, in any
+  case and order; a part of a word finds nothing. The suite's own pull request, abandoned by
+  then, was read with its description and its three threads people wrote (active, fixed and
+  closed), the system threads Azure DevOps wrote itself left out. One that is not there is a
+  404 `GitPullRequestNotFoundException`.
+- `discovery-work-item-comments`: `GET {project}/_apis/wit/workItems/{id}/comments?order=desc`
+  needs `api-version=7.1-preview.4` (plain `7.1` is a 400) and the project in its address, found
+  from the item. The test work item's 5 comments came newest first, the suite's among them,
+  with `totalCount`; one that is not there is a 404 `WorkItemUnauthorizedAccessException`.
+- `reader-other-reads`, as the reader: the project's wiki and a top page, 10 pipeline runs and
+  a failed run's step with 5 lines of its log, 10 pull requests and the newest read, and a
+  work item's comments. Nothing was refused it.
+
 ### Service hooks
 
 - A subscription is created once and found the second time, with a personal access token.
@@ -271,6 +382,29 @@ not run live.
 ### Claude, Slack and Teams
 
 - A one-turn request with the Claude subscription token passed on 24 November 2026.
+- The discovery tools' MCP server (story 897, `claude-discovery-tools`, 11 December 2026,
+  Claude Code 2.1.330 on native Windows, subscription token, on the smallest model): a session
+  through `AgentRunner`, as the plan stage, given a job's discovery tools (`jobDiscovery`, over a
+  gateway kept in memory whose one file holds a passphrase) listed `mcp__discovery__read_file`
+  in its `init` message, called it under the factory's options (`dontAsk`, `strictMcpConfig`,
+  the tools in `allowedTools`), and replied with the passphrase; the call was recorded as
+  answered. The server ran in the factory's process: the agent needed no network for it.
+- A repo's plugins (story 848, `claude-plugins`, 11 December 2026, Claude Code 2.1.330 on
+  native Windows, subscription token): the factory's `PluginFetcher` took the public plugin
+  marketplace's plugin from GitHub without credentials (commit `b6f5278587c8`), and a session
+  through `AgentRunner`, as the plan stage, listed its skill
+  `sigil-factory:sigil-factory-work-items` in the `init` message. The plugin was loaded once,
+  from the job's folder, although the session's project settings declared its marketplace too:
+  Claude Code did not install it itself. An unstripped plugin given in the same session, with a
+  `SessionStart` hook and an MCP server that each write a file, ran neither under the factory's
+  options (`skipMcpDiscovery`, `strictMcpConfig`, `disableAllHooks`); a session with none of
+  them, as the control, ran both. Claude Code also listed four plugins of its own
+  (`cc-plugin-agents-md`, `cc-plugin-telemetry`, `cc-plugin-privacy`,
+  `cc-plugin-plugin-authoring`) in both sessions. In a later run the same day, after the
+  review fixes, the plan stage was asked for a passphrase that only a plugin's skill holds: it
+  called the `Skill` tool and answered with the passphrase, and the same stage without that
+  plugin did not give it. The same run on Linux in WSL, with the factory's sandbox (bubblewrap)
+  running for the check that uses it, passed the same way.
 - The test message to Slack, through an incoming webhook, passed on 26 November 2026 on the
   WSL install.
 - A Claude API key, and the test message to Teams, have never run.
@@ -420,10 +554,56 @@ What the fakes got wrong, each now fixed in the code and the fakes:
   one at a commit other than the pull request's `lastMergeSourceCommit`, and as the app
   answers, without doing it, one sent before it takes a push in (bug 793). Fixed in both fakes
   and the contract; the factory reads the story's branch itself before it completes.
+- Both fakes found a pull request by its title when the title held the words asked for as they
+  were written. Azure DevOps finds a title holding any one of them, whole: "live check abc12"
+  found every live check's pull request (story 994, 12 December 2026). Fixed in both fakes and
+  the contract, and `list_pull_requests` says so to the agent.
 
 ## Not verified live
 
 The latest list. Each is checked against the fakes only, or not at all.
+
+- **A reader that may only read** (story 896): seen live for a token on 12 December 2026
+  (story 994), when `reader-read-only` found a stored reader token that may only read to have
+  no write access. Not seen live: that `permissionevaluationbatch` answers `false` for an app
+  in a project's Readers group, which needs a run with a reader service principal stored.
+- **The discovery tools as the reader identity** (story 897): every discovery call ran live
+  with the factory's own token standing in, as no reader credential was stored then; the
+  factory now gives the tools the stored reader (story 896), checked against fakes only.
+  Not seen live: the calls as a reader identity with less access than the factory's, what is
+  refused to it, and an Entra token for a reader service principal at the search service.
+  The `reader-*` checks (stories 900 and 994) settle the first two for a token, once a reader
+  that may only read is stored: a personal access token with only Code (Read), Work Items
+  (Read), Wiki (Read) and Build (Read), of an account in the Readers group of the project the
+  checks run in, and not of another project the suite's token can read. On 12 December 2026
+  such a token read everything `reader-reads` and `reader-other-reads` ask, but it could read
+  every repo the suite's token can, so what is refused to it is still not seen. Then one command runs them,
+  changing nothing:
+  `npm run test:live -- --project <project> --repo <repo> --only reader --yes`.
+  `reader-read-only` asserts the check reads it as "No write access found"; `reader-reads`
+  that it lists the repo, reads a file at its default branch and at that commit, and searches
+  code and work items; `reader-memberships` that it lists no repo the suite's token does not,
+  and that a repo the suite's token lists and it does not is refused to it with 403 or 404
+  (404 is what the fakes answer), read and listed, at the default branch and at a commit, and
+  that Code Search finds nothing of it as the reader; `reader-reads` also that its work item
+  search keeps to the project and finds something there where the suite's token does. It is skipped,
+  saying so, when the reader sees every repo the suite's token does. Run it again with a
+  reader service principal stored for the Entra token at the search service. Not
+  seen either: an organization where Code Search or work item search is not available (the
+  tools answer a refusal as such, checked against fakes only), the older
+  `*.visualstudio.com` address of the search service, how long Code Search takes to index a
+  push, a whole plan, implement or review job given the tools, and `claude-discovery-tools` on
+  Linux or macOS.
+- **Discovery's wikis, pipeline runs, pull requests and comments** (story 994): not seen live,
+  as the project has none of them: a code wiki, whose pages sit under its `mappedPath`; a page
+  whose title holds a dash, which the documented file naming writes as `%2D`; the order of the
+  pages under a page, which the fakes give as written and Azure DevOps by their `order`; a run
+  that Azure DevOps refused to start, read for its `validationResults`; a comment in HTML,
+  read as text; and a reader token without Wiki (Read) or Build (Read), whose refusal the
+  tools name the scope for (checked against fakes only).
+- **A repo's plugins in the sandbox** (story 848): the plugins folder read-only to the agent's
+  commands (`allowRead` and `denyWrite`) has run only in unit tests, as the sandbox does not run
+  on native Windows, where `claude-plugins` ran.
 
 - **A plan's work item created with its owner** (bug 694): checked against both fakes through
   the contract and in the unit tier (the gateway's request). Not seen live: the `POST

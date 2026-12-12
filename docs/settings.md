@@ -75,6 +75,8 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 | [Safety-critical](#safety-critical) | `safetyCritical` | on or off | off | `safety-critical` | yes |
 | [Related work items read whole](#related-work-items-read-whole) | `relatedWorkItems` | 0 to 25 | 10 | `related-work-items` | no |
 | [Work item types that are requirements](#work-item-types-that-are-requirements) | `requirementTypes` | work item type patterns, or none | `*requirement*` | `requirement-types` | no |
+| [Discovery in other repos and work items](#discovery-in-other-repos-and-work-items) | `discovery` | on or off | off | `discovery` | yes |
+| [Log lines discovery gives of a failed step](#log-lines-discovery-gives-of-a-failed-step) | `discoveryLogLines` | 0 to 150 | 30 | `discovery-log-lines` | no |
 | [Paths the agent may not change](#paths-the-agent-may-not-change) | `protectedPaths` | path patterns, or none | none | `protected-paths` | yes |
 | [Paths a change is flagged for](#paths-a-change-is-flagged-for) | `watchedPaths` | path patterns, or none | `**/*.test.*`, `**/*.spec.*`, `**/test/**`, `**/tests/**`, `**/__tests__/**`, `azure-pipelines.yml`, `**/azure-pipelines*.yml`, `.azure-pipelines/**`, `.github/workflows/**`, `.gitlab-ci.yml`, `**/eslint.config.*`, `**/.eslintrc*`, `**/tsconfig*.json`, `**/vite.config.*`, `**/vitest.config.*`, `**/jest.config.*`, `**/playwright.config.*`, `**/Makefile`, `**/Directory.Build.props`, `**/Directory.Build.targets`, `**/*.csproj`, `.claude/**`, `**/CLAUDE.md`, `**/package.json` | `watched-paths` | yes |
 | [A repo with no verification commands](#a-repo-with-no-verification-commands) | `requireVerification` | on or off | off | `require-verification` | yes |
@@ -492,6 +494,32 @@ Written by `npm run settings:docs` from `packages/shared/src/settings-registry.t
 - **Password asked again:** never.
 - **Audit log:** `settings.requirement-types` for the whole factory, with the target `1 requirement type` or `2 requirement types` or `no requirement types` and the detail `{ types }`; `settings.overrides` for a project, with the level as its target and the change as its detail.
 - **Stored as:** `requirement-types`.
+
+### Discovery in other repos and work items
+
+`discovery`. Whether plan, implement and review may search and read other repos and work items with the reader credential (off by default). On, and with a reader credential stored, the plan, implement and review stages are given read-only tools that search code and work items across the organization, read a work item, list repos, and read a file or a folder at a branch, a tag or a commit. The factory makes those calls itself, as the reader identity, so the agent never has a credential, and Azure DevOps lets it read only what that identity may. Every answer is capped, marked as data and not instructions, and each call is in the job's transcript. Off, or with no reader credential, a stage reads only its own repo and what the work item links to.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** On or off: `true` or `false`; at a project or a repo also `"inherit"`.
+- **Default:** off.
+- **Dashboard:** "Discovery in other repos and work items", under What a stage reads.
+- **Admin command:** `factory discovery <on|off>` for the whole factory; `factory override <project> <repo|-> discovery <on|off|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** when the whole factory is switched on; at a project or a repo, any change, "inherit" included.
+- **Audit log:** `settings.discovery` for the whole factory, with the target `discovery on` or `discovery off` and the detail `{ enabled }`; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `discovery`.
+
+### Log lines discovery gives of a failed step
+
+`discoveryLogLines`. How many of the last lines of a failed step's log the discovery tools give, from 0 to 150 (30 by default). 0 gives the steps and their errors, and no log text. When a stage given the discovery tools reads a failed pipeline run, it is given each failed step's errors and this many of the last lines of its log, at most five steps. Pipeline logs can hold what a build printed, such as paths, versions and the output of tests, and what a stage reads is in its job's transcript, which everyone who may see the dashboard can read.
+
+- **Levels:** the whole factory, a project and a repo; the most specific level that sets it wins.
+- **Takes:** A whole number from 0 to 150; at a project or a repo also `"inherit"`.
+- **Default:** 30.
+- **Dashboard:** "Log lines discovery gives of a failed step", under What a stage reads.
+- **Admin command:** `factory discovery-log-lines <0-150>` for the whole factory; `factory override <project> <repo|-> discovery-log-lines <0-150|inherit>` for a project or a repo, or "- -" for the whole factory.
+- **Password asked again:** never.
+- **Audit log:** `settings.discovery-log-lines` for the whole factory, with the target `discovery log lines 30` or `discovery log lines 0` or `discovery log lines 150` and the detail `{ lines }`; `settings.overrides` for a project or a repo, with the level as its target and the change as its detail.
+- **Stored as:** `discovery-log-lines`.
 
 ### Paths the agent may not change
 

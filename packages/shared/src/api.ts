@@ -353,7 +353,36 @@ export interface CredentialsView {
   azureDevOpsInUse: string | null;
   /** What may be shown about the stored service principal; null when none is stored or it cannot be read. */
   servicePrincipal: ServicePrincipalView | null;
+  /** What may be shown about the stored reader credential; null when none is stored or it cannot be read. */
+  reader: ReaderView | null;
   factory: { running: boolean; reason: string | null };
+}
+
+/**
+ * What may be shown about the reader credential, the Azure DevOps identity discovery reads
+ * with: its kind, the service principal's IDs, and what the factory found it can do. Never a
+ * secret.
+ */
+export interface ReaderView {
+  kind: 'pat' | 'service-principal';
+  /** The service principal's IDs, as for the factory's own; null for a personal access token. */
+  servicePrincipal: ServicePrincipalView | null;
+  access: ReaderAccessView;
+}
+
+/**
+ * What the check of the reader's access found: `read-only` when it was not seen to write,
+ * `can-write` when it can (a warning: it is still used), `unknown` when the check could not
+ * tell, and `checking` while it runs.
+ */
+export interface ReaderAccessView {
+  state: 'checking' | 'read-only' | 'can-write' | 'unknown';
+  /** Whom Azure DevOps says the credential belongs to, as `name (sign-in)`; null until it has said. */
+  owner: string | null;
+  /** What was found, in a sentence or two. */
+  message: string;
+  /** When the check ended; null while it runs. */
+  checkedAt: number | null;
 }
 
 /**

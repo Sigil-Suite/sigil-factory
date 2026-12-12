@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query, type McpSdkServerConfigWithInstance, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { turnLimitSetting, type Stage } from '@sigil-factory/shared';
 import type { JobRepository } from '../db/jobs.js';
 import { messageOf } from '../errors.js';
@@ -8,7 +8,7 @@ import type { Logger } from '../logger.js';
 import type { Usage } from '../orchestrator/ports.js';
 import { keepStderrTail, lowersPriority, withStderrTail, type PriorityTools } from '../workspace/priority.js';
 import { lowPriorityClaudeProcess } from './claude-process.js';
-import { holdoutPathRules, protectedPathRules, referenceFolderRules } from './denied-paths.js';
+import { holdoutPathRules, protectedPathRules, readOnlyFolderRules, referenceFolderRules } from './denied-paths.js';
 import { buildAgentEnvironment, type ClaudeCredential, type JobVariables } from './environment.js';
 import { DEFAULT_MODEL } from './models.js';
 import { STAGE_POLICIES } from './policy.js';
@@ -33,6 +33,12 @@ export interface AgentRunRequest {
    * commands may read it and not write it (`sandboxRules`). None for a job with no workspace.
    */
   reference?: string;
+  /**
+   * The plugins the job's repo turns on, as the factory copied them (`plugins/fetcher.ts`): the
+   * job's plugins folder, which the agent's file tools and sandboxed commands may read and not
+   * change, and the folder of each plugin in it, which Claude Code loads. None without it.
+   */
+  plugins?: { folder: string; paths: readonly string[] };
   /** The hosts the agent's sandboxed commands may reach (the job's `allowedHosts`). */
   allowedHosts: readonly string[];
   /**
@@ -71,6 +77,12 @@ export interface AgentRunRequest {
   commandMinutes?: number;
   /** The repo's environment variables for its jobs and the job's places (`withJobVariables`), given to Claude Code and so to the commands it runs. */
   environment?: JobVariables;
+  /**
+   * The job's discovery tools (`discovery/tools.ts`, story 897): the factory's own MCP server, run
+   * in its process, and the permission rules that let the agent call its tools. The only MCP
+   * server the agent has: `strictMcpConfig` keeps every other out. None without discovery.
+   */
+  discovery?: { server: McpSdkServerConfigWithInstance; allowedTools: readonly string[] };
 }
 
 export type AgentRunResult = {
@@ -187,7 +199,7 @@ export class AgentRunner {
     let holdoutRules: string[];
     let referenceRules: string[];
     try {
-      settings = agentSettings(plan, { platform, service, job: { workspace: request.cwd, clone: request.clone, home: request.home, ...(request.reference ? { reference: request.reference } : {}) }, allowedHosts: request.allowedHosts, protectedPaths, holdoutFolders, cacheReads: request.cacheReads ?? [] }, credential.kind);
+      settings = agentSettings(plan, { platform, service, job: { workspace: request.cwd, clone: request.clone, home: request.home, ...(request.reference ? { reference: request.reference } : {}), ...(request.plugins ? { plugins: request.plugins.folder } : {}) }, allowedHosts: request.allowedHosts, protectedPaths, holdoutFolders, cacheReads: request.cacheReads ?? [] }, credential.kind);
       // How long a shell command may run, set in the layer above the repo's own settings, so the repo cannot change it.
       if (request.commandMinutes !== undefined) {
         settings = { ...settings, env: { ...settings.env, ...shellTimeEnvironment(shellTimeLimits(request.stage, request.commandMinutes)) } };
@@ -206,7 +218,10 @@ export class AgentRunner {
       return finish({ status: 'failed', error: messageOf(error), reason: 'holdout_unusable' });
     }
     try {
-      referenceRules = request.reference ? referenceFolderRules(request.reference, platform) : [];
+      referenceRules = [
+        ...(request.reference ? referenceFolderRules(request.reference, platform) : []),
+        ...(request.plugins ? readOnlyFolderRules(request.plugins.folder, platform, "The job's plugins folder") : []),
+      ];
     } catch (error) {
       // The folder is the factory's own, under the work folder, whose path the sandbox has already accepted.
       return finish({ status: 'failed', error: messageOf(error), reason: 'sandbox_unavailable' });
@@ -225,6 +240,8 @@ export class AgentRunner {
     let apiErrorKind: string | undefined;
     /** Set when Claude Code refused a command because the sandbox it requires stopped working; the run is stopped then. */
     let sandboxRefusal: string | null = null;
+    // The agent's Bash calls, by ID: only their results are read for what the sandbox said.
+    const commandCalls = new Set<string>();
     // Claude Code's error output: logged as it comes, and the end of it kept, for an exit the SDK reports without it.
     let stderrTail = '';
     const onStderr = (data: string) => {
@@ -240,7 +257,7 @@ export class AgentRunner {
           cwd: request.cwd,
           model: request.model ?? DEFAULT_MODEL,
           tools: policy.tools,
-          allowedTools: policy.allowedTools,
+          allowedTools: request.discovery ? [...policy.allowedTools, ...request.discovery.allowedTools] : policy.allowedTools,
           // A deny rule wins over every allow rule, the target repo's .claude/settings.json included.
           // The job's protected paths are added to the service's: neither may be written by the file tools.
           // Nor may any holdout folder be read or written, whatever the stage.
@@ -256,8 +273,13 @@ export class AgentRunner {
           thinking: AGENT_THINKING,
           // Load the target repo's CLAUDE.md, but not the settings of whoever runs the service.
           settingSources: ['project'],
-          // Ignore MCP servers declared by the target repo.
+          // Ignore MCP servers declared by the target repo, and by any plugin.
           strictMcpConfig: true,
+          // The factory's own read-only server, with the discovery tools, is the one MCP server a job may be given.
+          ...(request.discovery ? { mcpServers: { [request.discovery.server.name]: request.discovery.server } } : {}),
+          // The plugins the repo turns on, as the factory fetched them: no hooks, MCP servers, LSP servers or monitors are in the copies,
+          // and Claude Code is told not to look for MCP servers in them either.
+          ...(request.plugins && request.plugins.paths.length > 0 ? { plugins: request.plugins.paths.map((path) => ({ type: 'local' as const, path, skipMcpDiscovery: true })) } : {}),
           env: buildAgentEnvironment(this.env, credential, { ...(plan === 'sandboxed' ? { home: request.home } : {}), ...(request.environment ? { job: request.environment } : {}) }),
           abortController,
           stderr: onStderr,
@@ -278,11 +300,18 @@ export class AgentRunner {
                 tools: message.tools,
                 permissionMode: message.permissionMode,
                 claudeCodeVersion: message.claude_code_version,
+                // What Claude Code loaded: the plugins and skills the session has, and any plugin that did not load.
+                plugins: message.plugins?.map((plugin) => ({ name: plugin.name, path: plugin.path, ...(plugin.version ? { version: plugin.version } : {}) })) ?? [],
+                skills: message.skills ?? [],
+                ...(message.plugin_errors && message.plugin_errors.length > 0 ? { pluginErrors: message.plugin_errors.map((error) => ({ plugin: error.plugin, type: error.type, message: error.message })) } : {}),
               });
             }
             break;
           case 'assistant':
             apiErrorKind = message.error ?? apiErrorKind;
+            for (const id of commandCallIds(message.message.content)) {
+              commandCalls.add(id);
+            }
             await record('assistant', {
               // Thinking blocks keep their summary, not their signature (`transcriptContent`).
               content: transcriptContent(message.message.content),
@@ -293,13 +322,13 @@ export class AgentRunner {
           case 'user':
             // Tool results come back as user messages.
             await record('user', { content: message.message.content, parentToolUseId: message.parent_tool_use_id });
-            sandboxRefusal ??= plan === 'sandboxed' ? refusedBySandbox(message.message.content) : null;
+            sandboxRefusal ??= plan === 'sandboxed' ? refusedBySandbox(message.message.content, commandCalls) : null;
             if (sandboxRefusal) {
               abortController.abort();
             }
             if (plan === 'sandboxed') {
               // A host the sandbox refused a command is named in the stage's result, with the setting that lets it through.
-              const fresh = [...new Set(toolResultTexts(message.message.content).flatMap((text) => refusedHosts(text)))].filter((host) => !refused.includes(host));
+              const fresh = [...new Set(commandResultTexts(message.message.content, commandCalls).flatMap((text) => refusedHosts(text)))].filter((host) => !refused.includes(host));
               if (fresh.length > 0) {
                 refused.push(...fresh);
                 log.warn({ hosts: fresh }, "the sandbox refused the agent's commands these hosts");
@@ -402,21 +431,33 @@ async function recordSandbox(record: (type: string, payload: unknown) => Promise
   }
 }
 
-/** The text of each tool result in a user message's content, in order. */
-function toolResultTexts(content: unknown): string[] {
+/** The IDs of the agent's Bash calls in an assistant message's content: the only tools whose results are a command's output. */
+function commandCallIds(content: unknown): string[] {
   if (!Array.isArray(content)) {
     return [];
   }
-  return (content as { type?: unknown; content?: unknown }[])
-    .filter((block) => block?.type === 'tool_result')
+  return (content as { type?: unknown; name?: unknown; id?: unknown }[]).filter((block) => block?.type === 'tool_use' && block.name === 'Bash' && typeof block.id === 'string').map((block) => block.id as string);
+}
+
+/**
+ * The text of each tool result in a user message's content that answers one of `calls`, in
+ * order. Only a command's output is read for what the sandbox said: another tool's result, such
+ * as a discovery tool's answer, holds other people's text, which could say anything.
+ */
+function commandResultTexts(content: unknown, calls: ReadonlySet<string>): string[] {
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  return (content as { type?: unknown; content?: unknown; tool_use_id?: unknown }[])
+    .filter((block) => block?.type === 'tool_result' && typeof block.tool_use_id === 'string' && calls.has(block.tool_use_id))
     .map((block) =>
       typeof block.content === 'string' ? block.content : Array.isArray(block.content) ? (block.content as { text?: unknown }[]).map((part) => (typeof part?.text === 'string' ? part.text : '')).join('\n') : '',
     );
 }
 
-/** The reason in the first tool result Claude Code refused because the sandbox it requires stopped working, or null. */
-function refusedBySandbox(content: unknown): string | null {
-  for (const text of toolResultTexts(content)) {
+/** The reason in the first command's result Claude Code refused because the sandbox it requires stopped working, or null. */
+function refusedBySandbox(content: unknown, calls: ReadonlySet<string>): string | null {
+  for (const text of commandResultTexts(content, calls)) {
     const refused = sandboxRefusedCommand(text);
     if (refused) {
       return refused;

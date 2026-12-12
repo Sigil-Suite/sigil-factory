@@ -106,6 +106,38 @@ npm run factory -- delete-credential azure-devops-service-principal
   service principal as `tenant …, client …, client secret ending in WXYZ, expires …` or
   `… certificate <thumbprint> (CN=…), expires …`. Never a secret or a key.
 
+### The reader credential
+
+Discovery reads other repos, work items, wikis and pipeline runs with a second Azure DevOps
+identity, the reader: a personal access token with only Code (Read), Work Items (Read), Wiki
+(Read) and Build (Read), or a service principal in the Readers group of the projects it may
+read. It is never used for anything else and
+never given to an agent. How to make one, and what discovery then does, is in
+[Setting up discovery](using-the-factory.md#setting-up-discovery).
+
+```sh
+# A token, asked for at the hidden prompt, with the day it expires for the warning:
+npm run factory -- set-reader pat --expires 2027-03-01
+# A service principal, with the options of set-service-principal:
+npm run factory -- set-reader service-principal <tenant-id> <client-id> secret --expires 2027-06-30
+npm run factory -- set-reader service-principal <tenant-id> <client-id> certificate --key-file app.key --cert-file app.crt
+
+npm run factory -- delete-credential azure-devops-reader
+```
+
+- The reader is one credential, `azure-devops-reader`, whichever kind it is: storing a
+  service principal replaces a token and the other way round. `set-credential
+  azure-devops-reader` is refused and points to `set-reader`.
+- Once stored, the command checks whether the reader can write and prints what it found: a
+  token whose scopes let it change work items, code, pull request comments, wikis or builds,
+  or a service principal with a write permission of Git repositories, area nodes or the
+  project itself on any project it can see, is stored all the same, with a warning. One with
+  none of these is said to have no write access found, and what is not checked is named. The check
+  needs the organization URL; without one it says it could not tell. The running service
+  checks it again when the Credentials screen next loads, and logs what it found.
+- `status` shows it as `a personal access token ending in WXYZ, expires …` or `a service
+  principal: tenant …, client …, …`. Never the token or a secret.
+
 `status` has an `Automatic address:` line beside `Automatic review:`, saying whether a
 reviewer's "Waiting for author" vote on a pull request the factory opened starts an address
 job. `auto-address <on|off>` sets it for the whole factory, and
@@ -787,6 +819,13 @@ Setup
   set-service-principal <tenant-id> <client-id> certificate [--key-file <path> --cert-file <path>]
                                       The same with a certificate: its PEM private key and PEM certificate, read from
                                       the two files or pasted at the prompt. Stored encrypted; the files may then go
+  set-reader pat [--expires YYYY-MM-DD]
+                                      Store the reader discovery reads with: a personal access token with Code
+                                      (Read), Work Items (Read), Wiki (Read) and Build (Read), read from the terminal or
+                                      standard input. Its access is checked, with a warning if it can write
+  set-reader service-principal <tenant-id> <client-id> secret|certificate [...]
+                                      The same as a service principal, with the options of set-service-principal.
+                                      It replaces a reader token; delete-credential azure-devops-reader removes it
   set-credential <name>               Store a credential; the value is read from the terminal or standard input.
                                       Storing a Claude credential fetches the list of Claude models with it
   delete-credential <name>

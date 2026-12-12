@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { AUDIT_ACTIONS } from '@sigil-factory/shared';
 import { ago, auditRunId, count, describeAudit, duration, errorParts, expiry, isAuditAction, jobStatusLabel, jobStatusTone, money, plural, shortId, stageLabel, startedBy, waitingJobsNote, waitingText, when } from './format.js';
 import { qrMatrix, qrPath } from './qr.js';
-import { exitCodeOf, toTranscript } from './transcript.js';
+import { exitCodeOf, pluginsNotLoaded, toTranscript } from './transcript.js';
 
 describe('formatting', () => {
   it('formats money, counts and durations', () => {
@@ -402,6 +402,108 @@ describe('toTranscript', () => {
       ['Warm cache', '', "Given the repo's warm cache d5ba549fe48b; its copies took 312.0 s, byte by byte, as the work folder's file system cannot clone files."],
     ]);
     expect(toTranscript([event(4, 'warm-cache', { key: null })])[0]!.text).toBe('Started cold: no cache.');
+  });
+
+  it("says which plugins of its repo's settings a job was given, from where and without what, and which it was not, with why (story 848)", () => {
+    const commit = 'a'.repeat(40);
+    const entries = toTranscript([
+      event(1, 'plugins', { loaded: [{ plugin: 'lint@tools', from: 'https://github.com/contoso/tools.git', commit, path: 'plugins/lint', leftOut: ['hooks', 'MCP servers'] }, { plugin: 'deploy@tools', from: 'https://github.com/contoso/deploy.git', commit }], notLoaded: [] }),
+      event(2, 'plugins', { loaded: [{ plugin: 'lint@tools', from: 'https://github.com/contoso/tools.git', commit }], notLoaded: [{ plugin: 'deploy@inhouse', code: 'clone-failed', reason: 'it could not be cloned' }, 'junk'] }),
+      event(3, 'plugins', { loaded: [], notLoaded: [], problem: "the repo's .claude/settings.json is not valid JSON, so no plugin was read from it" }),
+      // An event with nothing readable in it.
+      event(4, 'plugins', { loaded: [{}], notLoaded: [{}] }),
+      event(5, 'plugins', null),
+    ]);
+
+    expect(entries.map((entry) => [entry.title, entry.tone, entry.text])).toEqual([
+      ['Plugins', '', 'Given lint@tools, from https://github.com/contoso/tools.git, plugins/lint at aaaaaaaaaaaa, without its hooks, MCP servers.\nGiven deploy@tools, from https://github.com/contoso/deploy.git at aaaaaaaaaaaa.'],
+      ['Plugins not loaded', 'bad', 'Not given deploy@inhouse: it could not be cloned.\nGiven lint@tools, from https://github.com/contoso/tools.git at aaaaaaaaaaaa.'],
+      ['Plugins not loaded', 'bad', "The repo's .claude/settings.json is not valid JSON, so no plugin was read from it."],
+      ['Plugins not loaded', 'bad', 'Not given a plugin: no reason was given.\nGiven a plugin, from an unknown repo.'],
+      ['Plugins', '', 'No plugin was declared.'],
+    ]);
+  });
+
+  it('says which discovery tool the agent called, with what, what became of it and how much it was given (story 897)', () => {
+    const entries = toTranscript([
+      event(1, 'discovery', { tool: 'read_file', arguments: { repo: 'Contoso Docs', path: 'docs/a.md', from_line: 40 }, outcome: 'answered', characters: 16000, cut: true }),
+      event(2, 'discovery', { tool: 'search_code', arguments: { query: 'widget' }, outcome: 'not-found', characters: 1, cut: false }),
+      event(3, 'discovery', { tool: 'list_repos', arguments: { project: 'Contoso Labs', token: 'x' }, outcome: 'invalid', characters: 0, cut: false }),
+      event(4, 'discovery', { tool: 'get_work_item', arguments: { id: 7 }, outcome: 'timed-out', characters: 0, cut: false }),
+      event(5, 'discovery', { tool: 'list_repos', arguments: {}, outcome: 'refused', characters: 0, cut: false }),
+      event(6, 'discovery', { tool: 'list_repos', arguments: {}, outcome: 'failed', characters: 0, cut: false }),
+      event(7, 'discovery', { tool: 'list_repos', arguments: {}, outcome: 'limit', characters: 0, cut: false }),
+      // An event from a later factory, or with nothing readable in it.
+      event(8, 'discovery', { tool: 'list_wikis', arguments: ['x'], outcome: 'deferred' }),
+      event(9, 'discovery', null),
+    ]);
+
+    expect(entries.map((entry) => [entry.kind, entry.title, entry.tone, entry.text])).toEqual([
+      ['System', 'Discovery: read_file', '', 'Answered: 16,000 characters given, cut to the limits.\nArguments: repo "Contoso Docs", path "docs/a.md", from_line 40.'],
+      ['System', 'Discovery: search_code', '', 'Nothing was there: 1 character given.\nArguments: query "widget".'],
+      ['System', 'Discovery: list_repos', 'bad', 'Not called, as its arguments were not taken: 0 characters given.\nArguments: project "Contoso Labs", token "x".'],
+      ['System', 'Discovery: get_work_item', 'bad', 'Given up, as Azure DevOps took too long: 0 characters given.\nArguments: id 7.'],
+      ['System', 'Discovery: list_repos', '', 'Refused by Azure DevOps: 0 characters given.\nArguments: none.'],
+      ['System', 'Discovery: list_repos', 'bad', 'Azure DevOps did not answer: 0 characters given.\nArguments: none.'],
+      ['System', 'Discovery: list_repos', '', "Not called, as the job's discovery limit was reached: 0 characters given.\nArguments: none."],
+      ['System', 'Discovery: list_wikis', '', 'Ended as deferred: 0 characters given.\nArguments: none.'],
+      ['System', 'Discovery: a tool', '', 'Ended as unknown: 0 characters given.\nArguments: none.'],
+    ]);
+  });
+
+  it("tells a search the factory asked nothing for apart from Azure DevOps's refusal", () => {
+    const [entry] = toTranscript([event(1, 'discovery', { tool: 'search_code', arguments: { query: 'widget' }, outcome: 'no-search', characters: 0, cut: false })]);
+
+    expect([entry!.tone, entry!.text]).toEqual(['', "Not searched, as the factory knows no address of the organization's search service: 0 characters given.\nArguments: query \"widget\"."]);
+  });
+
+  it("shows at most eight of a discovery call's arguments, each cut short, however many a record holds", () => {
+    const many = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`field${index}`, index === 0 ? 'v'.repeat(5_000) : index]));
+    const [entry] = toTranscript([event(1, 'discovery', { tool: 'list_repos', arguments: many, outcome: 'invalid', characters: 0, cut: false })]);
+    const shown = entry!.text!.split('\n')[1]!;
+
+    expect(shown).toBe(`Arguments: field0 "${'v'.repeat(298)}…, field1 1, field2 2, field3 3, field4 4, field5 5, field6 6, field7 7, and 2 more.`);
+  });
+
+  it('names the plugins Claude Code loaded where the job started, and nothing more when it loaded none', () => {
+    expect(toTranscript([event(1, 'init', { model: 'claude-opus-5-5', tools: ['Read'], plugins: [{ name: 'lint', path: '/w/plugins/j/lint' }, {}] })])[0]!.text).toBe('Model claude-opus-5-5. Tools: Read. Plugins: lint, unnamed.');
+    expect(toTranscript([event(1, 'init', { model: 'claude-opus-5-5', tools: ['Read'], plugins: [] })])[0]!.text).toBe('Model claude-opus-5-5. Tools: Read.');
+  });
+
+  it('says where the job started which plugins Claude Code could not load, and why, marked as a warning', () => {
+    const [entry] = toTranscript([
+      event(1, 'init', { model: 'claude-opus-5-5', tools: ['Read'], plugins: [{ name: 'lint' }], pluginErrors: [{ plugin: 'deploy', type: 'manifest-validation-error', message: 'bad manifest' }, { plugin: 'docs', type: 'path-not-found' }, {}] }),
+    ]);
+
+    expect([entry!.tone, entry!.text]).toEqual(['bad', 'Model claude-opus-5-5. Tools: Read. Plugins: lint. Plugins Claude Code could not load: deploy (bad manifest), docs (path-not-found), a plugin (no reason was given).']);
+    expect(pluginsNotLoaded([event(1, 'init', { pluginErrors: [{ plugin: 'deploy', message: 'bad manifest' }] })])).toBe(true);
+    expect(pluginsNotLoaded([event(1, 'init', { pluginErrors: [] })])).toBe(false);
+  });
+
+  it("marks a job whose plugins event says a plugin was not given, or its settings could not be read, and no other", () => {
+    expect(pluginsNotLoaded([event(1, 'plugins', { loaded: [], notLoaded: [{ plugin: 'x@y', reason: 'gone' }] })])).toBe(true);
+    expect(pluginsNotLoaded([event(1, 'plugins', { loaded: [], notLoaded: [], problem: 'not JSON' })])).toBe(true);
+    expect(pluginsNotLoaded([event(1, 'plugins', { loaded: [{ plugin: 'x@y' }], notLoaded: [] }), event(2, 'plugins', null), event(3, 'warm-cache', { notLoaded: [{}] })])).toBe(false);
+  });
+
+  it("says what of the plan's sources an event that names none, or gives no reasons, comes to (story 898)", () => {
+    const entries = toTranscript([
+      event(1, 'sources', { stage: 'plan', pinned: [], notPinned: [] }),
+      event(2, 'sources', { stage: 'plan', notPinned: [{ line: 'x' }] }),
+      event(3, 'sources', { stage: 'implement' }),
+      event(4, 'sources', { stage: 'review', skipped: [{ source: 'y', reason: 'something new' }, { source: 'z', reason: 'subfolder' }] }),
+      event(5, 'sources', { stage: 'implement', skipped: [{ source: '/big', reason: 'not-listed', detail: 'and 3 more files and 0 subfolders not copied' }] }),
+      event(6, 'sources', { stage: 'review', pinned: [], files: [], skipped: [{ source: 'the copies', reason: 'unrecorded' }] }),
+    ]);
+
+    expect(entries.map((entry) => [entry.tone, entry.title, entry.text])).toEqual([
+      ['', 'Sources pinned', 'No source was named.'],
+      ['bad', 'Sources not all pinned', 'Not pinned: x: no reason was given.'],
+      ['', "The plan's sources", 'No source was copied.'],
+      ['bad', 'Sources not all copied', 'Not copied: y: no reason was given.\nNot copied: z: a subfolder, which is a source of its own.'],
+      ['bad', 'Sources not all copied', 'Not copied: /big: not listed one by one (and 3 more files and 0 subfolders not copied).'],
+      ['bad', 'Sources not all copied', 'Not copied: the copies: no record of what implement was given.'],
+    ]);
   });
 
   it("says which branch a job worked from when it was its Feature's branch, not the default branch, and whether the job created it", () => {

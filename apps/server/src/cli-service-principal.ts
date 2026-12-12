@@ -5,6 +5,8 @@ import type { AdoCredentialChoice } from '@sigil-factory/shared';
 import { endOfDay } from './api/validation.js';
 import { UsageError } from './cli-settings.js';
 import { isAdoCredentialChoice } from './credentials/choices.js';
+import { readerShown } from './credentials/reader.js';
+import type { ReaderAccess } from './credentials/reader-access.js';
 import { servicePrincipalView } from './credentials/service-principal.js';
 import { CREDENTIAL_NAMES, type CredentialInfo } from './credentials/store.js';
 
@@ -152,6 +154,70 @@ export function describeServicePrincipal(info: Pick<CredentialInfo, 'details' | 
   return `tenant ${view.tenantId}, client ${view.clientId}, ${proof}`;
 }
 
+export const SET_READER_USAGE =
+  'Usage: factory set-reader pat [--expires YYYY-MM-DD]\n' +
+  '       factory set-reader service-principal <tenant-id> <client-id> secret [--expires YYYY-MM-DD]\n' +
+  '       factory set-reader service-principal <tenant-id> <client-id> certificate [--key-file <path> --cert-file <path>]';
+
+/** What `set-reader` was asked to do. The token, a secret, a key or a certificate is never among its arguments. */
+export type ReaderCommand = { kind: 'pat'; expiresAt: number | null } | ({ kind: 'service-principal' } & ServicePrincipalCommand);
+
+/** Reads the arguments of `set-reader`, or throws a `UsageError` that shows its usage. */
+export function parseReaderCommand(args: string[]): ReaderCommand {
+  const [kind, ...rest] = args;
+  if (kind === 'pat') {
+    const [option, value, ...more] = rest;
+    if (option === undefined) {
+      return { kind, expiresAt: null };
+    }
+    if (option !== '--expires' || more.length > 0) {
+      throw new UsageError(`set-reader pat takes only --expires. The token itself is never an argument: it is asked for.\n${SET_READER_USAGE}`);
+    }
+    const expiresAt = endOfDay(value ?? '');
+    if (expiresAt === undefined) {
+      throw new UsageError(`Give the day the token expires as YYYY-MM-DD.\n${SET_READER_USAGE}`);
+    }
+    return { kind, expiresAt };
+  }
+  if (kind === 'service-principal') {
+    try {
+      return { kind, ...parseServicePrincipalCommand(rest) };
+    } catch (error) {
+      // The same arguments as set-service-principal's, said as this command's.
+      throw error instanceof UsageError ? new UsageError(error.message.replace(SET_SERVICE_PRINCIPAL_USAGE, SET_READER_USAGE).replace(/of set-service-principal /g, 'of set-reader service-principal ')) : error;
+    }
+  }
+  throw new UsageError(SET_READER_USAGE);
+}
+
+/** The safe description of the stored reader: its kind, and the hint of its token or the service principal's description. */
+export function describeReader(info: Pick<CredentialInfo, 'details' | 'hint' | 'expiresAt'>): string {
+  const shown = readerShown(info.details);
+  if (!shown) {
+    return 'its details cannot be read; store it again';
+  }
+  if (shown.kind === 'service-principal') {
+    return `a service principal: ${describeServicePrincipal(info)}`;
+  }
+  return `a personal access token ${info.hint ? `ending in ${info.hint}` : '(too short to hint at)'}, ${info.expiresAt === null ? 'no expiry day recorded' : `expires ${day(info.expiresAt)}`}`;
+}
+
+/** What `set-reader` says once it is stored. */
+export const readerStoredSaid = (info: Pick<CredentialInfo, 'details' | 'hint' | 'expiresAt'>) =>
+  `Stored the reader credential discovery reads with: ${describeReader(info)}. It is never given to an agent, and is used from the next request.`;
+
+/** What `set-reader` says of the check of its access: a warning when it can write, which does not undo storing it. */
+export function readerAccessSaid(access: ReaderAccess | null): string {
+  if (!access) {
+    return 'Its access was not checked: no reader is stored.';
+  }
+  const owner = access.owner ? ` Azure DevOps says it belongs to ${access.owner}.` : '';
+  if (access.state === 'can-write') {
+    return `Warning: it can write. ${access.message}${owner}`;
+  }
+  return `${access.message}${owner}`;
+}
+
 /** The line `status` prints for one stored credential. Never a value: a hint, or the service principal's safe description. */
 export function credentialStatusLine(info: CredentialInfo): string {
   if (!info.readable) {
@@ -159,6 +225,9 @@ export function credentialStatusLine(info: CredentialInfo): string {
   }
   if (info.name === CREDENTIAL_NAMES.azureDevOpsServicePrincipal) {
     return `  ${info.name}: ${describeServicePrincipal(info)}`;
+  }
+  if (info.name === CREDENTIAL_NAMES.azureDevOpsReader) {
+    return `  ${info.name}: ${describeReader(info)}`;
   }
   return `  ${info.name}: ends in ${info.hint || '(hidden)'}`;
 }

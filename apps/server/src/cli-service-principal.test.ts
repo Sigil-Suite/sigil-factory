@@ -8,9 +8,13 @@ import {
   describeServicePrincipal,
   keyFileModeProblem,
   parseAdoChoice,
+  parseReaderCommand,
   parseServicePrincipalCommand,
   pemFileUnreadableSaid,
   pemPasteComplete,
+  readerAccessSaid,
+  readerStoredSaid,
+  SET_READER_USAGE,
   SET_SERVICE_PRINCIPAL_USAGE,
   servicePrincipalStoredSaid,
   USE_AZURE_DEVOPS_USAGE,
@@ -160,5 +164,53 @@ describe('status', () => {
   it('says which Azure DevOps credential is in use, and when it is not stored', () => {
     expect(adoChoiceStatusLine('pat', true)).toBe('Azure DevOps uses: the personal access token');
     expect(adoChoiceStatusLine('service-principal', false)).toBe('Azure DevOps uses: the service principal (not stored: the factory cannot reach Azure DevOps)');
+  });
+
+  it('shows the reader by its kind and what is safe of it', () => {
+    expect(credentialStatusLine(info({ name: 'azure-devops-reader', details: { kind: 'pat' }, expiresAt: DAY_2027 }))).toBe('  azure-devops-reader: a personal access token ending in WXYZ, expires 2027-03-01');
+    expect(credentialStatusLine(info({ name: 'azure-devops-reader', details: { kind: 'service-principal', ...SECRET_DETAILS } }))).toBe(
+      `  azure-devops-reader: a service principal: tenant ${TENANT}, client ${CLIENT}, client secret ending in WXYZ, no expiry day recorded`,
+    );
+    expect(credentialStatusLine(info({ name: 'azure-devops-reader', details: null }))).toBe('  azure-devops-reader: its details cannot be read; store it again');
+  });
+});
+
+describe('set-reader', () => {
+  it('takes a token, with the day it expires if given, but never the token itself', () => {
+    expect(parseReaderCommand(['pat'])).toEqual({ kind: 'pat', expiresAt: null });
+    expect(parseReaderCommand(['pat', '--expires', '2027-03-01'])).toEqual({ kind: 'pat', expiresAt: DAY_2027 });
+    expect(usage(() => parseReaderCommand(['pat', 'reader-pat-0123456789abcdef']))).toMatch(/^set-reader pat takes only --expires\. The token itself is never an argument/);
+    expect(usage(() => parseReaderCommand(['pat', '--expires', 'soon']))).toContain('Give the day the token expires as YYYY-MM-DD.');
+    expect(usage(() => parseReaderCommand(['pat', '--expires', '2027-03-01', 'more']))).toContain('takes only --expires');
+  });
+
+  it("takes a service principal as set-service-principal does, saying a problem as this command's", () => {
+    expect(parseReaderCommand(['service-principal', TENANT, CLIENT, 'secret', '--expires', '2027-03-01'])).toEqual({ kind: 'service-principal', tenantId: TENANT, clientId: CLIENT, method: 'secret', secretExpiresAt: DAY_2027 });
+    expect(parseReaderCommand(['service-principal', TENANT, CLIENT, 'certificate'])).toEqual({ kind: 'service-principal', tenantId: TENANT, clientId: CLIENT, method: 'certificate', keyFile: null, certFile: null });
+    const refused = usage(() => parseReaderCommand(['service-principal', TENANT, CLIENT, 'secret', '--secret', 'x']));
+    expect(refused).toContain('"--secret" is not an option of set-reader service-principal secret.');
+    expect(refused).toContain(SET_READER_USAGE);
+    expect(refused).not.toContain(SET_SERVICE_PRINCIPAL_USAGE);
+  });
+
+  it('shows its usage for anything else', () => {
+    for (const args of [[], ['token'], ['service']]) {
+      expect(usage(() => parseReaderCommand(args))).toBe(SET_READER_USAGE);
+    }
+  });
+
+  it('says once it is stored what it is and what its check found, warning of one that can write', () => {
+    expect(readerStoredSaid(info({ details: { kind: 'pat' } }))).toBe(
+      'Stored the reader credential discovery reads with: a personal access token ending in WXYZ, no expiry day recorded. It is never given to an agent, and is used from the next request.',
+    );
+    const at = 0;
+    expect(readerAccessSaid({ state: 'can-write', owner: 'Reader (reader@example.com)', message: 'The token can write: its scopes let it change code.', checkedAt: at })).toBe(
+      'Warning: it can write. The token can write: its scopes let it change code. Azure DevOps says it belongs to Reader (reader@example.com).',
+    );
+    expect(readerAccessSaid({ state: 'read-only', owner: null, message: 'No write access found: Azure DevOps refused a change of each for want of a scope.', checkedAt: at })).toBe('No write access found: Azure DevOps refused a change of each for want of a scope.');
+    expect(readerAccessSaid({ state: 'unknown', owner: null, message: 'Whether it can write could not be told: no Azure DevOps organization URL is set.', checkedAt: at })).toBe(
+      'Whether it can write could not be told: no Azure DevOps organization URL is set.',
+    );
+    expect(readerAccessSaid(null)).toBe('Its access was not checked: no reader is stored.');
   });
 });

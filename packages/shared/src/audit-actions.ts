@@ -95,6 +95,8 @@ export const AUDIT_ACTIONS = [
   'settings.plan-fallback-to-task',
   'settings.related-work-items',
   'settings.requirement-types',
+  'settings.discovery',
+  'settings.discovery-log-lines',
   'settings.auto-review',
   'settings.review-post-severity',
   'settings.pipeline-wait-minutes',

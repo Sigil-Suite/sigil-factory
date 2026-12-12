@@ -92,6 +92,119 @@ const isThinking = (block: Block) => block.type === 'thinking' || block.type ===
 /** True when the job's events say its agent ran its commands without a sandbox. */
 export const ranUnsandboxed = (events: JobEventView[]) => events.some((event) => event.type === 'sandbox' && (event.payload as { sandboxed?: unknown } | null)?.sandboxed === false);
 
+/** The texts of a list in an event's payload, leaving out anything that is not one. */
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
+
+/** The entries of a list of objects in an event's payload. */
+const records = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((each): each is Record<string, unknown> => typeof each === 'object' && each !== null) : []);
+
+/** Whether a `plugins` event says the job was not given a plugin its repo's settings turn on, or could not read them at all. */
+const pluginsMissing = (payload: Record<string, unknown>) => records(payload.notLoaded).length > 0 || typeof payload.problem === 'string';
+
+/** The plugins Claude Code could not load, as the `init` event lists them: each with why. */
+const pluginErrors = (payload: Record<string, unknown>) => records(payload.pluginErrors).map((each) => `${String(each.plugin ?? 'a plugin')} (${String(each.message ?? each.type ?? 'no reason was given')})`);
+
+/**
+ * True when the job's events say a plugin its repo's settings turn on was not given to it, or one
+ * it was given did not load in Claude Code (story 848).
+ */
+export const pluginsNotLoaded = (events: JobEventView[]) =>
+  events.some((event) => {
+    const payload = (event.payload ?? {}) as Record<string, unknown>;
+    return (event.type === 'plugins' && pluginsMissing(payload)) || (event.type === 'init' && pluginErrors(payload).length > 0);
+  });
+
+/**
+ * The line of a `plugins` event: each plugin the repo's settings turn on that the job was given,
+ * from where, at which commit and without what, and each it was not, with why.
+ */
+function pluginsEntry(base: Pick<TranscriptEntry, 'createdAt' | 'key'>, payload: Record<string, unknown>): TranscriptEntry {
+  const loaded = records(payload.loaded).map((each) => {
+    const leftOut = texts(each.leftOut);
+    const commit = typeof each.commit === 'string' ? ` at ${each.commit.slice(0, 12)}` : '';
+    const folder = typeof each.path === 'string' ? `, ${each.path}` : '';
+    return `Given ${String(each.plugin ?? 'a plugin')}, from ${String(each.from ?? 'an unknown repo')}${folder}${commit}${leftOut.length > 0 ? `, without its ${leftOut.join(', ')}` : ''}.`;
+  });
+  const missing = records(payload.notLoaded).map((each) => `Not given ${String(each.plugin ?? 'a plugin')}: ${String(each.reason ?? 'no reason was given')}.`);
+  const lines = [...(typeof payload.problem === 'string' ? [`${payload.problem.charAt(0).toUpperCase()}${payload.problem.slice(1)}.`] : []), ...missing, ...loaded];
+  const warn = pluginsMissing(payload);
+  return { ...base, kind: 'System', tone: warn ? 'bad' : '', title: warn ? 'Plugins not loaded' : 'Plugins', text: lines.join('\n') || 'No plugin was declared.' };
+}
+
+/** What became of a discovery tool's call, as its `discovery` event says (story 897). */
+const DISCOVERY_OUTCOMES: Record<string, string> = {
+  answered: 'Answered',
+  'not-found': 'Nothing was there',
+  refused: 'Refused by Azure DevOps',
+  'no-search': "Not searched, as the factory knows no address of the organization's search service",
+  failed: 'Azure DevOps did not answer',
+  'timed-out': 'Given up, as Azure DevOps took too long',
+  invalid: 'Not called, as its arguments were not taken',
+  limit: "Not called, as the job's discovery limit was reached",
+};
+
+/** The outcomes that say a call did not work, for the factory or the agent, rather than what Azure DevOps holds. */
+const DISCOVERY_FAILED = new Set(['failed', 'timed-out', 'invalid']);
+
+/** How many of a discovery call's arguments are shown, and how long each may be: the agent wrote them, and a record from before the factory cut them may hold any amount. */
+const SHOWN_ARGUMENTS = 8;
+const SHOWN_ARGUMENT_CHARS = 300;
+
+/** A discovery call's argument as shown: its name and its value as JSON, each cut short. */
+const shownArgument = ([name, value]: [string, unknown]) => {
+  const json = JSON.stringify(value) ?? String(value);
+  const cut = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
+  return `${cut(name, 64)} ${cut(json, SHOWN_ARGUMENT_CHARS)}`;
+};
+
+/**
+ * The line of a `discovery` event: which discovery tool the agent called and with what, what
+ * became of the call, and how many characters of what Azure DevOps gave it was given (story 897).
+ */
+function discoveryEntry(base: Pick<TranscriptEntry, 'createdAt' | 'key'>, payload: Record<string, unknown>): TranscriptEntry {
+  const outcome = typeof payload.outcome === 'string' ? payload.outcome : 'unknown';
+  const args = typeof payload.arguments === 'object' && payload.arguments !== null && !Array.isArray(payload.arguments) ? Object.entries(payload.arguments) : [];
+  const characters = typeof payload.characters === 'number' ? payload.characters : 0;
+  const more = args.length - SHOWN_ARGUMENTS;
+  const lines = [
+    `${DISCOVERY_OUTCOMES[outcome] ?? `Ended as ${outcome}`}: ${characters.toLocaleString('en-US')} ${characters === 1 ? 'character' : 'characters'} given${payload.cut === true ? ', cut to the limits' : ''}.`,
+    `Arguments: ${[...args.slice(0, SHOWN_ARGUMENTS).map(shownArgument), ...(more > 0 ? [`and ${more} more`] : [])].join(', ') || 'none'}.`,
+  ];
+  return { ...base, kind: 'System', tone: DISCOVERY_FAILED.has(outcome) ? 'bad' : '', title: `Discovery: ${String(payload.tool ?? 'a tool')}`, text: lines.join('\n') };
+}
+
+/** Why one of the plan's sources was not copied for a job, by the reason its `sources` event gives. */
+const SOURCE_NOT_COPIED: Record<string, string> = {
+  'not-pinned': 'not pinned',
+  'no-credential': 'no reader credential is stored',
+  'not-text': 'not text',
+  subfolder: 'a subfolder, which is a source of its own',
+  size: 'larger than a reference file may be',
+  total: "more than the job's reference files had room left for",
+  count: 'the job had as many reference files as it may',
+  'not-found': 'not there at that commit or revision',
+  'no-permission': 'the reader identity may not read it',
+  failed: 'it could not be read',
+  'not-listed': 'not listed one by one',
+  'not-recorded': "not among those the plan job pinned, as the factory's record holds them",
+  unrecorded: 'no record of what implement was given',
+};
+
+/**
+ * The line of a `sources` event (story 898): for a plan, each source it pinned and each it could
+ * not, with why; for implement and review, each copy of them the job was given and each not copied.
+ */
+function sourcesEntry(base: Pick<TranscriptEntry, 'createdAt' | 'key'>, payload: Record<string, unknown>): TranscriptEntry {
+  const pinned = texts(payload.pinned);
+  if (payload.stage === 'plan') {
+    const notPinned = records(payload.notPinned).map((each) => `Not pinned: ${String(each.line ?? '')}: ${String(each.why ?? 'no reason was given')}.`);
+    return { ...base, kind: 'System', tone: notPinned.length > 0 ? 'bad' : '', title: notPinned.length > 0 ? 'Sources not all pinned' : 'Sources pinned', text: [...pinned.map((line) => `Pinned ${line}`), ...notPinned].join('\n') || 'No source was named.' };
+  }
+  const files = records(payload.files).map((each) => `Copied ${String(each.path ?? '')}, ${String(each.source ?? '')}.`);
+  const skipped = records(payload.skipped).map((each) => `Not copied: ${String(each.source ?? '')}: ${SOURCE_NOT_COPIED[String(each.reason)] ?? 'no reason was given'}${typeof each.detail === 'string' ? ` (${each.detail})` : ''}.`);
+  return { ...base, kind: 'System', tone: skipped.length > 0 ? 'bad' : '', title: skipped.length > 0 ? 'Sources not all copied' : "The plan's sources", text: [...skipped, ...files].join('\n') || 'No source was copied.' };
+}
+
 /** The line of a `sandbox` event: where the agent's shell commands ran, and what they could reach. */
 function sandboxEntry(base: { key: string; createdAt: number }, payload: Record<string, unknown>): TranscriptEntry {
   if (payload.sandboxed === false) {
@@ -163,7 +276,11 @@ export function toTranscript(events: JobEventView[]): TranscriptEntry[] {
     const key = (index: number) => `${event.seq}-${index}`;
 
     if (event.type === 'init') {
-      entries.push({ ...base, key: key(0), kind: 'System', tone: '', title: 'Job started', text: `Model ${String(payload.model ?? 'unknown')}. Tools: ${(Array.isArray(payload.tools) ? payload.tools : []).join(', ') || 'none'}.` });
+      const plugins = records(payload.plugins).map((each) => String(each.name ?? 'unnamed'));
+      const pluginText = plugins.length > 0 ? ` Plugins: ${plugins.join(', ')}.` : '';
+      const errors = pluginErrors(payload);
+      const errorText = errors.length > 0 ? ` Plugins Claude Code could not load: ${errors.join(', ')}.` : '';
+      entries.push({ ...base, key: key(0), kind: 'System', tone: errors.length > 0 ? 'bad' : '', title: 'Job started', text: `Model ${String(payload.model ?? 'unknown')}. Tools: ${(Array.isArray(payload.tools) ? payload.tools : []).join(', ') || 'none'}.${pluginText}${errorText}` });
     } else if (event.type === 'assistant') {
       const blocks = asBlocks(payload.content);
       if (!counted && (blocks.length === 0 || !blocks.every(isThinking))) {
@@ -215,6 +332,15 @@ export function toTranscript(events: JobEventView[]): TranscriptEntry[] {
     } else if (event.type === 'target-branch') {
       // Written once the workspace is prepared, for a job that worked from its Feature's branch in place of the default branch.
       entries.push(featureBranchEntry({ ...base, key: key(0) }, payload));
+    } else if (event.type === 'plugins') {
+      // Written before the agent starts, for a job whose repo's settings turn plugins on (story 848).
+      entries.push(pluginsEntry({ ...base, key: key(0) }, payload));
+    } else if (event.type === 'discovery') {
+      // Written by the discovery tools for each call the agent made of them (story 897).
+      entries.push(discoveryEntry({ ...base, key: key(0) }, payload));
+    } else if (event.type === 'sources') {
+      // Written once a plan's sources are pinned, and before implement or review starts with copies of them (story 898).
+      entries.push(sourcesEntry({ ...base, key: key(0) }, payload));
     } else if (event.type === 'interrupted') {
       // Written when the factory found the job running after a crash or a kill, and started it again.
       entries.push({ ...base, key: key(0), kind: 'System', tone: '', title: 'Interrupted, started again', text: String(payload.message ?? '') });

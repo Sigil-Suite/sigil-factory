@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { MAX_QUERY_URL_CHARS, onOrganization, workItemQueryUrl, workItemsQueryUrl } from './addresses.js';
+import { MAX_QUERY_URL_CHARS, onOrganization, searchOrganizationUrl, workItemQueryUrl, workItemsQueryUrl } from './addresses.js';
 
 const ORG = 'https://dev.azure.com/example';
 
@@ -55,5 +55,20 @@ describe('workItemsQueryUrl', () => {
     expect(workItemsQueryUrl('https://dev.azure.com/example', 'Contoso Labs', [], 70)).toEqual({ url: long.url, exact: false });
     // As many as fit are listed: a hundred stories with six-digit IDs still are.
     expect(workItemsQueryUrl('https://dev.azure.com/example', 'Contoso Labs', many.slice(0, 100), 70).exact).toBe(true);
+  });
+});
+
+describe('searchOrganizationUrl', () => {
+  it("gives the search service's address of an organization at either of its addresses", () => {
+    expect(searchOrganizationUrl(ORG)).toBe('https://almsearch.dev.azure.com/example');
+    expect(searchOrganizationUrl(`${ORG}/`)).toBe('https://almsearch.dev.azure.com/example');
+    expect(searchOrganizationUrl('https://example.visualstudio.com/')).toBe('https://example.almsearch.visualstudio.com');
+  });
+
+  it('gives none for a server of its own, a project address or what is not an address', () => {
+    expect(searchOrganizationUrl('https://devops.example.com/tfs/DefaultCollection')).toBeNull();
+    expect(searchOrganizationUrl(`${ORG}/Contoso%20Labs`)).toBeNull();
+    expect(searchOrganizationUrl('https://example.visualstudio.com/DefaultCollection')).toBeNull();
+    expect(searchOrganizationUrl('not an address')).toBeNull();
   });
 });

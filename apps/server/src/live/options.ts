@@ -8,7 +8,8 @@ import { isAdoCredentialChoice } from '../credentials/choices.js';
 export interface Options {
   project?: string;
   repo?: string;
-  only?: 'azure-devops' | 'claude' | 'chat';
+  /** One part alone: `reader` is the stored reader credential's Azure DevOps checks, with nothing else. */
+  only?: 'azure-devops' | 'reader' | 'claude' | 'chat';
   /** The Azure DevOps credential the suite runs with; the one the factory is set to use when not given. */
   adoCredential?: AdoCredentialChoice;
   /** The email address in Slack of the person the direct message check writes to; the check is skipped without it. */
@@ -29,8 +30,8 @@ export function parseArguments(argv: string[]): Options | { problem: string } {
         return { problem: `${argument} needs a value.` };
       }
       if (argument === '--only') {
-        if (value !== 'azure-devops' && value !== 'claude' && value !== 'chat') {
-          return { problem: '--only takes azure-devops, claude or chat.' };
+        if (value !== 'azure-devops' && value !== 'reader' && value !== 'claude' && value !== 'chat') {
+          return { problem: '--only takes azure-devops, reader, claude or chat.' };
         }
         options.only = value;
       } else if (argument === '--ado-credential') {
@@ -50,7 +51,7 @@ export function parseArguments(argv: string[]): Options | { problem: string } {
       return { problem: `Unknown option: ${argument}` };
     }
   }
-  const needsTarget = options.only === undefined || options.only === 'azure-devops';
+  const needsTarget = options.only === undefined || options.only === 'azure-devops' || options.only === 'reader';
   if (needsTarget && (!options.project || !options.repo)) {
     return { problem: 'Give the project and the repo the Azure DevOps checks may use: --project <project> --repo <repo>.' };
   }

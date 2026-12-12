@@ -15,7 +15,11 @@ import { openTestDatabase } from '../db/testing.js';
 import { WarmUpRepository } from '../db/warm-ups.js';
 import { createLogger } from '../logger.js';
 import { auditedWorkItems } from '../orchestrator/audited.js';
-import { FakePullRequestGateway, FakeWorkItemGateway } from '../orchestrator/fakes.js';
+import type { AdoCredential } from '../ado/client.js';
+import { DISCOVERY_TOOLS, discoveryToolName } from '../discovery/rules.js';
+import { mcpClientOf } from '../discovery/testing.js';
+import { DiscoveryTools } from '../discovery/tools.js';
+import { FakeDiscoveryGateway, FakePullRequestGateway, FakeWorkItemGateway } from '../orchestrator/fakes.js';
 import type { WorkItemContext } from '../orchestrator/ports.js';
 import { Worker } from '../orchestrator/worker.js';
 import { JobCaches } from '../warm-up/job-caches.js';
@@ -110,7 +114,7 @@ describe('FactoryStageRunner with the worker', () => {
       lastPullRequest: (job) => jobs.lastPullRequest(job.project, job.workItemId),
       changeHistory: (job) => records.changeHistory(job),
       workspaces: {
-        prepare: async (target, options = {}) => ({ path: `/work/${target.jobId}`, commit: COMMIT, baseBranch: 'main', branch: options.branch ?? null, resumed: false, clone: '/work/repos/sandbox.git', home: `/work/homes/${target.jobId}`, reference: `/work/references/${target.jobId}` }),
+        prepare: async (target, options = {}) => ({ path: `/work/${target.jobId}`, commit: COMMIT, baseBranch: 'main', branch: options.branch ?? null, resumed: false, clone: '/work/repos/sandbox.git', home: `/work/homes/${target.jobId}`, reference: `/work/references/${target.jobId}`, plugins: `/work/plugins/${target.jobId}` }),
         remove: async () => undefined,
         commitAll: async () => ({ commit: 'f'.repeat(40), commitsAhead: 1 }),
         push: async () => undefined,
@@ -175,7 +179,7 @@ describe('FactoryStageRunner with the worker', () => {
       new FactoryStageRunner({
         context: { getContext: async () => ({ ...context, assignedTo }), listComments: async () => ({ comments: [], totalComments: 0 }), textAsOf: async () => ({ title: context.workItem.title, description: context.description, acceptanceCriteria: context.acceptanceCriteria }) },
         workspaces: {
-          prepare: async (target, options = {}) => ({ path: `/work/${target.jobId}`, commit: COMMIT, baseBranch: 'main', branch: options.branch ?? null, resumed: false, clone: '/work/repos/sandbox.git', home: `/work/homes/${target.jobId}`, reference: `/work/references/${target.jobId}` }),
+          prepare: async (target, options = {}) => ({ path: `/work/${target.jobId}`, commit: COMMIT, baseBranch: 'main', branch: options.branch ?? null, resumed: false, clone: '/work/repos/sandbox.git', home: `/work/homes/${target.jobId}`, reference: `/work/references/${target.jobId}`, plugins: `/work/plugins/${target.jobId}` }),
           remove: async () => undefined,
           commitAll: async () => ({ commit: 'f'.repeat(40), commitsAhead: 1 }),
           push: async () => undefined,
@@ -235,6 +239,52 @@ describe('FactoryStageRunner with the worker', () => {
       await settings.setOverrides({ project: PROJECT, repo: REPO }, { allowedHosts: [] });
       await implement();
       expect(agentRequests.at(-1)).toMatchObject({ allowedHosts: [] });
+    });
+
+    it('gives plan and implement the discovery tools as a server the agent can call, only while the setting is on for the repo and a reader credential is stored (story 897)', async () => {
+      let stored: AdoCredential | null = { kind: 'pat', token: 'reader-test-token' };
+      const reads = new FakeDiscoveryGateway(gateway);
+      reads.commitFiles(PROJECT, REPO, 'main', { 'docs/format.md': 'Rows are comma separated.\n' });
+      // As the factory wires them: the reader credential asked for each job, each call kept as the job's `discovery` event.
+      const tools = new DiscoveryTools({ gateway: reads, readerCredential: async () => stored, record: (jobId, payload) => jobs.appendEvent(jobId, 'discovery', payload), logger });
+      const run = async (stage: 'plan' | 'implement' | 'refine') => {
+        const job = await jobs.create({ project: PROJECT, workItemId: 42, repo: REPO, stage, triggeredBy: 'owner@example.com', triggerTag: `factory:${stage}`, triggeredAt: 0 });
+        const before = agentRequests.length;
+        const worker = new Worker(jobs, gateway, configured({ discovery: tools }), logger, { concurrency: 1, pollIntervalMs: 60_000, settingsFor: (each) => settings.jobSettings(each) });
+        await worker.pump();
+        await worker.drain();
+        expect(agentRequests, `${stage} ran its agent`).toHaveLength(before + 1);
+        return { job, request: agentRequests.at(-1)! };
+      };
+      const offered = (request: AgentRunRequest) => [request.discovery !== undefined, (request.instructions ?? '').includes('## Discovery tools')];
+
+      // Off by default: nothing is offered.
+      expect(offered((await run('implement')).request)).toEqual([false, false]);
+
+      await settings.setOverrides({ project: PROJECT, repo: REPO }, { discovery: true });
+      const plan = await run('plan');
+      const implemented = await run('implement');
+      expect(offered(plan.request)).toEqual([true, true]);
+      expect(offered(implemented.request)).toEqual([true, true]);
+      expect(implemented.request.discovery!.allowedTools).toEqual(DISCOVERY_TOOLS.map(discoveryToolName));
+      // A stage that is not offered them is not given them, whatever the setting.
+      expect(offered((await run('refine')).request)).toEqual([false, false]);
+
+      // The server is the job's own: the agent sees its tools, and a call it makes is answered and kept with the job.
+      const client = await mcpClientOf(implemented.request.discovery!.server);
+      expect((await client.listTools()).map((each) => each.name)).toEqual([...DISCOVERY_TOOLS]);
+      expect((await client.callTool('read_file', { repo: REPO, path: 'docs/format.md' })).content[0]!.text).toContain('Rows are comma separated.');
+      await client.close();
+      expect((await jobs.listEvents(implemented.job.id)).filter((event) => event.type === 'discovery').map((event) => event.payload)).toEqual([
+        { tool: 'read_file', arguments: { repo: REPO, path: 'docs/format.md' }, outcome: 'answered', characters: 26, cut: false },
+      ]);
+
+      // With no reader credential stored, the setting on gives nothing.
+      stored = null;
+      expect(offered((await run('implement')).request)).toEqual([false, false]);
+      await settings.setOverrides({ project: PROJECT, repo: REPO }, { discovery: false });
+      stored = { kind: 'pat', token: 'reader-test-token' };
+      expect(offered((await run('plan')).request)).toEqual([false, false]);
     });
 
     it('opens a pull request that is ready for review when the factory says ready, and does not call it a draft', async () => {

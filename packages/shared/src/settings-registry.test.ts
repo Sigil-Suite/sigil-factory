@@ -84,6 +84,8 @@ describe('the registry', () => {
       ['planFallbackToTask', 'plan-fallback-to-task', 'settings.plan-fallback-to-task', 'plan-fallback-to-task'],
       ['relatedWorkItems', 'related-work-items', 'settings.related-work-items', 'related-work-items'],
       ['requirementTypes', 'requirement-types', 'settings.requirement-types', 'requirement-types'],
+      ['discovery', 'discovery', 'settings.discovery', 'discovery'],
+      ['discoveryLogLines', 'discovery-log-lines', 'settings.discovery-log-lines', 'discovery-log-lines'],
       ['prReviewer', 'pr-reviewer', 'settings.pr-reviewer', 'pr-reviewer'],
       ['prOpenAs', 'pr-open-as', 'settings.pr-open-as', 'pr-open-as'],
       ['autoReview', 'auto-review', 'settings.auto-review', 'auto-review'],
@@ -511,5 +513,19 @@ describe('what a stage reads', () => {
 
   it('keeps the password for every other list', () => {
     expect(entries.filter(([, entry]) => entry.kind === 'list' && !entry.widens).map(([key]) => key)).toEqual(['requirementTypes']);
+  });
+});
+
+describe("the log lines discovery gives of a failed step (story 994)", () => {
+  it('gives 30 by default, from 0 to 150, set at every level, 0 giving no log text', () => {
+    expect(SIMPLE_SETTINGS.discoveryLogLines).toMatchObject({ kind: 'count', default: 30, min: 0, max: 150, unit: 'lines', group: 'What a stage reads', stored: 'discovery-log-lines', command: 'discovery-log-lines' });
+    expect(SIMPLE_SETTINGS.discoveryLogLines).not.toHaveProperty('noRepo');
+    expect(SIMPLE_SETTINGS.discoveryLogLines).not.toHaveProperty('factoryOnly');
+    expect(SIMPLE_SETTINGS.discoveryLogLines.schema.safeParse(151).success).toBe(false);
+    expect(SIMPLE_SETTINGS.discoveryLogLines.audit.target(0)).toBe('discovery log lines 0');
+    expect(SIMPLE_SETTINGS.discoveryLogLines.audit.detail(12)).toEqual({ lines: 12 });
+    expect(SIMPLE_SETTINGS.discoveryLogLines.said(0, 'UTC')).toBe("The discovery tools now give a failed pipeline run's steps and their errors, and no log text.");
+    expect(SIMPLE_SETTINGS.discoveryLogLines.said(1, 'UTC')).toBe("The discovery tools now give up to the last line of each failed step's log.");
+    expect(SIMPLE_SETTINGS.discoveryLogLines.said(30, 'UTC')).toBe("The discovery tools now give up to the last 30 lines of each failed step's log.");
   });
 });

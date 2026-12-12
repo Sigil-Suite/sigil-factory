@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.2.0
+
+A release with two features and a bug fix.
+
+### Features
+
+- **Agents can search and read other repos and work items.** With discovery turned on for a
+  project or repo and a read-only reader identity stored, plan, implement and review get
+  read-only tools to search code and work items across the organization and read files at a
+  commit, and to read wiki pages, pipeline runs (with the end of a failed step's log, as many
+  lines as a setting says), pull requests with their review comments, and work item comments. The factory makes the calls as the reader, so the agent never holds a credential.
+  A plan lists the sources it used, pinned to a commit or revision; approving the plan approves
+  them, implement and review get copies, and the pull request names anything read beyond
+  them. Off by default. See
+  [What a stage may look up elsewhere](docs/using-the-factory.md#what-a-stage-may-look-up-elsewhere).
+- **A job gets the Claude Code plugins its repo turns on.** The marketplaces and plugins a
+  repo's `.claude/settings.json` declares are fetched for every job, from a public repo or from
+  the factory's own Azure DevOps organization, so the agent has the repo's skills, commands
+  and output styles. Their hooks and MCP servers are left out. See
+  [Plugins a repo turns on](docs/using-the-factory.md#plugins-a-repo-turns-on).
+
+### Bug Fixes
+
+- **A fix that merges its target branch in gets a warm cache that matches the merge.** It was
+  given one matched to the branch before the merge, so a merge that brought in new
+  dependencies failed to build offline.
+
+### Known Limitations
+
+- **A plugin from a private repo outside the factory's Azure DevOps organization is not
+  fetched**, nor one from an SSH address: the factory has no credentials to give them.
+- **What an agent reads through discovery is shown to everyone who can see the job**: its
+  transcript on the dashboard, the Plan work item and the pull request. Give the reader
+  identity only the projects those people may read. That includes the end of a failed
+  pipeline step's log: set the log lines to 0, or leave Build (Read) off the reader's token, to
+  keep logs out.
+
 ## 1.1.2
 
 A release with one feature and bug fixes.

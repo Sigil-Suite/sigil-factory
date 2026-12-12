@@ -33,6 +33,7 @@ import {
   type Stage,
 } from '@sigil-factory/shared';
 import { isUserRole } from '../auth/roles.js';
+import { storableReader, type ReaderParts, type StorableReader } from '../credentials/reader.js';
 import { storableServicePrincipal, type ServicePrincipalParts, type StorableServicePrincipal } from '../credentials/service-principal.js';
 import { isSlackToken, namedCredentialProblem } from '../credentials/validate.js';
 import { slackChannelProblem, webhookUrlProblem } from '../notify/messages.js';
@@ -389,9 +390,18 @@ export function parseCredential(body: Body, name = ''): Parsed<{ value: string; 
  * Checked as the admin command checks it; no refusal contains any part of a secret.
  */
 export function parseServicePrincipal(body: Body, now: number): Parsed<StorableServicePrincipal> {
+  const parts = servicePrincipalParts(body);
+  if (!parts.ok) {
+    return parts;
+  }
+  const storable = storableServicePrincipal(parts.value, now);
+  return 'problem' in storable ? refuse(`${storable.problem} Nothing was stored.`) : ok(storable);
+}
+
+/** The parts of a service principal a request gives, before they are checked. */
+function servicePrincipalParts(body: Body): Parsed<ServicePrincipalParts> {
   const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : '');
   const ids = { tenantId: text('tenantId'), clientId: text('clientId') };
-  let parts: ServicePrincipalParts;
   if (body.method === 'secret') {
     let secretExpiresAt: number | null = null;
     if (body.secretExpiresOn !== undefined && body.secretExpiresOn !== null && body.secretExpiresOn !== '') {
@@ -401,13 +411,38 @@ export function parseServicePrincipal(body: Body, now: number): Parsed<StorableS
       }
       secretExpiresAt = parsed;
     }
-    parts = { ...ids, method: 'secret', secret: text('secret'), secretExpiresAt };
-  } else if (body.method === 'certificate') {
-    parts = { ...ids, method: 'certificate', pem: text('certificate') };
-  } else {
-    return refuse('Say how the app proves who it is: with a client secret ("secret") or a certificate ("certificate"). Nothing was stored.');
+    return ok({ ...ids, method: 'secret', secret: text('secret'), secretExpiresAt });
   }
-  const storable = storableServicePrincipal(parts, now);
+  if (body.method === 'certificate') {
+    return ok({ ...ids, method: 'certificate', pem: text('certificate') });
+  }
+  return refuse('Say how the app proves who it is: with a client secret ("secret") or a certificate ("certificate"). Nothing was stored.');
+}
+
+/**
+ * The reader credential to store: a personal access token (`kind: "pat"`, with `value` and
+ * `expiresOn` as any token has them), or a service principal (`kind: "service-principal"`, with
+ * the parts the factory's own takes). Checked as the admin command checks it; no refusal
+ * contains any part of a secret.
+ */
+export function parseReader(body: Body, now: number): Parsed<StorableReader> {
+  let parts: ReaderParts;
+  if (body.kind === 'pat') {
+    const token = parseCredential(body);
+    if (!token.ok) {
+      return token;
+    }
+    parts = { kind: 'pat', token: token.value.value, expiresAt: token.value.expiresAt };
+  } else if (body.kind === 'service-principal') {
+    const principal = servicePrincipalParts(body);
+    if (!principal.ok) {
+      return principal;
+    }
+    parts = { kind: 'service-principal', ...principal.value };
+  } else {
+    return refuse('Say which kind of reader it is: a personal access token ("pat") or a service principal ("service-principal"). Nothing was stored.');
+  }
+  const storable = storableReader(parts, now);
   return 'problem' in storable ? refuse(`${storable.problem} Nothing was stored.`) : ok(storable);
 }
 

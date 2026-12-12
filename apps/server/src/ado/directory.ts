@@ -21,7 +21,7 @@ export interface AdoRepo {
 
 /** Lists what exists in the organization: its projects and their Git repos. */
 export class AdoDirectory {
-  constructor(private readonly client: AdoClient) {}
+  constructor(private readonly client: Pick<AdoClient, 'get'>) {}
 
   async listProjects(): Promise<AdoProject[]> {
     const found: AdoProject[] = [];

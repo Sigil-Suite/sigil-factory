@@ -2,7 +2,8 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { CREDENTIAL_NAMES, FACTORY_TRIGGER, type AgentTold, type RecordSubject } from '@sigil-factory/shared';
-import { readServicePrincipal } from '../credentials/service-principal.js';
+import { readReaderCredential } from '../credentials/reader.js';
+import { readServicePrincipal, type ServicePrincipal } from '../credentials/service-principal.js';
 import type { AuditRow, FactoryPullRequestRow, JobEventRow, JobRow } from '../db/schema.js';
 import type { PlanItem, PlanItemChange, PullRequestState } from '../orchestrator/ports.js';
 import { isStage, needsPullRequest, STAGE_DEFINITIONS } from '../stages/definitions.js';
@@ -467,22 +468,31 @@ const PEM_LINE = 32;
  * long line of it, may not. Any other credential is its whole value.
  */
 export function secretValues(name: string, value: string): string[] {
-  if (name !== CREDENTIAL_NAMES.azureDevOpsServicePrincipal) {
+  if (name !== CREDENTIAL_NAMES.azureDevOpsServicePrincipal && name !== CREDENTIAL_NAMES.azureDevOpsReader) {
     return [value];
   }
   try {
-    const principal = readServicePrincipal(value);
-    if (principal.method === 'secret') {
-      return [principal.secret];
+    if (name === CREDENTIAL_NAMES.azureDevOpsReader) {
+      // The reader is a token or a service principal, sealed with its kind.
+      const reader = readReaderCredential(value);
+      return reader.kind === 'pat' ? [reader.token] : principalSecrets(reader.principal);
     }
-    const lines = principal.privateKey
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length >= PEM_LINE && !line.startsWith('-----'));
-    return [principal.privateKey, ...lines];
+    return principalSecrets(readServicePrincipal(value));
   } catch {
     return [value];
   }
+}
+
+/** A service principal's secret, or its private key and each long line of it. */
+function principalSecrets(principal: ServicePrincipal): string[] {
+  if (principal.method === 'secret') {
+    return [principal.secret];
+  }
+  const lines = principal.privateKey
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= PEM_LINE && !line.startsWith('-----'));
+  return [principal.privateKey, ...lines];
 }
 
 /** A value as it would be written inside a JSON string, quotes, back slashes and line breaks escaped. */

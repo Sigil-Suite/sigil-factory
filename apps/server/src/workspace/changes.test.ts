@@ -11,11 +11,15 @@ describe('parseNameStatus', () => {
       { status: 'modified', path: 'src/app.ts' },
       { status: 'added', path: 'docs/new file.md' },
       { status: 'deleted', path: 'old.txt' },
-      { status: 'renamed', path: 'keys/key.pem', from: 'secrets/key.pem' },
-      { status: 'copied', path: 'b.txt', from: 'a.txt' },
+      { status: 'renamed', path: 'keys/key.pem', from: 'secrets/key.pem', similarity: 87 },
+      { status: 'copied', path: 'b.txt', from: 'a.txt', similarity: 100 },
       { status: 'type-changed', path: 'link' },
       { status: 'unmerged', path: 'conflict.ts' },
     ]);
+  });
+
+  it('reads a rename or a copy with no score as one with no similarity', () => {
+    expect(parseNameStatus(['R', 'a.md', 'b.md', ''].join('\0'))).toEqual([{ status: 'renamed', path: 'b.md', from: 'a.md' }]);
   });
 
   it('keeps a path as git wrote it, with spaces, quotes and line breaks', () => {

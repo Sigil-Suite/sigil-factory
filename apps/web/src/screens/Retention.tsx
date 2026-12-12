@@ -21,7 +21,7 @@ import { ErrorNote, Titled, useAction, useDraft, useTypingHint, type Sender } fr
 const KINDS: Record<RetentionKind, { title: string; help: string }> = {
   transcripts: {
     title: 'Transcripts',
-    help: 'Every message and tool call of a job. The job itself stays, with its cost and outcome, and its page says that the transcript was removed.',
+    help: 'Every message and tool call of a job. The job itself stays, with its cost and outcome and the lines of its plan’s sources that it pinned or was given, and its page says that the transcript was removed.',
   },
   jobs: {
     title: 'Job records',

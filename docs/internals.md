@@ -13,6 +13,7 @@ For people working on the factory itself: how the code is laid out, how it is co
 | `apps/server/prompts` | One Markdown prompt per stage, and the safety impact instructions a safety-critical repo's plan and review are given (`safety-impact-<stage>.md`), the test stage's with independent checking on (`independent-test.md`), fix's for a merge that stopped on conflicts (`fix-conflicts.md`), the two of a Feature run's refine (`refine-feature.md` for the Feature's own job, `refine-feature-story.md` for a story's), a Feature's plan (`plan-feature.md`), and what implement, fix, address and test do when a job with a warm cache needs a dependency it lacks (`warm-cache.md`); a job records the version of the prompt it ran with |
 | `apps/server/src/stages` | Runs a stage for a job: work item context, workspace, agent, and the comment posted back (see [The stage runner](#the-stage-runner)) |
 | `apps/server/src/workspace` | One bare clone per repo and a git worktree per job |
+| `apps/server/src/plugins` | The plugins a repo's settings turn on: which are declared and from where, what is fetched and how, and each job's copy without what would run outside the sandbox (see [A repo's plugins](#a-repos-plugins)) |
 | `apps/server/src/agent` | Runs a Claude agent for a job: per-stage tool limits, a clean environment, transcript (with the summaries of the agent's thinking, see [The agent's thinking](#the-agents-thinking)) and usage; tests a Claude credential, and keeps the list of models Claude offers it (see [The list of Claude models](#the-list-of-claude-models)) |
 | `apps/server/src/credentials` | Encrypted credential store and master key loading |
 | `apps/server/src/retention` | The retention policy: what is removed after how long, and the daily run |
@@ -193,6 +194,58 @@ app added (`factory:auto` chaining the next stage) while it signs in as the serv
   was let through (`allowedBy`).
 
 The live checks ask `connectionData` with either credential, through the same `whoIsCalling`.
+
+### The reader credential
+
+Discovery reads other repos and work items with a second Azure DevOps identity, the reader,
+so that what it can do is no more than read (story 896, under Feature 895). It is never used
+for anything else, never given to an agent, and never printed or logged.
+
+**Storage.** One credential, `azure-devops-reader`, encrypted as every credential is. Its
+sealed value is JSON with its kind: `{ version: 1, kind: 'pat', token }` or `{ version: 1,
+kind: 'service-principal', principal }`, the principal sealed as the factory's own is (see
+above). Storing one kind replaces the other. `credentials.details` holds `{ kind: 'pat' }`, or
+the kind with the service principal's tenant and client IDs, method, thumbprint and subject;
+`hint` and `expires_at` are kept as for the factory's own token or service principal, so the
+expiry notice names it ("Azure DevOps reader token", "Azure DevOps reader's certificate") and
+the Credentials screen warns of it as of any other. The pure parts are
+`credentials/reader.ts`; `records/record.ts` checks a record for its token or secrets as it
+does for the others.
+
+**The interface discovery uses.** `readerCredentialFrom(store, { tokens })`
+(`ado/reader-credential.ts`) returns a `ReaderCredentialSource`, `() => Promise<AdoCredential
+| null>`: the credential `AdoClient` takes, `{ kind: 'pat', token }` for a token or `{ kind:
+'bearer', token }` with an Entra token for a service principal, or null when no reader is
+stored. It reads the store on every call, so a replaced or deleted reader applies at once.
+Give it an `EntraTokens` of the reader's own, not the factory's. It throws, quoting nothing,
+for a stored value it cannot read. `startFactory` gives it to discovery's tools (story 897),
+which build an `AdoClient` with it as its `credential`, and say that no reader is stored when
+it returns null.
+
+**The check that it cannot write.** It warns and never refuses. `checkReaderAccess`
+(`credentials/reader-check.ts`) asks Azure DevOps through `AdoAccess` (see [What the factory
+takes Azure DevOps to do](#what-the-factory-takes-azure-devops-to-do)), and
+`credentials/reader-access.ts` (pure) decides: a token can write when a probe of any of its
+five scopes goes past the scope; a service principal can write when it has any write
+permission of Git repositories, area nodes or the project itself, on a project it can list.
+What is not asked about is not claimed: a reader with none is said to have "no write access
+found", and the message names what was not checked. What it found is `read-only` (shown as
+"No write access found"), `can-write` or `unknown` (the check failed, or no organization URL is set), with
+the owner from `connectionData` and a sentence that says what to do. `ReaderAccessMonitor`
+keeps the latest result in memory and logs each one, a warning for `can-write` and `unknown`,
+naming the reader by its kind and owner. The service checks at start-up, when a reader is
+stored on the dashboard, and when the Credentials screen finds the stored reader changed since
+its last check (stored with the admin command in another process): the screen shows it as
+being checked until the check is done, reading itself again each second (`CHECKING_POLL_MS`)
+while it is, and no more once it has what was found. A result is kept for the organization URL it was
+checked with: when the URL changes, the screen's next look checks again, and so it does a
+minute (`RECHECK_UNKNOWN_MS`) after a check that could not tell. **Test** on the screen checks it again.
+`set-reader` checks it the same way and prints what it found. The whole check has a deadline
+of 15 seconds (`CHECK_DEADLINE_MS`), however many projects a service principal can see: at it
+the requests still waiting, and any wait to retry one, are abandoned, and the check answers
+with what it found by then: a service principal found to write can write; otherwise its access
+is not known, "Azure DevOps did not answer in time", with how many projects were not looked
+at. So Store and Test always answer promptly.
 
 ### Rotating the master key
 
@@ -525,7 +578,7 @@ as the end of that day in UTC.
 |---|---|---|
 | `jobs` | One agent run each, with cost and outcome; the settings it ran with (`settings`, written by the worker as it starts the job), the comment posted as its result (`result_comment`), the SHA-256 of what its agent was told (`instructions_sha256`, `task_sha256`, written by the agent runner as the run starts), and the run of the reference suite it is part of (`reference_run_id`, see [The reference suite's runs and jobs](#the-reference-suites-runs-and-jobs)) | The retention policy, when a period is set for job records, unless a retention hold is on for its repo, or it is a job of the run of the reference suite that holds the validated versions |
 | `job_texts` | Each text an agent was told, once, by the SHA-256 of its UTF-8 bytes: a stage's instructions with its guidance, and each task message. `last_used_at` is when a job was last given it | The retention policy, with the last job that refers to it: a run that removes jobs then removes the texts no job refers to and none was given since the cut-off |
-| `job_events` | Every message and tool call of a job's transcript, and the summaries of its agent's thinking; by far the largest table | With its job (`ON DELETE CASCADE`), or by the retention policy's period for transcripts, which then sets `jobs.transcript_removed_at`; never while a retention hold is on for the job's repo |
+| `job_events` | Every message and tool call of a job's transcript, and the summaries of its agent's thinking; by far the largest table | With its job (`ON DELETE CASCADE`), or by the retention policy's period for transcripts, which then sets `jobs.transcript_removed_at` and keeps a job's `sources` events ([The plan's sources](#the-plans-sources)); never while a retention hold is on for the job's repo |
 | `webhook_deliveries` | Notifications received from Azure DevOps; the webhook route writes and reads them through `WebhookDeliveries` (`db/webhook-deliveries.ts`) | `WebhookDeliveries` keeps only the newest 500 or so; the retention policy can remove them by age as well |
 | `audit_log` | What people and the factory did, each entry chained to the one before by a hash | The retention policy only, from the old end, recording that it did |
 | `reference_runs`, `reference_run_items` | Every run of the reference suite with its report, and the work items each run created | Never. The retention policy does not know the tables |
@@ -1191,7 +1244,8 @@ checkout, the pull request's target and the notes below are that story's, kept.
   the Feature branch, a warm-up of the Feature branch fills a cache of its own, which only the
   run's jobs are given (bug 708, [Filling a repo's warm cache](#filling-a-repos-warm-cache)). A
   job is given a cache only when its branch's key files match those the cache was filled from,
-  and starts cold otherwise (bug 701, [A job's warm cache](#a-jobs-warm-cache)).
+  and starts cold otherwise (bug 701, [A job's warm cache](#a-jobs-warm-cache)); a fix and a
+  catch-up job are matched once they have merged the target branch in (bug 838).
 - **Said on the job.** Where `baseBranch` is not the default branch (`worksFromTargetBranch`),
   the runner logs it, records a `target-branch` event with the job (`TargetBranchRecord`:
   `{ branch, defaultBranch, featureId, created? }`, through `recordTargetBranch`; the event
@@ -3021,6 +3075,147 @@ answers 403 "Edit Subscription". Webhooks are optional, because the factory poll
 them with the app, give it "Edit subscriptions" for service hooks, which Project
 Administrators have (see [integrations.md](integrations.md)).
 
+**The reader credential's check** (`ado/access.ts`, the `AccessGateway` port, story 896; see
+[The reader credential](#the-reader-credential))
+
+- Azure DevOps offers no way to read a personal access token's own scopes (the token
+  lifecycle API takes an Entra token, not the token). The check probes them with five changes
+  that cannot succeed, each with nothing in it, of something that cannot exist (the empty GUID
+  `00000000-0000-0000-0000-000000000000` is written `0…0` here):
+
+  | Scope | Probe | Answer with the scope (400) |
+  |---|---|---|
+  | Work Items (Read & write) | `PATCH _apis/wit/workitems/2147483647`, `[]` as `application/json-patch+json` | "At least one operation is required for Apply." |
+  | Code (Read & write) | `POST _apis/git/repositories/0…0/refs`, `[]` | "The collection must contain at least one element" |
+  | Pull Request Threads (Read & write) | `POST _apis/git/repositories/0…0/pullRequests/1/threads`, `{}` | "Value cannot be null. Parameter name: comments" |
+  | Wiki (Read & write) | `POST _apis/wiki/wikis`, `{}`, with no project | "A team project Id or name is required" |
+  | Build (Read & execute) | `POST 0…0/_apis/build/builds`, `{}` | "The guid specified for parameter projectId must not be Guid.Empty" |
+
+  None can change anything, whatever the answer: the repo, the pull request, the project and
+  the work item cannot exist, and the wiki has no project to be made in. A token without the
+  scope is refused for the token, 401 or 403. Anything else (404, 5xx, no answer) is no answer,
+  and the reader's access is shown as not known. The 400s were seen live with a full-scope
+  token and with an Entra token; a read-only token's 401 or 403 has not been seen yet. Not
+  usable as probes, seen live: `workitems/0` answers 404 with an HTML page; `build/builds`
+  with no project answers 400 with VS800075, a message that does not say the change itself was
+  refused; a page of a wiki that cannot exist and `release/releases` answer 404.
+- A service principal has no scopes, so it is judged by its permissions:
+  `POST _apis/security/permissionevaluationbatch` with `alwaysAllowAdministrators: false`,
+  for every project it can list, of every action that is not a read in three namespaces, as
+  `GET _apis/securitynamespaces` listed them on 11 December 2026 (the names are in
+  `ado/access.ts`). The tables are a snapshot, not read at run time: an action Azure DevOps
+  adds later is not asked about until a table has it. The live check `reader-permissions`
+  reads the three namespaces and fails naming any action that is neither in a table nor left
+  out on purpose (`actionsNotInTables`):
+  - Git repositories (`2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87`), on `repoV2/<project id>`:
+    every bit but Read (2) and Advanced Security: view alerts (65536), from Administer (1) and
+    Force push (8) to Manage permissions (8192) and the bypasses (128, 32768); on
+    `repoV2/<project id>/<repo id>` the same but Create repository (256) and Enterprise Live
+    Migration (524288), which are the project's.
+  - CSS, the area nodes (`83e28ad4-2d72-4ceb-97b0-c7726d5502c3`), on every node of the
+    project's area tree: Edit this node 2, Create child nodes 4, Delete this node 8, Edit work
+    items in this node 32, Manage test plans 64, Manage test suites 128, Edit work item comments
+    in this node 512. A node's token is its parent's, a colon, and its own:
+    `vstfs:///Classification/Node/<root>:vstfs:///Classification/Node/<child>`. The tree is read
+    with `GET {project}/_apis/wit/classificationnodes/areas?$depth=10`. A node that says it
+    has children (`hasChildren`) but was given none is past that depth: the nodes below it are
+    not checked, and a reader with no write found is said to be not fully checked, naming it.
+  - Project (`52d39943-cb85-4d7f-8fa8-c6baac873819`), on
+    `$PROJECT:vstfs:///Classification/TeamProject/<project id>`: every bit but View
+    project-level information (1), View test runs (512) and Bypass project property cache
+    (524288), among them Delete and restore work items 8192, Start a build 32 and Bypass rules
+    on work item updates 1048576.
+
+  The answer's `evaluations[].value` says whether each is allowed, and is matched to what was
+  asked by namespace, token and bit, in batches of 100 for each project. A wrong token is
+  answered `false`, not refused, so a mistake here would miss a warning; the live check with
+  the factory's own service principal, which may write, searches everything to show the tokens
+  are right.
+- The search makes 8 requests at a time (`CONCURRENT_REQUESTS`): a project's repos and area
+  tree, then its batches before the next project is read. It starts no more once a write is
+  found, as one is enough to warn. An organization of 20 projects, each with 8 repos and 25
+  area nodes, is about 120 requests. How far it has got is kept as it goes (`PermissionSearch`),
+  so at the check's deadline a write already found still says the reader can write, and
+  otherwise the check says how many projects were not looked at.
+- What is not checked, for either kind: the scopes of Packaging, Release, Service Connections,
+  Test Management, Variable Groups and the rest for a token; for a service principal, the
+  permissions of the Build, Release, Library and service connection namespaces of their own,
+  branch-level Git permissions (`repoV2/<project>/<repo>/refs/...`), iteration nodes, and the
+  organization's own settings. A reader with none of what is checked is shown as "No write
+  access found", never as read-only.
+- Who the reader is comes from `connectionData`, as for the factory's own identity.
+
+**Discovery** (`discovery/ado-discovery.ts`, read by `discovery/shapes.ts`; see
+[The discovery tools](#the-discovery-tools))
+
+- Code Search and work item search answer at the organization's search service, not at
+  the organization: `https://almsearch.dev.azure.com/<org>` for `https://dev.azure.com/<org>`,
+  and `https://<org>.almsearch.visualstudio.com` for `https://<org>.visualstudio.com`
+  (`searchOrganizationUrl`). For any other address, such as a server of one's own, the factory
+  does not know it, and a search is answered as refused without a request.
+- `POST _apis/search/codesearchresults` takes `searchText`, `$top`, `$skip` and `filters`
+  with `Project` and `Repository` lists, and answers with a `count`, an `infoCode` (0 for a
+  full answer) and `results`, each with its `path`, `project.name`, `repository.name`, its
+  `versions` (the branch searched, `branchName`, and the commit, `changeId`) and an entry under
+  `matches.content` for each place the words are. It searches a repo's default branch.
+- `POST _apis/search/workitemsearchresults` takes `filters` with `System.TeamProject`, and
+  answers each work item with its `fields` in lower case (`system.id` as text) and its `hits`,
+  each passage marked with `<highlighthit>`, which the factory takes out.
+- `GET _apis/git/repositories`, at the organization, lists every project's repos the
+  identity may read, each with its `project` and `defaultBranch` (`refs/heads/…`), which an
+  empty repo does not have.
+- `GET …/git/repositories/{repo}/refs?filter=heads/<name>&peelTags=true` lists every ref
+  whose name starts with the filter: only the one of exactly that name counts. An annotated
+  tag's `objectId` is the tag's own object, and its `peeledObjectId` the commit it points to.
+- `GET …/git/repositories/{repo}/items?path=…&versionDescriptor.versionType=commit&…&$format=octetStream`
+  gives a file's bytes, and for a folder its metadata as JSON (`gitObjectType` `tree`). With
+  `scopePath` and `recursionLevel=OneLevel` it lists the folder itself, then what is in it. A
+  path that is not there is a 404 `GitItemNotFoundException`; a commit the repo does not have,
+  a 404 `GitCommitDoesNotExistException` (TF401029); a repo that is not there, a 404
+  `GitRepositoryNotFoundException`, which the agent is told as a refusal.
+- `GET _apis/wit/workitems/{id}?$expand=relations` at the organization reads a work item of
+  any project by its ID alone, with `System.TeamProject`; `GET _apis/wit/fields` and
+  `POST _apis/wit/workitemsbatch` answer at the organization too. A work item that is not
+  there, or that the identity may not read, is a 404.
+- `GET _apis/wit/workitems/{id}/revisions/{rev}?$expand=relations` reads a work item as it was
+  at a revision, its fields and links as they were then and `rev` the one asked for (story 898,
+  a plan's source). A revision it never had is a 404 `WitResourceNotFoundException`.
+- `POST _apis/search/wikisearchresults`, at the search service, takes `filters` with
+  `Project`, and names each page it found by its file in the wiki's repo (story 994):
+  `/Design/Some-Page-Name.md` for the page `/Design/Some Page Name`, under the wiki's
+  `mappedPath`. `wikiPagePath` reads it back as the page path: the mapped folder and `.md`
+  taken off, each `-` a space and `%2D` a dash (the dash as Azure DevOps documents it; not
+  seen live). A hit on the file's name alone (`fileNames`) gives no passage.
+- `GET …/wiki/wikis` lists a project's wikis, its own (`type` `projectWiki`) and its code wikis
+  (`codeWiki`). The project's own keeps the name it was given when the project was made, not
+  the project's name now, so `read_wiki_page` with no wiki named finds it by its type.
+  `GET …/wiki/wikis/{wiki}/pages?path=…&recursionLevel=oneLevel&includeContent=true` gives a
+  page's Markdown and the paths of the pages under it; the root `/` has no text of its own. A
+  page that is not there is a 404 `WikiPageNotFoundException`, which is told apart as "not
+  there"; a wiki that is not there, a 404 `WikiNotFoundException`, a refusal.
+- `GET …/build/builds?queryOrder=queueTimeDescending&$top=…` lists a project's runs newest first,
+  with `definitions`, `branchName` (a whole ref: a branch's name alone is given `refs/heads/`)
+  and `resultFilter`; a run still going has `result` null. `GET …/build/builds/{id}` reads one,
+  with the `validationResults` of a run Azure DevOps refused to start; its failed steps are read
+  from its timeline and their logs as a review's pipeline result is
+  (`AdoBuilds.failedSteps`, at most five steps), with as many of each log's last lines as the
+  job's `discoveryLogLines` says; at 0 no log is read. A run that is not there is a 404
+  `BuildNotFoundException`.
+- `GET …/git/repositories/{repo}/pullrequests?searchCriteria.status=all` lists a repo's pull
+  requests newest first; with no status Azure DevOps lists only the active ones, so the tool
+  asks for every status unless told one. `searchCriteria.title` finds a title that holds any
+  one of the words, whole, in any case and order; a part of a word finds nothing
+  (`titleHasAnyWord`, which both fakes match by). A list gives only the first 400 characters of
+  each description, so `get_pull_request` reads the pull request alone, and its threads beside
+  it: a thread Azure DevOps wrote itself (`commentType` `system`), a deleted thread or comment
+  and a group's vote are left out. A pull request that is not there is a 404
+  `GitPullRequestNotFoundException`.
+- `GET {project}/_apis/wit/workItems/{id}/comments?order=desc&$top=…` needs
+  `api-version=7.1-preview.4` (plain `7.1` is a 400 `VssInvalidPreviewVersionException`) and the
+  project in its address (at the organization it is an HTML 404), so the item's
+  `System.TeamProject` is read first. Each comment is Markdown (`format` `markdown`), given as
+  written, or HTML, given as text; `totalCount` is how many there are.
+
 ## The review's wait for the pipeline
 
 A review's agent is not given the pull request's pipeline result and does not wait for it: the
@@ -3476,10 +3671,12 @@ a SHA-256 of the project and repo names exactly as given, so every repo has its 
 Clones made by earlier versions, at `repos/<project>/<repo>.git`, are not used: the repo is
 fetched again into its new folder, and the old folder is removed the first time the repo is
 checked out after the upgrade. Job workspaces are at `workspaces/<job id>` in the work folder,
-and each job has an empty home folder at `homes/<job id>` and an empty reference folder at
-`references/<job id>`, made with its workspace and removed with it ([The agent's
-sandbox](#the-agents-sandbox), and [Reference files](#reference-files)). A home or reference
-folder a crash left is removed with its workspace by the retention runner.
+and each job has an empty home folder at `homes/<job id>`, an empty reference folder at
+`references/<job id>` and an empty plugins folder at `plugins/<job id>`, made with its
+workspace and removed with it ([The agent's sandbox](#the-agents-sandbox), [Reference
+files](#reference-files) and [A repo's plugins](#a-repos-plugins)). A home, reference or
+plugins folder a crash left is removed with its workspace by the retention runner. The clones
+of plugin marketplaces are in `marketplaces/`, shared by every job.
 
 **The environment git runs with.** `WorkspaceManager` runs every git command with
 `gitEnvironment` (`workspace/git-environment.ts`) of the service's environment: an
@@ -3492,6 +3689,87 @@ own included. No SSH or askpass variable is passed: Azure Repos is reached over 
 and a command that reaches it gets the credential as `http.extraHeader` through
 `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`, added for that command
 alone.
+
+## A repo's plugins
+
+Story 848. At the start of a job, after its workspace is checked out and before the agent
+starts, the stage runner asks `PluginFetcher` (`plugins/fetcher.ts`) for the plugins the
+repo's `.claude/settings.json` turns on ([using-the-factory.md](using-the-factory.md#plugins-a-repo-turns-on)).
+The decisions are pure: which plugins are declared and from where (`plugins/declaration.ts`),
+whether and how an address is fetched, which commit a ref is at, and where a plugin is in its
+marketplace (`plugins/sources.ts`), the job's manifest of a plugin and what is left out of its
+copy (`plugins/job-copy.ts`), and the record and its log line (`plugins/record.ts`). The
+fetcher is the edge: git, the cache and the copies.
+
+- **The clone rule** (`cloneRule`). Only `https` addresses, with no password in them; a user
+  name is dropped. An Azure DevOps address (`dev.azure.com/<org>`, `<org>.visualstudio.com`)
+  of the factory's own organization, compared without regard to case, is fetched with the
+  factory's header; one of another organization, or with none, is refused. A host that is an
+  IP address, `localhost`, a name without a dot or one under a local suffix (`.local`,
+  `.internal`, `.lan`, `.home.arpa` and the like) is refused (`localHost`). Any other host is
+  fetched anonymously. A plugin that is a repo of its own (`github`, `url`, `git-subdir`) is
+  held to `pluginRule` too: a repo of the factory's organization is fetched only when its
+  marketplace was, so a marketplace elsewhere cannot have the factory's credential sent.
+- **No credential but the factory's, and only where it belongs.** Every command runs with
+  `gitEnvironment` and, through `GIT_CONFIG_COUNT`, an empty `credential.helper`, so no
+  helper of the service's account answers, and for the factory's organization
+  `http.extraHeader` with its header (`remoteGitConfig`). The header is asked for once a job
+  needs it, never written to a clone's config or a file, not passed on the command line, and
+  cleaned out of every reason recorded (`withoutSecret`). `GIT_TERMINAL_PROMPT=0` makes a
+  private repo elsewhere fail at once instead of asking.
+- **The cache.** One bare repo per address at `marketplaces/<hash>.git` in the work folder
+  (the hash is the first 16 hex characters of a SHA-256 of the address), and each commit's
+  files at `marketplaces/<hash>/<commit>/`, written with `read-tree` and `checkout-index`
+  into a folder of their own, with `core.symlinks=false` (links as files),
+  `GIT_LFS_SKIP_SMUDGE=1` and the `filter.lfs` smudge and process emptied, so no Git LFS filter
+  of the service's account runs on a marketplace's files. A job asks `ls-remote` once per
+  address and ref; a commit already in the cache is not fetched, otherwise `fetch --depth 1` of
+  the ref, then `gc --auto`. A plugin pinned to a `sha` asks the remote nothing when the cache
+  has it. One address is fetched by one job at a time. Past the newest five commits of an
+  address, a commit's files go once no job has taken them for ten minutes; one taken in the
+  last ten minutes stays. What a checkout that never finished left (`.partial-*`, `.index-*`)
+  goes with them. At most once an hour, a job start removes the clone and files of an address
+  no job has used for 14 days. Each git command that reaches a host may run two minutes.
+- **No links followed.** Before reading a marketplace's or a plugin's manifest, the fetcher
+  `lstat`s each part of the path from the commit's folder and refuses a symbolic link
+  (`plugin-unreadable`), whatever wrote the files; the copy does not follow links either.
+- **The job's copy.** Each plugin is copied from the cache into `plugins/<job id>/<name>`
+  (a second plugin of the same name gets `-2`), without `.git`, symbolic links, `hooks/`,
+  `monitors/`, `.mcp.json` and `.lsp.json`, and with a `.claude-plugin/plugin.json` written by
+  the factory from an allowlist (`jobManifest`): of the plugin's own manifest or, for a plugin
+  with none, of the marketplace entry's fields as Claude Code reads them, it keeps `name`,
+  `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` and the
+  component paths (`commands`, `agents`, `skills`, `outputStyles`) that `insidePath` keeps
+  inside the plugin. Every other key is left out and named: `hooks`, `mcpServers`,
+  `channels`, `lspServers` and `monitors` by what they bring, the rest, `experimental.*`
+  included, by name. For an entry, `strict` decides as in Claude Code: the entry's components
+  are added to the manifest's; `strict: false` and components on both sides is a conflict, and
+  the plugin is not given. The `allowed-tools` key of each Markdown file's front matter is taken
+  out of the copy (`withoutWideningKeys`).
+- **What the agent is given.** Every stage has the `Skill` tool and none has the `Agent` tool,
+  so a plugin's skills are used and its agents are not run.
+  `plugins: [{ type: 'local', path, skipMcpDiscovery: true }]` for each copy, beside `strictMcpConfig: true` and `disableAllHooks: true`, which stay as
+  they were. The plugins folder is read-only to the agent: `allowRead` and `denyWrite` in the
+  sandbox, and `Edit` denied on it for the file tools, as the reference folder is. The cache
+  in `marketplaces/` is closed to the sandbox, like the rest of the work folder; it holds no
+  credential.
+- **The record.** A `plugins` job event, written before the agent starts, holds what was
+  loaded (the plugin, the address, the commit, its folder in the marketplace, what was left
+  out) and what was not, with a code (`source-not-allowed`, `clone-failed`,
+  `marketplace-unreadable`, `not-in-marketplace`, `plugin-unreadable`) and the reason; or the
+  problem when the settings could not be read. The service log has one line for it, a warning
+  when anything was not given. A repo that turns no plugin on gets no event. The `init` event
+  adds the plugins and skills Claude Code reports, and any plugin it could not load. The job
+  goes on whatever the record says: a fetcher that throws is recorded as a problem, and the job
+  runs without plugins.
+- **Seen live** ([live-checks.md](live-checks.md)): the `claude-plugins` check takes the
+  public marketplace's plugin, runs a session through `AgentRunner`, and finds its skill in the
+  `init` message, loaded once and from the job's folder, not installed by Claude Code itself
+  from the repo's settings; and an unstripped plugin's `SessionStart` hook and MCP server,
+  given in the same session, did not run, where a session without the factory's options ran
+  both. The `plugins-marketplace` check pushes a marketplace on a branch of its own in the
+  organization, and the fetcher cloned it with the factory's token, which no file kept held; a
+  second job at the same commit fetched nothing.
 
 ## Reference files
 
@@ -3796,10 +4074,13 @@ every repo's holdout folder ([Holdout suites](#holdout-suites)).
   reach, and one that runs without a sandbox an event saying so; the Job detail screen shows
   both, and marks the second beside the job's status.
 
-**Hosts it refused.** In a sandboxed stage, the agent runner reads every tool result for the
-runtime's `<sandbox_violations>` block and collects the hosts of its `deny network-outbound`
-lines (`refusedHosts` in `agent/sandbox.ts`: the port dropped, lower case, each once, in the
-order seen). It logs them as a warning and returns them as the result's `refusedHosts`. The
+**Hosts it refused.** In a sandboxed stage, the agent runner reads the result of each of the
+agent's Bash calls for the runtime's `<sandbox_violations>` block and collects the hosts of its
+`deny network-outbound` lines (`refusedHosts` in `agent/sandbox.ts`: the port dropped, lower
+case, each once, in the order seen). Only a command's result is read, for this and for a
+command refused because the sandbox stopped working: another tool's result, such as a
+discovery tool's answer, holds other people's text, which could be written to look like the
+sandbox's and have a person told to let a host through. It logs them as a warning and returns them as the result's `refusedHosts`. The
 stage runner names them with the setting that lets them through (`refusedHostsNote`, the
 `'agent'` wording): before the footer of a stage's comment (`withNoteBeforeFooter` in
 `stages/wording.ts`), or after the error of a failed one. Nothing is let through by it.
@@ -3944,7 +4225,7 @@ yet ([live-checks.md](live-checks.md#not-verified-live)).
 | `otelHeadersHelper` | a command, with telemetry on (docs) | `""`; the docs also say project files cannot set the telemetry exporter variables |
 | `proxyAuthHelper` | a command (SDK type) | `""` |
 | `enabledMcpjsonServers`, `enableAllProjectMcpServers`, `.mcp.json` | local MCP servers, outside the sandbox (docs) | `strictMcpConfig: true` (part 1): per the SDK's type, only servers passed by the factory, none, ignoring `.mcp.json`, settings and plugins |
-| `enabledPlugins`, `extraKnownMarketplaces` | a plugin's hooks (off), MCP servers (off), monitors and LSP servers, which run outside the sandbox (docs) | **not neutralised.** A map per plugin, so a value here cannot switch off names not known in advance. The docs say a project's marketplaces are installed only once the folder is trusted; the job's `HOME` (sandboxed stages) is a new folder with nothing installed. Whether an SDK session counts as trusted is not settled (below) |
+| `enabledPlugins`, `extraKnownMarketplaces` | a plugin's hooks (off), MCP servers (off), monitors and LSP servers, which run outside the sandbox (docs) | the factory fetches and loads them itself, without those parts ([A repo's plugins](#a-repos-plugins)). Claude Code did not install the repo's marketplace itself in a live session with a new `HOME` (`claude-plugins`, 11 December 2026, native Windows): the declared plugin was loaded once, from the job's folder. Not neutralised by a setting, which is a map per plugin |
 | `env` | variables for Claude Code and everything it starts: `ANTHROPIC_BASE_URL` or a provider switch would send the credential or the session elsewhere, `NODE_OPTIONS` or `LD_PRELOAD` would load code into what it starts outside the sandbox (git, ripgrep) | these pinned, since per the docs the highest layer's value of a variable applies and an empty value is none: `ANTHROPIC_BASE_URL` to the API's own address, `ANTHROPIC_AUTH_TOKEN` empty, `ANTHROPIC_API_KEY` empty when the job runs on a subscription token, `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY` `0`, `NODE_OPTIONS`, `LD_PRELOAD`, `LD_AUDIT`, `DYLD_INSERT_LIBRARIES`, `BASH_ENV`, `ENV` empty. **Open-ended**: any other variable a repo sets reaches Claude Code and what it starts (the proxy variables, `GIT_*`, `PATH`) |
 | `disableSkillShellExecution` | a repo's skills and commands running inline shell (docs) | `true` |
 | `agent` | a named agent's prompt, tools and model for the session (docs) | not neutralised; the factory's `tools`, `allowedTools` and `disallowedTools` options still apply (inferred) |
@@ -4157,8 +4438,9 @@ only the jobs of that branch's run are.
 ### A job's warm cache
 
 `warm-up/job-caches.ts` (`JobCaches`, story 652) gives a job its repo's cache. The stage runner
-calls it once the workspace is prepared (`giveCache`), before `checkedOut`, the setup commands
-and the agent, and sets the result as the workspace's `cache` (`JobCache`: key, folder, reads).
+calls it once the workspace is prepared and a fix has merged the target branch in (`giveCache`,
+after the kind's `merge` step), before `checkedOut`, the setup commands and the agent, and sets
+the result as the workspace's `cache` (`JobCache`: key, folder, reads).
 
 - **Which cache.** The newest key a warm-up of the repo filled and that is not removed
   (`filledCaches`, by `finishedAt`, each key with the commit its newest warm-up was keyed at and
@@ -4183,7 +4465,12 @@ and the agent, and sets the result as the workspace's `cache` (`JobCache`: key, 
   branch: a job on the default branch between a key-file change and its warm-up starts cold too,
   and the note once said its branch differed from the default branch's (bug 703). Before bug
   701 the newest cache was given whatever the branch's lock file, and a job on a Feature branch
-  whose story before it added a dependency failed offline. Starting cold does not let a job add
+  whose story before it added a dependency failed offline. The key files are those of the tree
+  the job builds: a fix of a pull request in conflict, or of one whose run built an earlier merge,
+  and a Feature run's catch-up job merge the target branch in first (the kind's `merge` step),
+  and the cache is chosen after it. Before bug 838 it was chosen before the merge, from the
+  branch as it was: a fix whose merge brought in the default branch's new crates in `Cargo.lock`
+  was given the cache, which lacked them, and its verification failed offline. Starting cold does not let a job add
   a dependency: that is still refused without `factory:allow-dependencies` (see
   [Dependency changes](#dependency-changes)).
 - **What is given** (`jobCachePlan`, pure). A `read` path is named in the job's `cacheReads`,
@@ -4704,12 +4991,13 @@ writes the task, runs the agent, takes the
 credit off its answer, and fails a safety-critical repo's plan or review that has no Safety
 impact section ([Safety-critical repos](#protected-and-watched-paths)). What differs by kind of stage is the kind's handler, from
 `kindHandlers` (`stages/kind-handlers.ts`): a `Record` over the kinds, each of which the
-compiler holds to three steps:
+compiler holds to four steps:
 
 | Step | When | Read and notes | Write | Review | Fix | Address | Test |
 |---|---|---|---|---|---|---|---|
 | `gather` | Before the checkout | Notes: the last pull request on record, when none is open | | Whether Azure DevOps reports the pull request in conflict, with its files, and when the review started (`reviewStart`) | The failed run, and, once the merge is worked out again (`freshMerge`), whether it conflicts or the latest run built an earlier merge (`outdatedBuild`, `decideFixStart`), or the reason not to fix | The open threads; none ends the job as done | |
-| `checkedOut` | Before the agent | Notes: where the change is | Refuses a branch on the remote the factory has no record of | Lists the watched files and the dependencies of the change (`review-run.ts`) | With a conflict or an outdated run: merges the target branch in (`mergeTarget`), then as `afterMerge` says: ends with nothing to do, pushes a clean merge with no agent (`pushMerge`), commits a clean merge for the agent to fix a run on top of, or leaves the conflicts to the agent | | |
+| `merge` | After the checkout, before the warm cache is chosen (`giveCache`) | | | | With a conflict or an outdated run: merges the target branch in (`mergeTarget`), so that the cache is matched to the merged tree (bug 838) | | |
+| `checkedOut` | Before the agent | Notes: where the change is | Refuses a branch on the remote the factory has no record of | Lists the watched files and the dependencies of the change (`review-run.ts`) | After a merge, as `afterMerge` says (`afterMergeTarget`): ends with nothing to do, pushes a clean merge with no agent (`pushMerge`), commits a clean merge for the agent to fix a run on top of, or leaves the conflicts to the agent | | |
 | `finish` | After the agent | The comment, with a plan's child tasks | Publishes (`publishing.ts`) | Waits for the pipeline run of the commit reviewed, adds its own finding for a conflict and for a failed run, then posts the findings, none for one an open thread already makes (`review-run.ts`) | Checks a resolution (`checkResolution`: markers, protected paths, unmerged paths), then publishes, the merge commit included, and posts a resolution's account on the pull request | Publishes, then replies in the threads | Publishes, then posts its account on the pull request |
 
 What a stage is comes from `STAGE_DEFINITIONS` (`stages/definitions.ts`): its heading, its
@@ -4864,6 +5152,210 @@ own (`UnknownSettingError`, `InvalidSettingError`, `ActionError`, `StartError`,
 status each is answered with; no error is told by its message. Sign-in and first-run setup
 (`auth/http.ts`) answer their own errors.
 
+## The discovery tools
+
+Plan, implement and review may be given read-only tools for what lies outside their own repo
+and work item (story 897): `search_code` and `search_work_items` (Azure DevOps Code Search and
+work item search), `get_work_item`, `list_repos`, `read_file` and `list_folder`, which read a
+repo at a branch, a tag or a commit and name the commit they read. Story 994 added
+`search_wiki` and `read_wiki_page` (a project's wiki or a code wiki), `list_pipeline_runs` and
+`get_pipeline_run` (a failed run's steps, their errors and the end of their logs),
+`list_pull_requests` and `get_pull_request` (its description and the threads people wrote), and
+`get_work_item_comments`, newest first. Comments are a tool of their own, not part of
+`get_work_item`: that call is also how a plan's work item sources are read at a pinned
+revision, which comments do not have, and its answer is already near the limit. They are the tools of an
+MCP server the factory runs in its own process, outside the agent's sandbox
+(`createSdkMcpServer` of the Agent SDK, `discovery/tools.ts`): the agent never holds an Azure
+DevOps credential and has no network for them, and `strictMcpConfig` still keeps every other
+MCP server out. The runner adds the server as the job's one `mcpServers` entry and its tools,
+`mcp__discovery__<tool>`, to the stage's `allowedTools`; the stage's own `tools` are not
+changed.
+
+**Who is given them.** A job of plan, implement or review (`DISCOVERY_STAGES` in
+`discovery/rules.ts`) is offered them when the `discovery` setting is on for its repo (off by
+default; see [settings.md](settings.md)), and given them only when a reader credential is
+stored: `DiscoveryTools.forJob` asks the injected `ReaderCredentialSource`
+(`ado/reader-credential.ts`) and gives none when it answers null, or cannot be read. The
+reader identity is meant to be one that may read the repos and work items a stage may draw
+on, and nothing more; Azure DevOps lets each call read only what it may. `startFactory`
+passes the stored reader (`readerCredentialFrom` in `ado/reader-credential.ts`; see [The
+reader credential](#the-reader-credential)), read afresh for each job and each call, with an
+`EntraTokens` of its own for a reader service principal, apart from the factory's.
+A job given them has the section in `apps/server/prompts/discovery.md` added to its prompt,
+and its prompt version marked `+discovery-`; a job not given them is told nothing.
+
+**What each answer is.** A line the factory writes, saying what was read and how much (the
+path, repo, project and commit; the count of what a search found), then what Azure DevOps
+gave inside a `<discovery_result>` block, defused like every untrusted block (see
+[Untrusted text in an agent's task](#untrusted-text-in-an-agents-task)), then, when it was
+cut, a line saying where and, for a file, the `from_line` to read on from (the line that was
+cut, given again whole; when one line alone is longer than an answer, the agent is pointed to
+`search_code` and the next line instead of being sent back to it). The limits are in
+`DISCOVERY_LIMITS`: one answer gives at most 16,000 characters of what Azure DevOps gave, a
+job 160,000 in all, and a job asks Azure DevOps at most 100 times; after either, each call is
+told there is no more and asks Azure DevOps nothing (`spentAnswer`). A search gives at most 25
+results, a file is read only up to 1 MiB, and a work item's text is cut as a related item's
+is, and so is a pull request's description; each comment of a pull request or a work item is
+cut to 2,000 characters (`commentChars`), and a run gives at most five failed steps
+(`runSteps`). A wiki page that is cut is read on from a line, as a file is. A call's arguments are checked first (`checkArguments`): nothing missing or unknown, a
+path without `..`, a project or repo name that is not dots alone, a ref that is a branch, a
+tag or a commit ID; a call that fails the check asks nothing of Azure DevOps and is answered
+as an error. A call is given up after 120 seconds,
+all its requests together (`callMs`), well before the MCP server's own limit of 180 seconds
+(`SERVER_TIMEOUT_MS`), so the agent is always given the factory's answer and a call it never
+saw is not counted. A refusal, a time-out or an organization without search is an answer that
+says so and what to do instead, never a failure of the job.
+
+**The record.** Each call is kept with the job as a `discovery` event: the tool, its
+arguments, what became of it (`answered`, `not-found`, `refused` by Azure DevOps, `no-search`
+when the factory knows no address of the organization's search service and asked nothing,
+`failed`, `timed-out`, `invalid` or `limit`), the characters it gave and whether they were cut.
+A valid call's arguments are kept as they were checked; an invalid call's, which may be
+anything the agent sent, are cut first (`recordedArguments`, `RECORDED_ARGUMENTS`: at most 8,
+names cut to 64 characters and values to 300), and the screen shows at most as many. The Job detail
+screen shows each as a "Discovery" line of the transcript (`discoveryEntry` in
+`apps/web/src/transcript.ts`), marked when the call failed, timed out or was not taken. The
+agent's call and the answer it was given are in the transcript as its other tool calls are.
+
+**Fakes.** Both fakes of Azure DevOps answer these calls (`FakeDiscoveryGateway` in
+`orchestrator/fakes.ts`, and the HTTP fake's search service and item routes), held to the
+contract's cases under "what the discovery tools read": among them a project that is not there,
+read and listed at a commit (404 `ProjectDoesNotExistWithNameException`, seen live), and a repo
+the reader identity has no membership to read, which it is not listed, not found in and
+refused (404) as one that is not there (not yet seen live; the `reader-memberships` live check
+is to show it). The HTTP fake answers the reader's own header (`addReader`) with
+`hideFromReaders`; the factory's own sees every repo. A search in the fakes finds what was
+committed at once; the real service indexes a push some time later. The contract also holds
+both to wikis (a page found by search read back by the path it gave, a code wiki, a page and a
+wiki that are not there), runs (by pipeline, branch and result, a failed run with and without
+log text), pull requests (by status and title, a description longer than a list gives) and
+comments (story 994).
+
+### The plan's sources
+
+A plan that relied on what it read with the tools ends with a fenced `sources` block (story
+898), as `apps/server/prompts/discovery-sources.md` tells a plan job given them: one source a
+line, `project/repo@ref path…` (the project left out for the job's own, a path with a space
+in double quotes, a folder for the files in it) or `work item <id>@<revision>`. A line with a
+control character, a format character (a bidirectional override, a zero-width mark) or a line
+or paragraph separator is refused, and so is a path with a double quote. The rules are
+pure, in `discovery/sources.ts`; the calls are in `discovery/source-fetch.ts`
+(`PlanSources`), made as the reader identity through the tools' own `DiscoveryGateway`.
+
+- **Pinned when the plan is written.** `parseSources` takes the last `sources` block out of
+  the plan's answer (at most 40 lines, 20 paths a line). `PlanSources.pin` reads each repo
+  source's paths with `list_folder`'s call, which finds the commit a branch or a tag is at once
+  and checks each path is there at that commit; a work item is read to check the revision, or
+  given its latest. The runner writes the plan with a `## Sources` section, the block with each
+  source pinned to a commit ID or a revision, then each line that could not be pinned, with
+  why (no such ref, no such path, no reader credential, a refusal). The block is written even
+  when nothing could be pinned, empty. That is the text the Plan work item holds, so approving
+  it approves its sources, and a rerun's answer gives the block again, which the factory reads
+  back without the section around it. Every other `sources` block of the plan is relabelled
+  `text` (`defuseSources`), and so is every one of a plan written without the tools: a plan
+  with no block is written as it was. The section is the last thing added to the plan's text:
+  the child tasks are made from its `tasks` block first, and the text with that block taken
+  out is defused again, since the text either side of it could join into a block of its own.
+- **Copied for implement and review.** While the setting gives the stage the tools,
+  implement reads the pinned lines from the plan it builds from (`plan.built.text`), and only
+  those of the block directly under the factory's `## Sources` heading and lead
+  (`pinnedFromPlan`), so no block the agent or a person wrote elsewhere is taken for it. A line
+  edited after approval is refused by the plan gate as any edit is, and one not pinned to a
+  full commit ID or a revision is listed as not pinned. The factory's own record is the
+  authority: a line is given only when it is one the work item's last succeeded plan job
+  recorded as pinned in its `sources` event (`sourcesOfLastPlan`, `recordedOnly`), the same
+  project, repo, commit and paths or work item and revision. That job is the one that wrote the
+  Plan work item implement builds from: its event names the Plan's ID and the revision it
+  wrote (`plan`), and the newest plan job with that Plan's ID and a revision no later than the
+  one approved is taken, so a later plan job of the same work item that wrote another Plan, or
+  none, is not. Any other line is listed as not
+  recorded, and without that record none of them is given, and the task says why. Review reads the lines its work item's
+  last succeeded implement job in the same repo was given, from that job's `sources` event
+  (`sourcesOfLastImplement`), so it reads the same copy. Retention keeps `sources` events
+  when it removes a transcript (`KEPT_EVENT_TYPE` in `retention/runner.ts`), so a plan approved
+  long after it was written still gives implement its sources; they go with the job record.
+  When that job has no `sources` event though its task had the factory's Sources section (the
+  record could not be written), the review's task says the factory has no record of what
+  implement was given (`unrecorded`; `taskHadSources`: its heading on a line of its own
+  over the lead that names the job's reference folder, which a work item's text inside the
+  task cannot); an implement given no sources has no event either. `PlanSources.fetch` copies them
+  into the job's reference folder, under `sources/<project>/<repo>-<commit12>/<path>` and
+  `sources/work-items/<id>-rev<revision>.md` (a work item's revision read with
+  `GET …/wit/workitems/{id}/revisions/{rev}?$expand=relations`, then whole as `get_work_item`
+  reads it), so the copies are read-only to the agent and removed with the job as the reference
+  files are. A folder gives its files one level down; a subfolder is listed as a source of its
+  own. Only text is copied, and `REFERENCE_LIMITS` holds for the reference files and the copies
+  together: once a job has as many files as it may, the rest of a folder is counted, not read.
+  A copy that cannot be made (not there, refused, too large, no credential, any failure) is
+  listed in the task's **Sources from the plan** section inside `<work_item>`, never fatal. A
+  folder lists at most 20 of its files and subfolders not copied (`MAX_LISTED_PER_PATH`), then
+  one line with how many more; the whole list, in the task and in the event, at most 100
+  (`MAX_SKIPPED`), the last line saying how many more.
+- **The record.** Each job keeps what it pinned or was given as a `sources` event: the plan's
+  `{stage, pinned, notPinned, plan}`, `plan` the `{id, rev}` of the Plan work item it wrote
+  (recorded once the plan is written, and only then; a plan job given the tools records every
+  plan it writes, one naming no sources as pinning none, so that `sourcesOfLastPlan` stops at the
+  newest job that wrote the Plan), implement's and review's
+  `{stage, pinned, files, skipped}`. The job page shows it in the transcript, and still does
+  once retention has removed the rest.
+- **What implement read beyond them.** After implement's agent, the runner reads the job's
+  `discovery` events and names on the pull request (and in its comment) each file, folder or
+  work item read with an `answered` `read_file`, `list_folder` or `get_work_item` that the
+  sources do not cover (`readsBeyond`, `sourceRelation`): a read at the pinned commit of a
+  listed path, of a file directly in a listed folder (as it is copied, one level down; the root
+  as a source is its own files), or of a folder on the way to a listed path. A read of a listed
+  path at another ref, or of a listed work item, which `get_work_item` reads at its latest
+  revision, is named and marked as a source read not as pinned. With no sources it names every
+  read. The note names the projects, repos, paths and work items the reader identity read, so
+  everyone who may read the pull request sees them, which may be more people than may read
+  those repos and work items. The transcript reaches further: it keeps every answer whole, for
+  everyone who may sign in to the dashboard (see SECURITY.md). Give the reader identity only
+  what those people may know of.
+- Out of scope: a plan kept as a comment (no plan work item) and the stories of a Feature run,
+  whose plans are kept with the run, are pinned but not copied for implement.
+
+### The review against the sources
+
+A review whose change writes documents checks them against the plan's sources (story 899). The
+decisions are pure, in `discovery/source-check.ts`; the runner and `review-run.ts` act on them.
+
+- **Documents, from the changed files alone.** `checkChange` gives the review the files the
+  pull request changes against the commit it shares with its target branch, as it does for the
+  watched files. `documentsWritten` keeps each one added, modified, renamed, copied or changed
+  in type whose name ends in one of `DOCUMENT_EXTENSIONS` (`.md`, `.markdown`, `.mdx`, `.rst`,
+  `.adoc`, `.asciidoc`, `.org`) or is one of `DOCUMENT_NAMES` (`README`, `CHANGELOG`,
+  `CONTRIBUTING`, in any case, bare or with `.txt`), by its new path; a deletion is not one, nor a rename git scores 100 (the text unchanged).
+  Other `.txt` files are not: as often a build's input or data (`CMakeLists.txt`,
+  `requirements.txt`, `robots.txt`, a fixture) as prose. A change of
+  code and documents together counts: the check is of what the documents say. A change that
+  cannot be listed has no documents.
+- **Whether it runs.** `sourceCheck` says nothing (null) when the review was not given the
+  discovery tools (the setting is off, or no reader credential is stored), the change writes no
+  document, or the review was given no sources (`giveSources` found none from the work item's
+  last implement job, or the factory has no record of what that job was given, which the task says): such a
+  review is as it was before story 899. Otherwise the check runs
+  against the sources of which `giveSources` copied at least one file or work item
+  (`checked`), a copy known for a source's by the words `source-fetch.ts` gives it (`copyOf`:
+  the work item and revision, or the repo, project, commit and a path the source names or a
+  folder it names holds); the rest are `uncopied`. It does not run, and the summary says so,
+  when none of them could be copied (`not-copied`).
+- **The prompt.** When it runs, `apps/server/prompts/review-sources.md` is added to the
+  review's instructions after the discovery tools' section (`withSourceCheck`, version
+  `+source-check-`), once the change is listed, as the conflict and warm-cache sections are. It
+  asks for a finding for each claim about another repo or work item that the copies contradict
+  or do not support: medium when it would mislead a reader, high when trusting it would lead
+  to something wrong, low only when it would mislead nobody. A claim resting on a source the
+  task lists as not copied is no finding for that: the reviewer reads it with the tools at its
+  pinned commit or revision, or says in the verdict that it could not be checked.
+- **The summary.** `sourceCheckNote` ends the review's summary, on the work item (and on a
+  Feature's pull request for the review of a whole Feature): that the check ran, with the
+  sources it was checked against, then those with nothing copied, so not checked against
+  (whatever the reason: a failure, or only subfolders or binary files skipped by design), each list
+  naming its first 10 and counting the rest, and each source its first 3 paths; or that it did
+  not, and why. Paths are in code spans fenced longer than any run of backticks in them, so
+  each reads exactly. With no note (null),
+  the summary is as before.
+
 ## Untrusted text in an agent's task
 
 A task holds text the factory did not write: the work item, a rerun's previous result and
@@ -4873,11 +5365,13 @@ the watched files a review's change touches, and the findings of earlier reviews
 Each sits in a
 block (`<work_item>`, `<previous_result>`, `<earlier_work_item>`, `<feedback_comments>`, `<review_comments>`,
 `<pipeline_output>`, `<failed_step_logs>`, `<watched_files>`, `<earlier_findings>`, `<last_review>`), which the stage's prompt tells the agent is data,
-not instructions. There is one list of these names, `UNTRUSTED_BLOCKS` in
-`stages/blocks.ts`, and one defuser, `defuseBlocks`, which turns the `<` of any of them, open
+not instructions. A discovery tool's answer puts what Azure DevOps gave in a
+`<discovery_result>` block, in the agent's tool results rather than its task. There is one
+list of these names, `UNTRUSTED_BLOCKS` in `stages/blocks.ts` (the task's blocks,
+`TASK_BLOCKS`, and the tools', `TOOL_BLOCKS`), and one defuser, `defuseBlocks`, which turns the `<` of any of them, open
 or close, in any case, into `&lt;`. Every block is written by `untrustedBlock`, which defuses
 its whole body, so a work item cannot hold a fake `<review_comments>` block or a
-`</pipeline_output>`; branch and pipeline names from Azure DevOps outside the blocks are
+`</pipeline_output>`, nor a fake `<discovery_result>`; branch and pipeline names from Azure DevOps outside the blocks are
 defused too. Before, each block defused only its own tag. `blocksFor(stage)` in
 `stages/definitions.ts` says which blocks a stage's task can hold. `prompt-blocks.test.ts`
 checks it against the tasks `taskMessage` writes, and `prompts.integration.test.ts` against the

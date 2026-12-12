@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import type { CredentialsView, CredentialTestResult, CredentialView } from '@sigil-factory/shared';
+import type { CredentialsView, CredentialTestResult, CredentialView, ReaderView } from '@sigil-factory/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { AdoClient, AdoHttpError, type AdoCredential } from '../ado/client.js';
 import { AdoDirectory } from '../ado/directory.js';
@@ -17,8 +17,10 @@ import { CREDENTIAL_NAMES, CredentialUnreadableError, type CredentialInfo, type 
 import { isSlackToken } from '../credentials/validate.js';
 import { SlackApi, SlackApiError } from '../notify/slack-api.js';
 import { afterPassword } from './route-context.js';
-import { parseCredential, parseServicePrincipal } from './validation.js';
-import { adoCredentialInUse, adoTestResult } from './views.js';
+import { readerShown } from '../credentials/reader.js';
+import { ReaderAccessMonitor } from '../credentials/reader-check.js';
+import { parseCredential, parseReader, parseServicePrincipal } from './validation.js';
+import { adoCredentialInUse, adoTestResult, readerTestResult } from './views.js';
 import type { SettingsRepository } from '../db/settings.js';
 import type { FactoryHost } from '../factory.js';
 
@@ -38,6 +40,8 @@ export interface CredentialRouteDependencies {
   models?: Pick<ClaudeModels, 'refresh' | 'stored'>;
   /** Told when a Slack token is stored or deleted, which may open or close the connection button presses arrive over. */
   slackChanged?: () => void;
+  /** The check of the reader credential's access. The service shares the one that checks at start-up; without one, the routes make their own. */
+  reader?: ReaderAccessMonitor;
 }
 
 const CLAUDE_NAMES = new Set<string>([CREDENTIAL_NAMES.claudeSubscriptionToken, CREDENTIAL_NAMES.claudeApiKey]);
@@ -76,6 +80,15 @@ export function registerCredentialRoutes(app: FastifyInstance, deps: CredentialR
    * once: the 10 minutes between refreshes do not apply.
    */
   const claudeChanged = () => void deps.models?.refresh('credential').catch((error: unknown) => app.log.warn({ err: error }, 'could not refresh the list of Claude models'));
+  const reader =
+    deps.reader ?? (store ? new ReaderAccessMonitor({ store, organizationUrl: () => settings.getOrganizationUrl(), fetch: deps.fetch, logger: app.log }) : null);
+
+  /** What may be shown of the stored reader, with the last check of its access; null when none is stored or it cannot be read. */
+  const readerView = (stored: CredentialInfo[], organizationUrl: string | null): ReaderView | null => {
+    const info = stored.find((entry) => entry.name === CREDENTIAL_NAMES.azureDevOpsReader && entry.readable);
+    const shown = info ? readerShown(info.details) : null;
+    return info && shown && reader ? { ...shown, access: reader.view(info, organizationUrl) } : null;
+  };
 
   const view = async (): Promise<CredentialsView> => {
     const stored = store ? await store.list() : [];
@@ -98,6 +111,8 @@ export function registerCredentialRoutes(app: FastifyInstance, deps: CredentialR
       azureDevOpsChoice,
       azureDevOpsInUse: adoCredentialInUse(azureDevOpsChoice, list),
       servicePrincipal: principal ? servicePrincipalView(principal.details) : null,
+      // The URL the check reads, so a check made before it was set, or with another, is made again.
+      reader: readerView(stored, await settings.getOrganizationUrl()),
       factory: { running: host.factory !== null, reason: host.current.started ? null : host.current.reason },
     };
   };
@@ -192,6 +207,33 @@ export function registerCredentialRoutes(app: FastifyInstance, deps: CredentialR
     return view();
   });
 
+  /**
+   * Stores or replaces the reader credential, a personal access token or a service principal,
+   * as one credential, so the one replaces the other. Like every credential it needs the
+   * password again, and nothing secret is logged, audited or answered. Its access is checked
+   * before the answer, which says what was found: a reader that can write is stored all the
+   * same, with a warning.
+   */
+  app.post(`/api/credentials/${CREDENTIAL_NAMES.azureDevOpsReader}`, async (request, reply): Promise<CredentialsView | FastifyReply> => {
+    const name = CREDENTIAL_NAMES.azureDevOpsReader;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const target = await guard(reply, name, request.user!, body.password, true, request.sessionToken);
+    if (!target) {
+      return reply;
+    }
+    const parsed = parseReader(body, Date.now());
+    if (!parsed.ok) {
+      return reply.code(400).send({ error: parsed.error });
+    }
+    const { value, hint, details, expiresAt } = parsed.value;
+    await target.set(name, value, { hint, details, expiresAt });
+    // The details are what may be shown: the kind, and a service principal's IDs and thumbprint.
+    app.log.info({ user: request.user, credential: name, ...details }, 'reader credential stored from the dashboard');
+    await deps.audit?.record({ actor: request.user!, action: 'credential.store', target: name, detail: { ...details, expiresAt } });
+    await reader?.check('stored');
+    return view();
+  });
+
   app.post('/api/credentials/:name', async (request, reply): Promise<CredentialsView | FastifyReply> => {
     const { name } = request.params as { name: string };
     const body = (request.body ?? {}) as Record<string, unknown>;
@@ -256,6 +298,11 @@ export function registerCredentialRoutes(app: FastifyInstance, deps: CredentialR
     }
     if (!value) {
       return { outcome: 'failed', message: 'It is not stored.' };
+    }
+
+    // The reader is tested by checking its access again, which the Credentials screen then shows.
+    if (name === CREDENTIAL_NAMES.azureDevOpsReader) {
+      return readerTestResult((await reader?.check('asked')) ?? null);
     }
 
     if (name === CREDENTIAL_NAMES.azureDevOpsPat || name === CREDENTIAL_NAMES.azureDevOpsServicePrincipal) {

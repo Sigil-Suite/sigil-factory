@@ -8,6 +8,8 @@ import { Readable } from 'node:stream';
 import { STAGES } from '@sigil-factory/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ClaudeModelEntry } from '@sigil-factory/shared';
+import { fakeAzureDevOps } from '../../../e2e/harness/fake-azure-devops.js';
+import { authorizationHeader } from './ado/client.js';
 import type { ClaudeCredential } from './agent/environment.js';
 import { LIVE_LIST, scriptedProbe } from './agent/testing.js';
 import { ADO_CREDENTIAL_TAKEN_UP } from './cli-service-principal.js';
@@ -366,6 +368,96 @@ describe('admin command', () => {
       expect(await run('set-credential', 'azure-devops-service-principal')).toBe(1);
       expect(err.at(-1)).toContain('The service principal has several parts. Store it with:');
       expect(secretPrompts).toEqual([]);
+    });
+  });
+
+  describe('the reader', () => {
+    const READER_TOKEN = 'reader-pat-0123456789abcdef-QRST';
+    const TENANT = '11111111-2222-4333-8444-555555555555';
+    const CLIENT = '66666666-7777-4888-9999-000000000000';
+    const CLIENT_SECRET = 'Abc8Q~test-secret-value_0123456789.WXYZ';
+    const stored = async () => {
+      const { db, close } = await openDatabase(path.join(root, 'data', 'factory.db'));
+      try {
+        const store = new CredentialStore(db, loadMasterKey({ file: keyFile })!);
+        return { value: await store.get('azure-devops-reader'), info: await store.info('azure-devops-reader'), pat: await store.get('azure-devops-pat') };
+      } finally {
+        close();
+      }
+    };
+
+    beforeEach(async () => {
+      await run('generate-master-key', keyFile);
+      out = [];
+    });
+
+    it('stores a token read through the hidden prompt, checks it against Azure DevOps, warns when it can write, and never prints it', async () => {
+      const ado = fakeAzureDevOps();
+      const withAdo = (...argv: string[]) => runCli(argv, { ...io(), fetch: ado.fetch });
+      await withAdo('set-organization', ado.organizationUrl);
+      secret = `${READER_TOKEN}\n`;
+      out = [];
+
+      expect(await withAdo('set-reader', 'pat', '--expires', '2027-03-01')).toBe(0);
+
+      expect(secretPrompts).toEqual(['Reader personal access token (Code: Read and Work Items: Read only): ']);
+      // The fake lets any token it was not told is a reader write, as a full-scope token may.
+      expect(out).toEqual([
+        'Stored the reader credential discovery reads with: a personal access token ending in QRST, expires 2027-03-01. It is never given to an agent, and is used from the next request.',
+        expect.stringMatching(/^Warning: it can write\. The token can write: its scopes let it change work items, code, pull request comments, wikis and builds\. .* Azure DevOps says it belongs to /),
+      ]);
+      const { value, info, pat } = await stored();
+      expect(JSON.parse(value!)).toEqual({ version: 1, kind: 'pat', token: READER_TOKEN });
+      expect(info).toMatchObject({ details: { kind: 'pat' }, expiresAt: Date.parse('2027-03-01T23:59:59Z') });
+      // It is not the factory's own token.
+      expect(pat).toBeNull();
+
+      out = [];
+      expect(await run('status')).toBe(0);
+      expect(output()).toContain('  azure-devops-reader: a personal access token ending in QRST, expires 2027-03-01');
+      expect(output() + err.join('\n')).not.toContain(READER_TOKEN);
+    });
+
+    it('says no write access was found for a token with read scopes only', async () => {
+      const ado = fakeAzureDevOps();
+      ado.addReader(authorizationHeader({ kind: 'pat', token: READER_TOKEN }));
+      await run('set-organization', ado.organizationUrl);
+      secret = READER_TOKEN;
+      out = [];
+
+      expect(await runCli(['set-reader', 'pat'], { ...io(), fetch: ado.fetch })).toBe(0);
+
+      expect(out.at(-1)).toBe('No write access found: Azure DevOps refused a change of work items, code, pull request comments, wikis and builds for want of a scope. Other scopes, such as Packaging, Release and Service Connections, are not checked. Azure DevOps says it belongs to reader@example.com.');
+    });
+
+    it('stores a service principal in its place, says when its access could not be checked, and is deleted with delete-credential', async () => {
+      secret = `${READER_TOKEN}\n`;
+      await run('set-reader', 'pat');
+      secret = `${CLIENT_SECRET}\n`;
+      out = [];
+
+      expect(await run('set-reader', 'service-principal', TENANT, CLIENT, 'secret')).toBe(0);
+
+      expect(secretPrompts.at(-1)).toBe(`Client secret for ${CLIENT} (its value, not its ID): `);
+      expect(out).toEqual([
+        `Stored the reader credential discovery reads with: a service principal: tenant ${TENANT}, client ${CLIENT}, client secret ending in WXYZ, no expiry day recorded. It is never given to an agent, and is used from the next request.`,
+        'Whether it can write could not be told: no Azure DevOps organization URL is set.',
+      ]);
+      expect(JSON.parse((await stored()).value!)).toEqual({ version: 1, kind: 'service-principal', principal: { version: 1, tenantId: TENANT, clientId: CLIENT, method: 'secret', secret: CLIENT_SECRET } });
+      expect(output()).not.toContain(CLIENT_SECRET);
+
+      out = [];
+      expect(await run('delete-credential', 'azure-devops-reader')).toBe(0);
+      expect(out).toEqual(['Deleted azure-devops-reader.']);
+      expect((await stored()).value).toBeNull();
+    });
+
+    it('is not stored by set-credential, which points to set-reader, and shows its usage for no kind', async () => {
+      expect(await run('set-credential', 'azure-devops-reader')).toBe(1);
+      expect(err.at(-1)).toContain('set-reader pat');
+      expect(await run('set-reader')).toBe(1);
+      expect(secretPrompts).toEqual([]);
+      expect((await stored()).value).toBeNull();
     });
   });
 

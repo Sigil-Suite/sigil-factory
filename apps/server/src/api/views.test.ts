@@ -8,6 +8,7 @@ import { BEARER_REFUSED } from '../ado/client.js';
 import {
   adoCredentialInUse,
   adoTestResult,
+  readerTestResult,
   analyticsByDay,
   auditEntryView,
   auditExportRows,
@@ -444,6 +445,19 @@ describe('testing an Azure DevOps credential', () => {
   });
 });
 
+describe('testing the reader', () => {
+  it('passes a reader that was checked, with a warning when it can write, and fails one whose access could not be told', () => {
+    const at = 0;
+    expect(readerTestResult({ state: 'read-only', owner: 'Reader (reader@example.com)', message: 'It has no write permission.', checkedAt: at })).toEqual({
+      outcome: 'passed',
+      message: 'Azure DevOps accepted it as Reader (reader@example.com). It has no write permission.',
+    });
+    expect(readerTestResult({ state: 'can-write', owner: null, message: 'The token can write.', checkedAt: at })).toEqual({ outcome: 'passed', message: 'Azure DevOps accepted it. Warning: The token can write.' });
+    expect(readerTestResult({ state: 'unknown', owner: null, message: 'Whether it can write could not be told: busy.', checkedAt: at })).toEqual({ outcome: 'failed', message: 'Whether it can write could not be told: busy.' });
+    expect(readerTestResult(null)).toEqual({ outcome: 'failed', message: 'It is not stored.' });
+  });
+});
+
 describe('the Azure DevOps credential in use', () => {
   const entry = (name: string, over: { stored?: boolean; readable?: boolean } = {}) => ({ name, stored: true, readable: true, hint: '', updatedAt: T0, expiresAt: null, ...over });
   const both = [entry('azure-devops-pat'), entry('azure-devops-service-principal')];
@@ -467,7 +481,7 @@ describe('credentials', () => {
       { name: 'slack-webhook-url', hint: 'abcd', readable: true, updatedAt: T0, expiresAt: null, createdAt: T0 },
     ] as Parameters<typeof credentialViewsOf>[0]);
 
-    expect(views.map((view) => view.name).sort()).toEqual(['azure-devops-pat', 'azure-devops-service-principal', 'claude-api-key', 'claude-subscription-token', 'slack-app-token', 'slack-bot-token']);
+    expect(views.map((view) => view.name).sort()).toEqual(['azure-devops-pat', 'azure-devops-reader', 'azure-devops-service-principal', 'claude-api-key', 'claude-subscription-token', 'slack-app-token', 'slack-bot-token']);
     expect(views.find((view) => view.name === 'azure-devops-pat')).toEqual({ name: 'azure-devops-pat', stored: true, hint: 'wxyz', readable: true, updatedAt: T0, expiresAt: T0 + DAY });
     expect(views.find((view) => view.name === 'claude-api-key')).toEqual({ name: 'claude-api-key', stored: false, hint: '', readable: false, updatedAt: null, expiresAt: null });
   });

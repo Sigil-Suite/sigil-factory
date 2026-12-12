@@ -28,6 +28,7 @@ const view = (over: Partial<CredentialsView> = {}): CredentialsView => ({
   azureDevOpsChoice: 'pat',
   azureDevOpsInUse: null,
   servicePrincipal: null,
+  reader: null,
   factory: { running: true, reason: null },
   ...over,
 });

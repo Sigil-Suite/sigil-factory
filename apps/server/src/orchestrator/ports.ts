@@ -750,7 +750,7 @@ export interface FailedBuildStep {
   errors: string[];
   /** The last lines of its log, oldest first, without their timestamps; none when it has no log. */
   logTail: string[];
-  /** How many lines its log has in all; 0 when it has none. */
+  /** How many lines its log has in all; 0 when it has none, or when no line was asked for, and its log was not read. */
   logLines: number;
   /**
    * The command it ran, as the head of its log shows it (`stepCommand`); null when its log does
@@ -773,15 +773,85 @@ export interface BuildGateway {
   /**
    * The steps of a run that failed, in the order Azure DevOps lists them: at most `limits.steps`
    * of them, each with the job it ran in, its errors, and the last `limits.lines` lines of its
-   * log. A run with no timeline (one that stopped before any step ran) has none.
+   * log; with no line asked for, no log is read, and a step's command is not known. A run with no
+   * timeline (one that stopped before any step ran) has none.
    */
-  failedSteps(project: string, buildId: number, limits: { steps: number; lines: number }): Promise<FailedSteps>;
+  failedSteps(project: string, buildId: number, limits: { steps: number; lines: number }, signal?: AbortSignal): Promise<FailedSteps>;
   /**
    * The errors and warnings recorded on the steps of a run, whatever its result, in the
    * order Azure DevOps lists the steps. A step with neither is left out. Nothing is
    * shortened here: the caller decides how much to pass on.
    */
   issues(project: string, buildId: number): Promise<BuildStepIssues[]>;
+}
+
+/** Who Azure DevOps says a credential belongs to, as `connectionData` names it. */
+export interface AccessIdentity {
+  id: string;
+  name: string;
+  /** The sign-in name, empty when Azure DevOps gives none. */
+  signIn: string;
+  kind: 'app' | 'person' | 'unknown';
+}
+
+/**
+ * Whether a personal access token's scopes let it write, told by a request that would write
+ * and cannot: `granted` when Azure DevOps went past the scope and refused the request itself
+ * (400), `refused` when it refused the token for want of the scope (401).
+ */
+export type WriteScopeAnswer = 'granted' | 'refused';
+
+/** What the scope probes ask a token may change: work items, code, pull request comments, wikis and builds. */
+export interface WriteScopes {
+  workItems: WriteScopeAnswer;
+  code: WriteScopeAnswer;
+  pullRequestThreads: WriteScopeAnswer;
+  wiki: WriteScopeAnswer;
+  builds: WriteScopeAnswer;
+}
+
+/** A write permission an identity has: in a project, or in one repo or area node of it. */
+export interface WritePermission {
+  project: string;
+  /** The repo, for a permission on one repo; null otherwise. */
+  repo: string | null;
+  /** The area node's path below the project's root area (`Team\Web`), for a permission on a child area; null otherwise. */
+  area: string | null;
+  /** What it may do, as Azure DevOps names the permission: "Contribute", "Edit work items in this node". */
+  permission: string;
+}
+
+/**
+ * How far a search of write permissions has got, kept up as it goes, so a caller that runs out
+ * of time can still say what was found, and how much was left.
+ */
+export interface PermissionSearch {
+  /** The write permissions found so far. */
+  found: WritePermission[];
+  /** How many projects there are to check; null until they are listed. */
+  projects: number | null;
+  /** How many of them have been checked in full. */
+  checked: number;
+  /** What could not be looked at in full, each a sentence. */
+  unchecked: string[];
+}
+
+/**
+ * What the reader credential's check asks Azure DevOps about whoever the credential belongs
+ * to (`credentials/reader-access.ts` decides from the answers). Every call reads or is refused:
+ * none writes anything.
+ */
+export interface AccessGateway {
+  /** Who the credential belongs to; null when Azure DevOps named nobody. */
+  whoAmI(): Promise<AccessIdentity | null>;
+  /** For a personal access token: whether its scopes let it change work items, code, pull request comments, wikis and builds. */
+  writeScopes(): Promise<WriteScopes>;
+  /**
+   * The write permissions the identity has on the projects it can see, their repos and their
+   * area nodes; none for a reader. It may stop once it has found some: it says whether the
+   * identity can write, not everything it may do. `search` is kept up as it goes.
+   */
+  writePermissions(search?: PermissionSearch): Promise<WritePermission[]>;
 }
 
 export interface Usage {
@@ -902,3 +972,214 @@ export interface StageRunner {
    */
   run(job: JobRow, workItem: WorkItemSnapshot, signal: AbortSignal, settings: JobSettings, progress?: StageProgress): Promise<StageOutcome>;
 }
+
+/**
+ * What the discovery tools read of Azure DevOps (story 897), with the reader identity's
+ * credential: searches across the organization, a work item, the repos, and a file or a folder
+ * at a commit. Only reads: nothing here changes anything. A refusal (401, 403, 404 and the like)
+ * is thrown with its `status`, as every gateway's is; what is merely not there once the commit
+ * is found is an answer of its own (`DiscoveredFile`, `DiscoveredFolder`).
+ */
+export interface DiscoveryGateway {
+  /** Code Search, in the whole organization or in one project, and in one repo of it. */
+  searchCode(search: { text: string; project?: string; repo?: string; top: number }, signal?: AbortSignal): Promise<CodeSearchAnswer>;
+  /** Work item search, in the whole organization or in one project. */
+  searchWorkItems(search: { text: string; project?: string; top: number }, signal?: AbortSignal): Promise<WorkItemSearchAnswer>;
+  /** A work item read whole, wherever its project is, with its links. */
+  readWorkItem(id: number, signal?: AbortSignal): Promise<DiscoveredWorkItem>;
+  /**
+   * A work item as it was at a revision, read whole as `readWorkItem` reads it now, with its links
+   * (story 898: the revision a plan's source pins). A revision it never had is refused (404).
+   */
+  readWorkItemAt(id: number, rev: number, signal?: AbortSignal): Promise<DiscoveredWorkItem>;
+  /** The repos of one project, or of every project the identity may read. */
+  listRepos(project: string | null, signal?: AbortSignal): Promise<DiscoveredRepo[]>;
+  /** A file of a repo at a branch, a tag or a commit (its default branch without `ref`), at most `maxBytes` of it. */
+  readFile(at: { project: string; repo: string; path: string; ref: string | null; maxBytes: number }, signal?: AbortSignal): Promise<DiscoveredFile>;
+  /** The files and folders in a folder of a repo, one level down, at a branch, a tag or a commit (its default branch without `ref`). */
+  listFolder(at: { project: string; repo: string; path: string; ref: string | null }, signal?: AbortSignal): Promise<DiscoveredFolder>;
+  /** Wiki search, in the whole organization or in one project: project wikis and code wikis alike (story 994). */
+  searchWiki(search: { text: string; project?: string; top: number }, signal?: AbortSignal): Promise<WikiSearchAnswer>;
+  /**
+   * A page of a wiki of a project, by its page path, with the paths of the pages under it; the
+   * project's own wiki when `wiki` is null. A page that is not there, or a project with no wiki of
+   * its own, is an answer; a wiki that is not there is refused (404).
+   */
+  readWikiPage(at: { project: string; wiki: string | null; path: string }, signal?: AbortSignal): Promise<DiscoveredWikiPage>;
+  /** A project's pipeline runs, newest queued first: of one pipeline by its ID, or of all; on one branch (a full ref), or any; of one result, or any. */
+  listPipelineRuns(query: { project: string; pipeline: number | null; branch: string | null; result: string | null; top: number }, signal?: AbortSignal): Promise<DiscoveredRun[]>;
+  /**
+   * A pipeline run of a project by its ID, with its failed steps as `BuildGateway.failedSteps` reads
+   * them (at most `steps`, each with the last `lines` lines of its log, and no log read at all for
+   * 0), and why Azure DevOps refused to start it, if it did. A run that is not there is refused (404).
+   */
+  readPipelineRun(at: { project: string; run: number; steps: number; lines: number }, signal?: AbortSignal): Promise<DiscoveredRunDetail>;
+  /** A repo's pull requests, newest first: of one status or all, and only those whose title holds `title`, any case, when it is given. */
+  listPullRequests(query: { project: string; repo: string; status: PullRequestStatusFilter; title: string | null; top: number }, signal?: AbortSignal): Promise<DiscoveredPullRequest[]>;
+  /** A pull request of a repo by its ID, with its whole description, its reviewers and the threads people wrote, as Azure DevOps lists them. */
+  readPullRequest(at: { project: string; repo: string; id: number }, signal?: AbortSignal): Promise<DiscoveredPullRequestDetail>;
+  /** A work item's comments, wherever its project is, newest first: at most `top` of them, and how many it has in all. */
+  readWorkItemComments(id: number, top: number, signal?: AbortSignal): Promise<DiscoveredComments>;
+}
+
+/** A page of a wiki that wiki search found, by the page path `readWikiPage` takes, with the passages that matched, without the search's highlighting. */
+export interface WikiSearchHit {
+  project: string;
+  wiki: string;
+  path: string;
+  highlights: string[];
+}
+export type WikiSearchAnswer = SearchAnswer<WikiSearchHit>;
+
+/** A wiki page read, or why it was not: no such page in the wiki, or no wiki of the project's own. */
+export type DiscoveredWikiPage =
+  | { kind: 'page'; project: string; wiki: string; path: string; content: string; subPages: string[] }
+  | { kind: 'missing'; project: string; wiki: string; path: string }
+  | { kind: 'no-wiki'; project: string; wikis: string[] };
+
+/** A pipeline run as discovery lists it. Times are as Azure DevOps gives them (ISO, UTC); `result` is null until it finishes. */
+export interface DiscoveredRun {
+  id: number;
+  number: string;
+  pipeline: { id: number; name: string };
+  status: string;
+  result: string | null;
+  /** The full ref it ran on, such as `refs/heads/main` or `refs/pull/7/merge`. */
+  branch: string | null;
+  commit: string | null;
+  reason: string | null;
+  queued: string | null;
+  finished: string | null;
+}
+
+/** A pipeline run read by its ID: what it is, its failed steps, and what Azure DevOps refused to start it for. */
+export interface DiscoveredRunDetail extends DiscoveredRun {
+  failed: FailedSteps;
+  refused: BuildIssue[];
+}
+
+/** Which pull requests a list gives, by their status. */
+export type PullRequestStatusFilter = 'active' | 'completed' | 'abandoned' | 'all';
+
+/** A pull request as discovery lists it. */
+export interface DiscoveredPullRequest {
+  id: number;
+  project: string;
+  repo: string;
+  title: string;
+  /** `active`, `completed` or `abandoned`. */
+  status: string;
+  isDraft: boolean;
+  author: string;
+  /** The branches, without `refs/heads/`. */
+  source: string;
+  target: string;
+  created: string | null;
+  closed: string | null;
+}
+
+/** A comment of a pull request's thread, as discovery reads it: who wrote it, by display name, and its text. */
+export interface DiscoveredThreadComment {
+  author: string;
+  text: string;
+}
+
+/** A pull request read by its ID: its whole description, its reviewers' votes, and the threads people wrote, each with its status and where it is. */
+export interface DiscoveredPullRequestDetail extends DiscoveredPullRequest {
+  description: string;
+  reviewers: { name: string; vote: number }[];
+  threads: { id: number; status: string | null; filePath: string | null; line: number | null; comments: DiscoveredThreadComment[] }[];
+}
+
+/** A work item's comments as discovery reads them, newest first, as text; `total` is how many it has in all. */
+export interface DiscoveredComments {
+  id: number;
+  project: string;
+  total: number;
+  comments: { author: string; created: string; text: string }[];
+}
+
+/** A search's answer: how many there are in all, those given, and the service's information code (0 for a full answer). */
+interface SearchAnswer<T> {
+  total: number;
+  hits: T[];
+  infoCode: number;
+}
+
+/** A file Code Search found: where it is, on which branch at which commit, and how many matches it holds. */
+export interface CodeSearchHit {
+  project: string;
+  repo: string;
+  path: string;
+  branch: string | null;
+  commit: string | null;
+  matches: number;
+}
+export type CodeSearchAnswer = SearchAnswer<CodeSearchHit>;
+
+/** A work item that work item search found, with the passages that matched, without the search's highlighting. */
+export interface WorkItemSearchHit {
+  id: number;
+  project: string;
+  type: string;
+  state: string;
+  title: string;
+  highlights: string[];
+}
+export type WorkItemSearchAnswer = SearchAnswer<WorkItemSearchHit>;
+
+/** A work item as discovery reads it: what a stage is given of a related work item (`relatedContent`), and its links. */
+export interface DiscoveredWorkItem extends Pick<RelatedWorkItem, 'id' | 'type' | 'state' | 'stateCategory' | 'title' | 'attributes' | 'fields'> {
+  project: string;
+  rev: number;
+  /** Its links: to a work item by its ID, with what that item is where it could be read, and to anything else by its address. */
+  links: DiscoveredLink[];
+}
+
+/** A link of a work item discovery read: its name, and the work item it leads to or the address of what else it leads to. */
+export interface DiscoveredLink {
+  relation: string;
+  id: number | null;
+  url: string;
+  title?: string;
+  type?: string;
+  state?: string;
+}
+
+/** A repo as discovery lists it. */
+export interface DiscoveredRepo {
+  project: string;
+  name: string;
+  /** Its default branch, without `refs/heads/`; null for an empty repo. */
+  defaultBranch: string | null;
+}
+
+/** What a branch, a tag or a commit was found to be: its kind, its name (the default branch's for none given), and the commit. */
+export interface ResolvedRef {
+  kind: 'branch' | 'tag' | 'commit';
+  name: string;
+  commit: string;
+}
+
+/** Where discovery read, once the ref was found: the repo, the path, and the commit. */
+export interface ReadAt {
+  project: string;
+  repo: string;
+  path: string;
+  ref: ResolvedRef;
+}
+
+/** A ref that is no branch, tag or commit of the repo, or a repo with no default branch. */
+export interface NoRef {
+  kind: 'no-ref';
+  project: string;
+  repo: string;
+  /** The ref as given; null for the default branch of a repo that has none. */
+  ref: string | null;
+}
+
+/** A file read at a commit, or why it was not. `text` is null for a file that is not text. */
+export type DiscoveredFile = (ReadAt & { kind: 'file'; bytes: number; text: string | null }) | (ReadAt & { kind: 'folder' | 'missing' }) | (ReadAt & { kind: 'too-large'; maxBytes: number }) | NoRef;
+
+/** A folder listed at a commit, or why it was not. */
+export type DiscoveredFolder = (ReadAt & { kind: 'folder'; entries: { path: string; folder: boolean }[] }) | (ReadAt & { kind: 'file' | 'missing' }) | NoRef;

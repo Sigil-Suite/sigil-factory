@@ -505,6 +505,13 @@ describe('the credential check', () => {
   it('checks the whole value of a service principal it cannot read', () => {
     expect(secretValues('azure-devops-service-principal', 'not json')).toEqual(['not json']);
   });
+
+  it("checks the reader's token, or its service principal's secret or private key, not the kind it is sealed with, and the whole of one it cannot read", () => {
+    expect(secretValues('azure-devops-reader', JSON.stringify({ version: 1, kind: 'pat', token: 'reader-pat-1' }))).toEqual(['reader-pat-1']);
+    const principal = { version: 1, tenantId: 'tenant-id', clientId: 'client-id', method: 'secret', secret: 'Abc8Q~reader' };
+    expect(secretValues('azure-devops-reader', JSON.stringify({ version: 1, kind: 'service-principal', principal }))).toEqual(['Abc8Q~reader']);
+    expect(secretValues('azure-devops-reader', 'not json')).toEqual(['not json']);
+  });
 });
 
 describe('the file', () => {

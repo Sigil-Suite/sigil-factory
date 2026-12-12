@@ -164,6 +164,23 @@ describe('retention policy', () => {
       expect((await jobs.get(silent.id))?.transcriptRemovedAt).toBeNull();
     });
 
+    it("keeps what a job pinned or was given of a plan's sources with the job, and removes them with it, never counting them as a transcript (story 900)", async () => {
+      const plan = await finishedJob(31, 2);
+      await handle.db.insert(jobEvents).values({ jobId: plan.id, seq: 99, type: 'sources', payload: { stage: 'plan', pinned: ['Contoso Labs/Contoso Docs@0123 /a.md'], notPinned: [], plan: { id: 7, rev: 1 } }, createdAt: NOW - 31 * DAY });
+
+      expect(await runner().apply('factory')).toEqual(counts({ transcripts: 1 }));
+
+      expect((await jobs.listEvents(plan.id)).map((event) => [event.type, event.payload])).toEqual([['sources', { stage: 'plan', pinned: ['Contoso Labs/Contoso Docs@0123 /a.md'], notPinned: [], plan: { id: 7, rev: 1 } }]]);
+      expect(await jobs.get(plan.id)).toMatchObject({ transcriptRemovedAt: NOW });
+      // What is kept is no transcript left to remove: the next run finds nothing.
+      expect(await runner().preview()).toEqual(noCounts());
+      expect(await runner().apply('factory')).toEqual(noCounts());
+      // The job goes, and its sources with it.
+      await settings.setRetentionPeriod('jobs', 30);
+      expect(await runner().apply('factory')).toEqual(counts({ jobs: 1 }));
+      expect(await handle.db.select().from(jobEvents)).toHaveLength(0);
+    });
+
     it('leaves analytics as they were', async () => {
       await finishedJob(31);
       await finishedJob(40, 2, 'failed');
@@ -568,6 +585,22 @@ describe('retention policy', () => {
       expect(await runner({ workDir }).apply('factory')).toEqual(counts({ workspaces: 2 }));
 
       expect([fs.existsSync(folders.workspace), fs.existsSync(folders.home), fs.existsSync(folders.alone), fs.existsSync(folders.running)]).toEqual([false, false, false, true]);
+    });
+
+    it("removes a finished job's plugins folder with its workspace, and one left alone, and keeps a running job's (story 848)", async () => {
+      const plugins = (name: string) => {
+        const folder = path.join(workDir!, 'plugins', name);
+        fs.mkdirSync(path.join(folder, 'lint', '.claude-plugin'), { recursive: true });
+        return folder;
+      };
+      const both = await finishedJob(2);
+      const pluginsOnly = await finishedJob(2);
+      const running = await runningJob(3);
+      const folders = { workspace: workspace(both.id), plugins: plugins(both.id), alone: plugins(pluginsOnly.id), running: plugins(running.id) };
+
+      expect(await runner({ workDir }).apply('factory')).toEqual(counts({ workspaces: 2 }));
+
+      expect([fs.existsSync(folders.workspace), fs.existsSync(folders.plugins), fs.existsSync(folders.alone), fs.existsSync(folders.running)]).toEqual([false, false, false, true]);
     });
 
     it('removes a job’s workspace before its record, so the folder is not left with nothing to say whose it was', async () => {

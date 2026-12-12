@@ -6,6 +6,7 @@ import { commandSandboxConfig, commandSandboxFailureMessage, commandsPlan, holdo
 import { messageOf } from '../errors.js';
 import { SHORTENED_NOTE, type OpenReviewThread, type StageOutcome, type StoryStageResult } from '../orchestrator/ports.js';
 import { FACTORY_PULL_REQUEST_LABEL } from '../orchestrator/tags.js';
+import type { FileChange } from '../workspace/changes.js';
 import { holdoutFiles } from '../workspace/holdout-files.js';
 import { worksFromTargetBranch } from '../workspace/target-branch.js';
 import { runCommand } from '../workspace/sandboxed-shell.js';
@@ -214,6 +215,8 @@ export const commandSandboxOutcome = (deps: Pick<FactoryStageRunnerDependencies,
 
 /** What the files a change touches amount to: the ones the repo protects, the ones it watches, and what it does to the repo's dependencies. */
 export interface CheckedChange {
+  /** Every file the change touches, as git lists them. */
+  changes: FileChange[];
   protected: ProtectedHit[];
   watched: WatchedHit[];
   dependencies: DependencyReport;
@@ -252,6 +255,7 @@ export async function checkChange(
     files.push({ ...file, before: file.was === null ? null : await read(from, file.was), after: file.is === null ? null : await read(null, file.is) });
   }
   return {
+    changes,
     protected: protectedHits(changes, values.protectedPaths),
     watched: watchedHits(changes, values.watchedPaths, manifestsChanged),
     dependencies: dependencyReport(files, otherDependencyFiles(changes, values.dependencyFiles)),
@@ -259,7 +263,7 @@ export async function checkChange(
 }
 
 /** What a change is found to touch when it is not checked here: nothing. */
-const NOTHING_CHECKED: CheckedChange = { protected: [], watched: [], dependencies: NO_DEPENDENCY_CHANGES };
+const NOTHING_CHECKED: CheckedChange = { changes: [], protected: [], watched: [], dependencies: NO_DEPENDENCY_CHANGES };
 
 /** How one kind of stage that changes code publishes its work. */
 interface Publishing {
@@ -289,6 +293,8 @@ interface Publishing {
   merged?: { from?: string; setupFirst: boolean; checkChange: boolean };
   /** The commit's message, in place of the one `commitMessage` gives the origin. */
   commitAs?: string;
+  /** Notes said after what the change touches, on the pull request and in the comment: what implement read beyond the plan's sources (story 898). */
+  notes?: string[];
   /**
    * For a push with no pull request (a Feature run's catch-up job): none is opened, nothing is
    * said on one, and this gives the comment's lead from the verification's note.
@@ -304,6 +310,7 @@ export const publishImplementation = (deps: FactoryStageRunnerDependencies, run:
     answered: null,
     nothingChanged: nothingChangedError(false, answered.written),
     afterPush: null,
+    notes: answered.sourcesNote ? [answered.sourcesNote] : [],
   });
 
 /**
@@ -576,7 +583,7 @@ async function publish(deps: FactoryStageRunnerDependencies, run: StageRun, { wo
     log.info({ files: [...checked.dependencies.files, ...checked.dependencies.unread].map((file) => file.path) }, "the change touches the repo's dependencies; the pull request and the comment say so");
   }
   // What the change touches is said first, the watched files before the dependencies.
-  const notes = [watchedNote(checked.watched), dependencyNote(checked.dependencies)].filter((note) => note !== '').join('\n\n');
+  const notes = [watchedNote(checked.watched), dependencyNote(checked.dependencies), ...(publishing.notes ?? [])].filter((note) => note !== '').join('\n\n');
   // Which plan implement built from, said on the pull request and in the comment.
   const plan = builtFromLine(origin.implementing?.plan ?? null);
 

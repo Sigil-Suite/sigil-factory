@@ -239,6 +239,29 @@ describe('readAnswer', () => {
       expect(signals).toHaveLength(1);
     });
 
+    it("stops waiting to retry a throttled request when the caller's signal, or the client's own, aborts", async () => {
+      const throttled = (async () => new Response('{}', { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '30' } })) as typeof fetch;
+      const waits: number[] = [];
+      // A wait for the retry that would last until the test ends.
+      const sleep = (ms: number) => (waits.push(ms), new Promise<void>(() => undefined));
+      const made = (signal?: AbortSignal) => new AdoClient({ organizationUrl: 'https://dev.azure.com/example', credential: () => ({ kind: 'pat', token: 'test-pat' }), fetch: throttled, sleep, signal });
+
+      const job = new AbortController();
+      const asked = made().get('projects', { signal: job.signal }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(waits).toEqual([30_000]);
+      job.abort(new Error('The job was cancelled.'));
+      expect(await asked).toMatchObject({ message: 'The job was cancelled.' });
+
+      const deadline = new AbortController();
+      const checked = made(deadline.signal).get('projects').catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      deadline.abort(new Error('Azure DevOps did not answer in time'));
+      expect(await checked).toMatchObject({ message: 'Azure DevOps did not answer in time' });
+      // Nothing more is sent for a client whose signal has aborted.
+      await expect(made(deadline.signal).get('projects')).rejects.toThrow('Azure DevOps did not answer in time');
+    });
+
     it('gives each attempt its own time limit, and clears it once the answer is read', async () => {
       let calls = 0;
       const fetchImpl = (async () => {

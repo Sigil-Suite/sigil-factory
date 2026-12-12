@@ -14,12 +14,14 @@ describe('the live checks command line', () => {
     expect(parseArguments([])).toEqual({ problem });
     expect(parseArguments(['--project', 'Contoso Labs', '--yes'])).toEqual({ problem });
     expect(parseArguments(['--only', 'azure-devops', '--repo', 'Contoso Web'])).toEqual({ problem });
+    expect(parseArguments(['--only', 'reader', '--project', 'Contoso Labs'])).toEqual({ problem });
   });
 
   it('runs one part on its own, and the other parts need no project or repo', () => {
     expect(parseArguments(['--only', 'claude'])).toEqual({ only: 'claude', yes: false });
     expect(parseArguments(['--only', 'chat', '--yes'])).toEqual({ only: 'chat', yes: true });
     expect(parseArguments(['--only', 'azure-devops', '--project', 'P', '--repo', 'R'])).toEqual({ only: 'azure-devops', project: 'P', repo: 'R', yes: false });
+    expect(parseArguments(['--only', 'reader', '--project', 'P', '--repo', 'R', '--yes'])).toEqual({ only: 'reader', project: 'P', repo: 'R', yes: true });
   });
 
   it('runs the Azure DevOps checks with the credential named, instead of the one in use', () => {
@@ -36,7 +38,7 @@ describe('the live checks command line', () => {
   });
 
   it('refuses what it does not understand', () => {
-    expect(parseArguments(['--only', 'everything'])).toEqual({ problem: '--only takes azure-devops, claude or chat.' });
+    expect(parseArguments(['--only', 'everything'])).toEqual({ problem: '--only takes azure-devops, reader, claude or chat.' });
     expect(parseArguments(['--project'])).toEqual({ problem: '--project needs a value.' });
     expect(parseArguments(['--force'])).toEqual({ problem: 'Unknown option: --force' });
   });

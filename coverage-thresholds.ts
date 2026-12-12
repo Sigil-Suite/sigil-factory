@@ -32,6 +32,8 @@ export const ALL_TIERS_THRESHOLDS: Record<string, Partial<Threshold>> = {
   [server('auth/**')]: { lines: 97, branches: 91 },
   [server('credentials/**')]: { lines: 97, branches: 97 },
   [server('db/**')]: { lines: 95, branches: 93 },
+  // New with the discovery tools (story 897): the decisions, the gateway and the tools, two points under what it first measured.
+  [server('discovery/**')]: { lines: 96, branches: 88 },
   // New with the drain before a stop: its decisions, the admin command's wait and the audited changes, two points under what it first measured.
   [server('drain/**')]: { lines: 96, branches: 92 },
   // New with Jobs at once: the machine's reading and the measuring of jobs, two points under what it first measured.
@@ -39,6 +41,8 @@ export const ALL_TIERS_THRESHOLDS: Record<string, Partial<Threshold>> = {
   [server('live/**')]: { lines: 98, branches: 96 },
   [server('notify/**')]: { lines: 95, branches: 87 },
   [server('orchestrator/**')]: { lines: 94, branches: 91 },
+  // New with a repo's plugins (story 848): the decisions and the fetcher, two points under what it first measured.
+  [server('plugins/**')]: { lines: 94, branches: 90 },
   [server('records/**')]: { lines: 98, branches: 96 },
   [server('reference/**')]: { lines: 94, branches: 90 },
   [server('retention/**')]: { lines: 96, branches: 94 },

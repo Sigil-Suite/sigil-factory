@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_BRAND_NAME, type Stage } from '@sigil-factory/shared';
+import { DISCOVERY_STAGES } from '../discovery/rules.js';
 import type { WorkItemContext } from '../orchestrator/ports.js';
 import { defuseBlocks, untrustedBlock } from './blocks.js';
 import { featurePlanSection } from './feature-planning.js';
@@ -101,6 +102,32 @@ export function loadWarmCache(stage: Stage, folder: string = PROMPTS_FOLDER): st
 }
 
 /**
+ * Reads the factory's instructions for the discovery tools, `discovery.md` beside the stage
+ * prompts, which plan, implement and review are given when the job has the tools
+ * (`withDiscovery` in `discovery/rules.ts`), and for a plan `discovery-sources.md` after it, on
+ * how to end with its sources. Null for any other stage. The files must be there: a missing one is
+ * an error, not a silent omission.
+ */
+export function loadDiscovery(stage: Stage, folder: string = PROMPTS_FOLDER): string | null {
+  if (!DISCOVERY_STAGES.includes(stage)) {
+    return null;
+  }
+  const read = (file: string) => fs.readFileSync(path.join(folder, file), 'utf8').replace(/\r\n/g, '\n').trim();
+  // A plan is told how to end with its sources (story 898), which implement and review are given copies of.
+  return stage === 'plan' ? `${read('discovery.md')}\n\n${read('discovery-sources.md')}` : read('discovery.md');
+}
+
+/**
+ * Reads the review's instructions for checking the documents a change writes against the plan's
+ * sources, `review-sources.md` beside the stage prompts, which a review is given when that check
+ * runs (`withSourceCheck` in `discovery/source-check.ts`, story 899). The file must be there: a
+ * missing one is an error, not a silent omission.
+ */
+export function loadSourceCheck(folder: string = PROMPTS_FOLDER): string {
+  return fs.readFileSync(path.join(folder, 'review-sources.md'), 'utf8').replace(/\r\n/g, '\n').trim();
+}
+
+/**
  * Reads the prompt of the refine job a Feature run gives the Feature itself,
  * `refine-feature.md` beside the stage prompts: it checks how the Feature is broken down into
  * stories, where the refine stage's own prompt refines one work item. Its version is its own.
@@ -170,7 +197,7 @@ export function loadFeatureReview(folder: string = PROMPTS_FOLDER): string {
  * factory posted itself is headed as the factory's own, under `name`, what the deployment
  * calls the factory, and not by the person whose token posted it: see `commentSource`.
  */
-export function renderTask(stage: Stage, context: WorkItemContext, name: string = DEFAULT_BRAND_NAME, references: ReferenceManifest | null = null): string {
+export function renderTask(stage: Stage, context: WorkItemContext, name: string = DEFAULT_BRAND_NAME, references: ReferenceManifest | null = null, sources: string | null = null): string {
   const { workItem } = context;
   const related = relatedSections(context);
   // A Bug's own fields are shown only when it has them, so a User Story's task reads as it always has.
@@ -203,6 +230,8 @@ export function renderTask(stage: Stage, context: WorkItemContext, name: string 
     related.related,
     // Inside the block: the files' names and the pages' paths are other people's text too.
     references ? referenceSection(references) : null,
+    // The plan's sources copied for implement and review (story 898): their repos' names and paths are other people's text too.
+    sources,
     section('Linked work items', related.links),
     section(
       context.totalComments > context.comments.length

@@ -118,7 +118,9 @@ describe('agentSettings', () => {
             '/var/lib/sigil-factory-work/workspaces',
             '/var/lib/sigil-factory-work/homes',
             '/var/lib/sigil-factory-work/references',
+            '/var/lib/sigil-factory-work/plugins',
             '/var/lib/sigil-factory-work/caches',
+            '/var/lib/sigil-factory-work/marketplaces',
           ],
           allowRead: [LINUX_JOB.workspace, LINUX_JOB.clone, LINUX_JOB.home],
           allowWrite: [LINUX_JOB.home],
@@ -202,6 +204,16 @@ describe("what a repo's settings could start, overridden", () => {
     });
   });
 
+  it("lets the agent's commands read the job's plugins folder and never write it, and keeps every other job's and the marketplaces' clones out", () => {
+    const plugins = '/var/lib/sigil-factory-work/plugins/0b5c7d6e';
+    const filesystem = agentSettings('sandboxed', { platform: 'linux', service: LINUX_SERVICE, job: { ...LINUX_JOB, plugins }, allowedHosts: HOSTS }, 'api-key').sandbox!.filesystem!;
+
+    expect(filesystem.denyRead).toEqual(expect.arrayContaining(['/var/lib/sigil-factory-work/plugins', '/var/lib/sigil-factory-work/marketplaces']));
+    expect(filesystem.allowRead).toEqual([LINUX_JOB.workspace, LINUX_JOB.clone, LINUX_JOB.home, plugins]);
+    expect(filesystem.allowWrite).toEqual([LINUX_JOB.home]);
+    expect(filesystem.denyWrite).toEqual(['/var/lib/sigil-factory-work/workspaces/0b5c7d6e/.git', plugins]);
+  });
+
   it('keeps a repo from supplying an API key that would outrank a subscription token, and leaves the stored API key alone', () => {
     expect(repoSettingsOverrides('subscription-token').env).toMatchObject({ ANTHROPIC_API_KEY: '' });
     expect(repoSettingsOverrides('api-key').env).not.toHaveProperty('ANTHROPIC_API_KEY');
@@ -216,7 +228,7 @@ describe("the sandbox around the repo's setup and verification commands", () => 
       network: { allowedDomains: ['registry.npmjs.org', '*.example.com'], deniedDomains: [], strictAllowlist: true },
       filesystem: {
         // The repo's own commands are not given the reference folder: it is the agent's to read.
-        denyRead: ['/var/lib/sigil-factory', '/etc/sigil-factory/master.key', '/var/lib/sigil-factory-work/repos', '/var/lib/sigil-factory-work/workspaces', '/var/lib/sigil-factory-work/homes', '/var/lib/sigil-factory-work/references', '/var/lib/sigil-factory-work/caches'],
+        denyRead: ['/var/lib/sigil-factory', '/etc/sigil-factory/master.key', '/var/lib/sigil-factory-work/repos', '/var/lib/sigil-factory-work/workspaces', '/var/lib/sigil-factory-work/homes', '/var/lib/sigil-factory-work/references', '/var/lib/sigil-factory-work/plugins', '/var/lib/sigil-factory-work/caches', '/var/lib/sigil-factory-work/marketplaces'],
         allowRead: [LINUX_JOB.workspace, LINUX_JOB.clone, LINUX_JOB.home],
         allowWrite: [LINUX_JOB.workspace, LINUX_JOB.home],
         denyWrite: ['/var/lib/sigil-factory-work/workspaces/0b5c7d6e/.git'],

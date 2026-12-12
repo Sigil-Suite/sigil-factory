@@ -54,6 +54,7 @@ export const stageLabel = (stage: string) => STAGE_LABELS[stage as Stage] ?? sta
 export const CREDENTIAL_LABELS: Record<CredentialName, string> = {
   [CREDENTIAL_NAMES.azureDevOpsPat]: 'Azure DevOps token',
   [CREDENTIAL_NAMES.azureDevOpsServicePrincipal]: 'Azure DevOps service principal',
+  [CREDENTIAL_NAMES.azureDevOpsReader]: 'Azure DevOps reader',
   [CREDENTIAL_NAMES.claudeSubscriptionToken]: 'Claude subscription token',
   [CREDENTIAL_NAMES.claudeApiKey]: 'Claude API key',
   [CREDENTIAL_NAMES.slackBotToken]: 'Slack bot token',
@@ -263,6 +264,10 @@ const AUDIT_LABELS: Record<AuditAction, string> = {
   'settings.stuck-retries': 'Set',
   // Its target is "stuck story stop" or "stuck story skip"; its detail the action.
   'settings.stuck-action': 'Set',
+  // Likewise: "discovery on" or "discovery off".
+  'settings.discovery': 'Switched',
+  // Its target is "discovery log lines 30"; its detail the lines.
+  'settings.discovery-log-lines': 'Set',
   // Likewise: "safety-critical on" or "safety-critical off".
   'settings.safety-critical': 'Switched',
   // Its target is how many hosts the list holds ("3 hosts", "no hosts"); its detail the hosts.

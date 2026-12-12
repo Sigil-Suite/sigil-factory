@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { CONTRACT_PROJECT, CONTRACT_REPO, gatewayContract, type ContractWorld } from './gateways.contract.js';
-import { FakeBuildGateway, fakePerson, FakePullRequestGateway, FakeWorkItemGateway } from './fakes.js';
+import { CONTRACT_PROJECT, CONTRACT_REPO, CONTRACT_WIKI, gatewayContract, type ContractWorld } from './gateways.contract.js';
+import { FakeAccessGateway, FakeBuildGateway, FakeDiscoveryGateway, fakePerson, FakePullRequestGateway, FakeWorkItemGateway } from './fakes.js';
 import type { TagAdder } from './ports.js';
 
 /** The gateways kept in memory, held to the same contract as the real ones against the HTTP fake (ado/gateways.integration.test.ts). */
@@ -11,6 +11,7 @@ function inMemory(actingAs: TagAdder): () => ContractWorld {
     workItems.actingAs = actingAs;
     const pullRequests = new FakePullRequestGateway();
     const builds = new FakeBuildGateway();
+    const discovery = new FakeDiscoveryGateway(workItems, [{ project: CONTRACT_PROJECT, name: CONTRACT_REPO }], builds);
     let nextId = 101;
     const location = { project: CONTRACT_PROJECT, repo: CONTRACT_REPO, pullRequestId: 7 };
     return {
@@ -66,8 +67,20 @@ function inMemory(actingAs: TagAdder): () => ContractWorld {
       mergeCleanly: (_location, sourceCommit) => pullRequests.mergesCleanly(sourceCommit),
       targetMoves: (_location, head, conflicts) => pullRequests.targetMoves(head, conflicts),
       sourcePushed: (_location, head) => pullRequests.sourcePushed(head),
+      access: {
+        writer: new FakeAccessGateway({ identity: { id: actingAs.id, name: actingAs.displayName, signIn: actingAs.name, kind: actingAs.kind === 'app' ? 'app' : 'person' }, canWrite: true, project: CONTRACT_PROJECT, repos: [CONTRACT_REPO] }),
+        reader: new FakeAccessGateway({ identity: { id: 'id-reader@example.com', name: 'reader@example.com', signIn: 'reader@example.com', kind: actingAs.kind === 'app' ? 'app' : 'person' }, canWrite: false, project: CONTRACT_PROJECT, repos: [CONTRACT_REPO] }),
+        kind: actingAs.kind === 'app' ? 'service-principal' : 'pat',
+      },
       builds,
-      addRun: (jobs) => builds.addRun(jobs),
+      addRun: (jobs, about) => builds.addRun(jobs, about),
+      discovery,
+      commitFiles: (repo, branch, files) => discovery.commitFiles(CONTRACT_PROJECT, repo, branch, files),
+      tagCommit: (repo, tag, commit) => discovery.tag(CONTRACT_PROJECT, repo, tag, commit),
+      hideFromReader: (repo) => discovery.hide(CONTRACT_PROJECT, repo),
+      writeWikiPage: (path, content, wiki = CONTRACT_WIKI) => discovery.writeWikiPage(CONTRACT_PROJECT, wiki, path, content),
+      publishPullRequest: (repo, pull) => discovery.publishPullRequest(CONTRACT_PROJECT, repo, pull),
+      commentOn: (id, author, markdown) => workItems.addPersonComment(id, author, markdown),
     };
   };
 }

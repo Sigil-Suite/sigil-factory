@@ -10,11 +10,18 @@
  * text may close a block early or open one of its own: every untrusted string that goes into
  * a block passes through `defuseBlocks`, which defuses the tag of every block, not only of the
  * block it is in. A work item therefore cannot hold a fake `<review_comments>` block, nor a
- * `</pipeline_output>` that ends the pipeline's output where it likes.
+ * `</pipeline_output>` that ends the pipeline's output where it likes, nor a fake answer of a
+ * discovery tool.
  */
 
-/** Every block the factory puts untrusted text in. A new block is added here, and nowhere else. */
-export const UNTRUSTED_BLOCKS = ['work_item', 'previous_result', 'earlier_work_item', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review'] as const;
+/** The blocks of an agent's task, which `blocksFor` in `definitions.ts` gives out by stage. */
+export const TASK_BLOCKS = ['work_item', 'previous_result', 'earlier_work_item', 'feedback_comments', 'plan_item', 'review_comments', 'pipeline_output', 'watched_files', 'dependency_changes', 'conflicted_files', 'earlier_findings', 'failed_step_logs', 'last_review'] as const;
+
+/** The blocks of a tool's answer, given to the agent as a tool result, not in its task: what Azure DevOps gave a discovery tool (story 897). */
+export const TOOL_BLOCKS = ['discovery_result'] as const;
+
+/** Every block the factory puts untrusted text in. A new block is added to one of the two lists above, and nowhere else. */
+export const UNTRUSTED_BLOCKS = [...TASK_BLOCKS, ...TOOL_BLOCKS] as const;
 
 export type UntrustedBlock = (typeof UNTRUSTED_BLOCKS)[number];
 

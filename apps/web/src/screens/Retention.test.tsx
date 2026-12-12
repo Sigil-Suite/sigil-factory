@@ -133,7 +133,7 @@ describe('Retention', () => {
     it('keeps what each kind of record is behind the Info button beside its heading', async () => {
       await show();
 
-      const help = 'Every message and tool call of a job. The job itself stays, with its cost and outcome, and its page says that the transcript was removed.';
+      const help = 'Every message and tool call of a job. The job itself stays, with its cost and outcome and the lines of its plan’s sources that it pinned or was given, and its page says that the transcript was removed.';
       expect(screen.queryByText(help)).toBeNull();
       expect(await aboutText('Transcripts')).toBe(help);
       expect(screen.getByRole('tooltip').textContent).toBe(help);

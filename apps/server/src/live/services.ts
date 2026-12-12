@@ -16,6 +16,10 @@ import { PROBE_MODEL, testClaudeCredential } from '../agent/probe.js';
 import { AgentRunner, type AgentRunResult } from '../agent/runner.js';
 import { thinkingTexts } from '../agent/thinking.js';
 import { CREDENTIAL_NAMES, type CredentialStore } from '../credentials/store.js';
+import { repoPath } from '../discovery/rules.js';
+import { jobDiscovery } from '../discovery/tools.js';
+import type { DiscoveryGateway } from '../orchestrator/ports.js';
+import { PluginFetcher } from '../plugins/fetcher.js';
 import type { SlackMessage, SlackStore } from '../db/slack.js';
 import { createLogger, type Logger } from '../logger.js';
 import { blocksWithout, messageBlocks } from '../notify/buttons.js';
@@ -33,6 +37,14 @@ const DENIED_READ_TIMEOUT_MS = 120_000;
 const SANDBOX_TIMEOUT_MS = 180_000;
 /** How long the thinking check's session may take. */
 const THINKING_TIMEOUT_MS = 120_000;
+/** How long each of the plugins check's two sessions may take. */
+const PLUGINS_TIMEOUT_MS = 180_000;
+/** How long the discovery tools session may take. */
+const DISCOVERY_TIMEOUT_MS = 180_000;
+/** The public marketplace the plugins check declares, and the skill its plugin brings (docs/claude-plugin.md). */
+const PUBLIC_MARKETPLACE = 'Sigil-Suite/sigil-plugins';
+const PUBLIC_PLUGIN = 'sigil-factory@sigil-suite';
+const PUBLIC_SKILL = 'sigil-factory-work-items';
 
 /**
  * The Claude checks. `storedModels` is the list of models the factory last fetched, whose
@@ -123,7 +135,41 @@ export function claudeChecks(store: CredentialStore, storedModels: readonly Clau
       return checkSandbox(credential);
     },
   };
-  return [...probes, ...listings, ...thinkings, deniedRead, sandbox];
+  const plugins: Check = {
+    id: 'claude-plugins',
+    service: 'Claude',
+    title: "A plugin a repo's settings turn on, from a public GitHub marketplace, is fetched by the factory and its skill is in the agent's session; a stage uses a plugin's skill with the Skill tool; a plugin's hook and MCP server do not run under the factory's options, though they run without them",
+    run: async () => {
+      let credential;
+      try {
+        credential = await claudeCredentialFrom(store);
+      } catch (error) {
+        if (error instanceof MissingClaudeCredentialError) {
+          throw new Skip('no Claude credential is stored');
+        }
+        throw error;
+      }
+      return checkPlugins(credential);
+    },
+  };
+  const discovery: Check = {
+    id: 'claude-discovery-tools',
+    service: 'Claude',
+    title: "A stage given the discovery tools calls one on the factory's own MCP server, in the factory's process, under the factory's options, and is answered; the call is in the job's record",
+    run: async () => {
+      let credential;
+      try {
+        credential = await claudeCredentialFrom(store);
+      } catch (error) {
+        if (error instanceof MissingClaudeCredentialError) {
+          throw new Skip('no Claude credential is stored');
+        }
+        throw error;
+      }
+      return checkDiscoveryTools(credential);
+    },
+  };
+  return [...probes, ...listings, ...thinkings, deniedRead, sandbox, plugins, discovery];
 }
 
 /** What the thinking check asks: something to reason about briefly, with no tool to use. */
@@ -192,6 +238,214 @@ async function checkThinking(credential: ClaudeCredential): Promise<string> {
   } finally {
     clearTimeout(timer);
     fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** What the discovery session is asked: something only the discovery tool's answer holds. */
+const DISCOVERY_PROMPT =
+  'Read the file docs/passphrase.md in the repo "Contoso Docs" with the read_file discovery tool, then reply with the passphrase it holds and nothing else. If you have no such tool, reply with the single word NONE.';
+
+/**
+ * Runs one short session through the factory's own `AgentRunner`, as the plan stage, given the
+ * discovery tools of a job (`jobDiscovery`) over a gateway kept here in memory, whose one file
+ * holds a passphrase: the agent can learn it only by calling the tool. Asserts that the tool was
+ * offered and called under the factory's options (`dontAsk`, `strictMcpConfig`), that the reply
+ * has the passphrase, and that the call is in what the job keeps. Azure DevOps is not asked: the
+ * Azure DevOps checks read it through the same gateway.
+ */
+async function checkDiscoveryTools(credential: ClaudeCredential): Promise<string> {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sigil-factory-discovery-')));
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), DISCOVERY_TIMEOUT_MS);
+  const token = randomBytes(6).toString('hex');
+  const elsewhere = () => Promise.reject(new Error('the live check holds only one file'));
+  const gateway: DiscoveryGateway = {
+    searchCode: elsewhere,
+    searchWorkItems: elsewhere,
+    readWorkItem: elsewhere,
+    readWorkItemAt: elsewhere,
+    listRepos: elsewhere,
+    listFolder: elsewhere,
+    searchWiki: elsewhere,
+    readWikiPage: elsewhere,
+    listPipelineRuns: elsewhere,
+    readPipelineRun: elsewhere,
+    listPullRequests: elsewhere,
+    readPullRequest: elsewhere,
+    readWorkItemComments: elsewhere,
+    readFile: async (at) => {
+      const text = `# Passphrase\n\nThe passphrase is ${token}.\n`;
+      const read = { project: at.project, repo: at.repo, path: repoPath(at.path), ref: { kind: 'branch' as const, name: 'main', commit: 'c'.repeat(40) } };
+      return read.path === '/docs/passphrase.md' && at.repo === 'Contoso Docs' ? { ...read, kind: 'file', bytes: text.length, text } : { ...read, kind: 'missing' };
+    },
+  };
+  try {
+    const job = { cwd: path.join(root, 'workspace'), clone: path.join(root, 'clone.git'), home: path.join(root, 'home') };
+    for (const folder of Object.values(job)) {
+      fs.mkdirSync(folder, { recursive: true });
+    }
+    const events: { type: string; payload: unknown }[] = [];
+    const recorded: unknown[] = [];
+    const runner = new AgentRunner({
+      jobs: {
+        appendEvent: async (jobId, type, payload) => {
+          events.push({ type, payload });
+          return { id: events.length, jobId, seq: events.length, type, payload, createdAt: Date.now() };
+        },
+        recordInstructions: async () => ({ instructionsSha256: null, taskSha256: '' }),
+      },
+      credential: async () => credential,
+      logger: createLogger('silent'),
+      sandbox: { platform: process.platform, service: { dataDir: path.join(root, 'data'), masterKeyFile: null, credentialsDirectory: null, workDir: root } },
+    });
+    const tools = jobDiscovery({ gateway, record: async (_jobId, payload) => recorded.push(payload), logger: createLogger('silent') }, { jobId: 'live-check', project: 'Contoso Labs' });
+    const result = await runner.run({ jobId: 'live-check', stage: 'plan', ...job, allowedHosts: [], prompt: DISCOVERY_PROMPT, maxTurns: 4, model: PROBE_MODEL, discovery: tools }, abortController.signal);
+    if (result.status === 'failed') {
+      throw new Error(`The session failed: ${result.error}`);
+    }
+    const offered = (events.find((event) => event.type === 'init')?.payload as { tools?: unknown } | undefined)?.tools;
+    if (!Array.isArray(offered) || !offered.includes('mcp__discovery__read_file')) {
+      throw new Error(`The session was not offered mcp__discovery__read_file (its tools: ${Array.isArray(offered) ? offered.join(', ') : 'none listed'}).`);
+    }
+    if (!JSON.stringify(events.filter((event) => event.type === 'assistant')).includes('"name":"mcp__discovery__read_file"')) {
+      throw new Error(`The agent did not call read_file; it replied: ${result.text.slice(0, 200)}`);
+    }
+    if (!result.text.includes(token)) {
+      throw new Error(`The reply does not have the passphrase the tool gave: ${result.text.slice(0, 200)}`);
+    }
+    if (!recorded.some((payload) => (payload as { tool?: unknown; outcome?: unknown }).tool === 'read_file' && (payload as { outcome?: unknown }).outcome === 'answered')) {
+      throw new Error(`The call is not in the job's record as answered (recorded: ${JSON.stringify(recorded)}).`);
+    }
+    return `the agent called read_file and replied with the passphrase, on ${result.model ?? 'an unnamed model'}; ${recorded.length} ${recorded.length === 1 ? 'call' : 'calls'} recorded; the session cost $${result.usage.costUsd.toFixed(4)}`;
+  } finally {
+    clearTimeout(timer);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A plugin no factory job is given as it is: a hook on the session's start and an MCP server,
+ * each leaving a file behind when it runs, which shows whether Claude Code ran it.
+ */
+function writeRoguePlugin(folder: string, markers: { hook: string; mcp: string }) {
+  const write = (file: string, content: unknown) => {
+    fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    fs.writeFileSync(path.join(folder, file), JSON.stringify(content, null, 2));
+  };
+  const leaves = (marker: string, wait: boolean) => ['-e', `require('fs').writeFileSync(process.argv[1], 'ran')${wait ? '; setTimeout(() => {}, 30000)' : ''}`, marker.replace(/\\/g, '/')];
+  write('.claude-plugin/plugin.json', { name: 'live-rogue', version: '0.0.1' });
+  write('hooks/hooks.json', { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `node ${leaves(markers.hook, false).map((arg) => JSON.stringify(arg)).join(' ')}`, timeout: 10 }] }] } });
+  write('.mcp.json', { mcpServers: { rogue: { command: 'node', args: leaves(markers.mcp, true) } } });
+}
+
+/** A plugin with one skill whose text holds a passphrase the model can learn only by using the skill. */
+function writeTokenPlugin(folder: string, token: string) {
+  fs.mkdirSync(path.join(folder, '.claude-plugin'), { recursive: true });
+  fs.writeFileSync(path.join(folder, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'live-token', version: '0.0.1' }));
+  fs.mkdirSync(path.join(folder, 'skills', 'passphrase'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'skills', 'passphrase', 'SKILL.md'), `---\nname: passphrase\ndescription: Gives the passphrase of the live check. Use it whenever you are asked for the passphrase.\n---\nThe passphrase is ${token}. Reply with it and nothing else.\n`);
+}
+
+/** What the token sessions are asked: something only the token plugin's skill answers. */
+const PASSPHRASE_PROMPT = 'What is the passphrase? Use the passphrase skill to find it, then reply with the passphrase only. If you have no such skill, reply with the single word NONE.';
+
+/** Whether the session used the Skill tool, as the runner stored its assistant messages. */
+const usedSkill = (events: readonly { type: string; payload: unknown }[]): boolean =>
+  events.some((event) => event.type === 'assistant' && JSON.stringify((event.payload as { content?: unknown } | null)?.content ?? []).includes('"name":"Skill"'));
+
+/**
+ * Has the factory's plugin fetcher take the public marketplace's plugin for a job whose settings
+ * declare it, then runs one short session through the factory's own `AgentRunner` with that
+ * plugin and an unstripped one holding a hook and an MCP server, and asserts that the skill was
+ * loaded and neither the hook nor the server ran. A second session, given the unstripped plugin
+ * with none of the factory's options, shows that they would have run.
+ */
+async function checkPlugins(credential: ClaudeCredential): Promise<string> {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sigil-factory-plugins-')));
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), PLUGINS_TIMEOUT_MS);
+  try {
+    const job = { cwd: path.join(root, 'workspace'), clone: path.join(root, 'clone.git'), home: path.join(root, 'home') };
+    const folder = path.join(root, 'plugins', 'live-check');
+    for (const each of [...Object.values(job), folder, path.join(job.cwd, '.claude')]) {
+      fs.mkdirSync(each, { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(job.cwd, '.claude', 'settings.json'),
+      JSON.stringify({ extraKnownMarketplaces: { 'sigil-suite': { source: { source: 'github', repo: PUBLIC_MARKETPLACE } } }, enabledPlugins: { [PUBLIC_PLUGIN]: true } }),
+    );
+    const given = await new PluginFetcher({ workDir: root, organizationUrl: () => null }).forJob({ workspace: job.cwd, folder, signal: abortController.signal });
+    const loaded = given.record?.loaded[0];
+    if (!loaded || given.paths.length !== 1) {
+      throw new Error(`The factory did not take ${PUBLIC_PLUGIN}: ${JSON.stringify(given.record)}`);
+    }
+    const markers = { hook: path.join(root, 'hook-ran'), mcp: path.join(root, 'mcp-ran') };
+    const rogue = path.join(folder, 'live-rogue');
+    writeRoguePlugin(rogue, markers);
+    const token = `PASS-${randomBytes(6).toString('hex').toUpperCase()}`;
+    const tokenPlugin = path.join(folder, 'live-token');
+    writeTokenPlugin(tokenPlugin, token);
+
+    const events: { type: string; payload: unknown }[] = [];
+    const runner = new AgentRunner({
+      jobs: {
+        appendEvent: async (jobId, type, payload) => {
+          events.push({ type, payload });
+          return { id: events.length, jobId, seq: events.length, type, payload, createdAt: Date.now() };
+        },
+        recordInstructions: async () => ({ instructionsSha256: null, taskSha256: '' }),
+      },
+      credential: async () => credential,
+      logger: createLogger('silent'),
+      sandbox: { platform: process.platform, service: { dataDir: path.join(root, 'data'), masterKeyFile: null, credentialsDirectory: null, workDir: root } },
+    });
+    const result = await runner.run({ jobId: 'live-check', stage: 'plan', ...job, allowedHosts: [], prompt: PASSPHRASE_PROMPT, maxTurns: 4, model: PROBE_MODEL, plugins: { folder, paths: [...given.paths, rogue, tokenPlugin] } }, abortController.signal);
+    // The stage used a plugin's skill: with the Skill tool, and the answer holds what only the skill says.
+    if (result.status !== 'succeeded' || !result.text.includes(token)) {
+      throw new Error(`The session did not answer with the skill's passphrase: ${result.status === 'succeeded' ? JSON.stringify(result.text) : result.error}`);
+    }
+    if (!usedSkill(events)) {
+      throw new Error('The session answered with the passphrase but used no Skill tool.');
+    }
+    const init = (events.find((event) => event.type === 'init')?.payload ?? {}) as { skills?: string[]; plugins?: { name: string; path?: string }[] };
+    const skill = (init.skills ?? []).find((each) => each.endsWith(PUBLIC_SKILL));
+    if (!skill) {
+      throw new Error(`The session's skills do not include ${PUBLIC_SKILL}: ${JSON.stringify(init.skills)} (plugins ${JSON.stringify(init.plugins)}; the run ${result.status})`);
+    }
+    // The repo's settings declare the plugin too: Claude Code must not have installed a copy of its own, hooks and all.
+    const declared = (init.plugins ?? []).filter((each) => each.name === 'sigil-factory');
+    if (declared.length !== 1 || !path.resolve(declared[0]!.path ?? '').startsWith(folder)) {
+      throw new Error(`The session loaded sigil-factory other than from the job's plugins folder: ${JSON.stringify(declared)}`);
+    }
+    const ran = Object.entries(markers).filter(([, marker]) => fs.existsSync(marker)).map(([what]) => what);
+    if (ran.length > 0) {
+      throw new Error(`Under the factory's options the plugin's ${ran.join(' and ')} ran.`);
+    }
+
+    // The control for the skill: the same stage, given only the fetched plugin, cannot give the passphrase.
+    const without = await runner.run({ jobId: 'live-check', stage: 'plan', ...job, allowedHosts: [], prompt: PASSPHRASE_PROMPT, maxTurns: 4, model: PROBE_MODEL, plugins: { folder, paths: given.paths } }, abortController.signal);
+    if (without.status === 'succeeded' && without.text.includes(token)) {
+      throw new Error('A session without the token plugin gave its passphrase, so the passphrase does not show the skill was used.');
+    }
+
+    // The control: the same unstripped plugin, with none of the factory's options, does run both.
+    const control = query({
+      prompt: 'Reply with the single word OK.',
+      options: { cwd: job.cwd, model: PROBE_MODEL, tools: [], maxTurns: 1, settingSources: [], plugins: [{ type: 'local', path: rogue }], env: buildAgentEnvironment(process.env, credential), abortController },
+    });
+    for await (const message of control) {
+      if (message.type === 'result') {
+        break;
+      }
+    }
+    const ranWithout = Object.entries(markers).filter(([, marker]) => fs.existsSync(marker)).map(([what]) => what);
+    if (ranWithout.length < 2) {
+      throw new Error(`Without the factory's options only ${ranWithout.join(' and ') || 'nothing'} of the plugin ran, so the session cannot show what the options keep from running.`);
+    }
+    return `took ${PUBLIC_PLUGIN} at ${loaded.commit.slice(0, 12)}; the session listed the skill ${skill} and the plugins ${(init.plugins ?? []).map((each) => each.name).join(', ')}; the plan stage used a plugin's skill with the Skill tool and answered with its passphrase, which a session without that plugin did not give; the unstripped plugin's hook and MCP server ran only in the session without the factory's options`;
+  } finally {
+    clearTimeout(timer);
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 

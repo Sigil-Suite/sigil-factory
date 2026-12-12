@@ -9,6 +9,7 @@ import { ClaudeModels } from '../agent/claude-models.js';
 import type { AdoCredentialChoice } from '@sigil-factory/shared';
 import { adoCredentialFrom, gitAuthHeader } from '../ado/credential.js';
 import { EntraTokens } from '../ado/entra.js';
+import { AdoDiscovery, discoveryClients } from '../discovery/ado-discovery.js';
 import { ADO_CREDENTIAL_NAMES } from '../credentials/choices.js';
 import { readServicePrincipal } from '../credentials/service-principal.js';
 import { ConfigError, loadConfig } from '../config.js';
@@ -21,7 +22,9 @@ import { SlackStore } from '../db/slack.js';
 import { createLogger } from '../logger.js';
 import { Notifier } from '../notify/notifier.js';
 import { adoRemoteUrl, WorkspaceManager } from '../workspace/workspaces.js';
-import { azureDevOpsChecks } from './azure-devops.js';
+import { readerCredentialFrom } from '../ado/reader-credential.js';
+import { checkReaderAccess } from '../credentials/reader-check.js';
+import { azureDevOpsChecks, readerChecks } from './azure-devops.js';
 import { forRepo, readReferenceFeature, REFERENCE_FEATURE_FOLDER } from './reference-feature.js';
 import { parseArguments, type Options } from './options.js';
 import { exitCodeOf, formatPlan, formatReport, PlanError, planProblems, runChecks, type Check } from './runner.js';
@@ -37,17 +40,18 @@ import { chatChecks, claudeChecks } from './services.js';
  * Never part of a pull request build. See docs/testing.md.
  */
 
-const USAGE = `Usage: npm run test:live -- --project <project> --repo <repo> [--only azure-devops|claude|chat] [--ado-credential pat|service-principal] [--slack-dm <email>] [--yes]
+const USAGE = `Usage: npm run test:live -- --project <project> --repo <repo> [--only azure-devops|reader|claude|chat] [--ado-credential pat|service-principal] [--slack-dm <email>] [--yes]
 
 Uses the same settings as the admin command: SIGIL_FACTORY_DATA_DIR and the master key.
 The Azure DevOps checks sign in with the credential the factory is set to use, unless
---ado-credential names the other. The service principal's own checks run whenever one is stored.
+--ado-credential names the other. The service principal's own checks run whenever one is stored,
+and so do the reader credential's; --only reader runs the reader's alone.
 --slack-dm names, by their email in Slack, the person the Slack app sends a direct message to,
 deleted again at the end; without it that check is skipped.
 Without --yes it only shows what it would do.`;
 
 const SPEND =
-  'the Claude checks make one one-turn request per stored credential, and one more each for the list of models (which itself spends no turn), two requests of at most three turns for the deny rules (one without them, as a control), and on Linux or macOS two of at most eight turns for the sandbox (one without it, as a control), on the smallest model: a fraction of a cent each at API rates; and one session of at most two turns per stored credential for the thinking summaries, on the default model: about $0.006 each at API rates (with a subscription, each is a sliver of its usage). The Azure DevOps and chat checks cost nothing.';
+  'the Claude checks make one one-turn request per stored credential, and one more each for the list of models (which itself spends no turn), two requests of at most three turns for the deny rules (one without them, as a control), and on Linux or macOS two of at most eight turns for the sandbox (one without it, as a control), and for the plugins two sessions of at most four turns (one without the plugin whose skill it must use, as a control) and one one-turn request (without the options that keep the hooks and MCP servers of a plugin off, as a control), and for the discovery tools one session of at most four turns, on the smallest model: a fraction of a cent each at API rates; and one session of at most two turns per stored credential for the thinking summaries, on the default model: about $0.006 each at API rates (with a subscription, each is a sliver of its usage). The Azure DevOps and chat checks cost nothing.';
 
 /** The reference Feature the Feature run's checks file, read from its files beside this one, naming the repo the checks run in. */
 function referenceFeatureFor(repo: string): ReturnType<typeof readReferenceFeature> {
@@ -85,7 +89,7 @@ async function main(argv: string[]): Promise<number> {
     const checks: Check[] = [];
 
     let adoChoice: AdoCredentialChoice | null = null;
-    if (wants('azure-devops')) {
+    if (wants('azure-devops') || options.only === 'reader') {
       const organizationUrl = await settings.getOrganizationUrl();
       // The credential the factory is set to use, unless the command names the other.
       const chosen = options.adoCredential ?? (await settings.getAdoCredentialChoice());
@@ -117,7 +121,21 @@ async function main(argv: string[]): Promise<number> {
         : null;
       // Seconds since 2026, in base 36: short, and different for every run.
       const runId = Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000).toString(36);
-      checks.push(...azureDevOpsChecks({ client, organizationUrl, project: options.project!, repo: options.repo!, workspaces, runId, credential: chosen, servicePrincipal, referenceFeature: referenceFeatureFor(options.repo!) }));
+      // The discovery checks read as the suite's own identity, whether a reader is stored or not; the reader's own checks read as the reader, as the factory signs it in.
+      const discovery = new AdoDiscovery(discoveryClients(organizationUrl, credential));
+      const readerSource = readerCredentialFrom(store, { tokens: new EntraTokens() });
+      const asReader = async () => {
+        const reader = await readerSource();
+        if (!reader) {
+          throw new Error('the reader credential is no longer stored');
+        }
+        return reader;
+      };
+      const reader = (await store.get(CREDENTIAL_NAMES.azureDevOpsReader))
+        ? { discovery: new AdoDiscovery(discoveryClients(organizationUrl, asReader)), access: () => checkReaderAccess({ store, organizationUrl: async () => organizationUrl }) }
+        : null;
+      const target = { client, organizationUrl, project: options.project!, repo: options.repo!, workspaces, discovery, reader, authHeader: async () => gitAuthHeader(await credential()), runId, credential: chosen, servicePrincipal, referenceFeature: referenceFeatureFor(options.repo!) };
+      checks.push(...(options.only === 'reader' ? readerChecks(target) : azureDevOpsChecks(target)));
     }
     if (wants('claude')) {
       // The credentials are tested on the cheapest model the factory last listed, as the factory tests them.

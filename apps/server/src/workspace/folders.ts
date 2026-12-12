@@ -11,11 +11,13 @@ import path from 'node:path';
 
 /**
  * The folders under the work folder: every repo's bare clone, every job's workspace, home
- * folder and reference folder (the files fetched for it from Azure DevOps, which it may read
- * and not change), and every repo's warm caches (`caches/`), which only the factory writes.
- * The sandbox denies every job all of them but its own (`sandboxRules`).
+ * folder, reference folder (the files fetched for it from Azure DevOps, which it may read
+ * and not change) and plugins folder (its copies of the plugins its repo's settings turn on,
+ * which it may read and not change), every repo's warm caches (`caches/`), which only the
+ * factory writes, and the clones of the plugins' marketplaces (`marketplaces/`), which only the
+ * factory reads. The sandbox denies every job all of them but its own (`sandboxRules`).
  */
-export const WORK_FOLDERS = { repos: 'repos', workspaces: 'workspaces', homes: 'homes', references: 'references', caches: 'caches' } as const;
+export const WORK_FOLDERS = { repos: 'repos', workspaces: 'workspaces', homes: 'homes', references: 'references', plugins: 'plugins', caches: 'caches', marketplaces: 'marketplaces' } as const;
 
 /** A name made safe for a folder: anything unusual becomes an underscore. Different names can come out the same. */
 export function safeName(name: string): string {
@@ -57,4 +59,13 @@ export function legacyClonePath(workDir: string, project: string, repo: string):
 /** The folder of a repo's warm caches, under `caches/`, named as its clone is, without `.git`: one folder per key in it. */
 export function repoCachesPath(workDir: string, project: string, repo: string, paths: typeof path = path): string {
   return paths.join(workDir, WORK_FOLDERS.caches, safeName(project), `${safeName(repo)}-${repoHash(project, repo)}`);
+}
+
+/**
+ * The folder of one git repo's plugin files under `marketplaces/`, named by a hash of its address
+ * (`cloneRule`'s, without a user name): its bare clone is beside it, with `.git` added, and in it
+ * one folder of files per commit taken.
+ */
+export function marketplaceCachePath(workDir: string, url: string, paths: typeof path = path): string {
+  return paths.join(workDir, WORK_FOLDERS.marketplaces, createHash('sha256').update(url).digest('hex').slice(0, 16));
 }

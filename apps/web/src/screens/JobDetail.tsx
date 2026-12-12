@@ -6,7 +6,7 @@ import { count, duration, errorParts, jobStatusLabel, jobStatusTone, money, plur
 import { Markdown } from '../markdown-view.js';
 import { SavedRecord, useRecordExports } from '../records.js';
 import { useResource } from '../resource.js';
-import { ranUnsandboxed, toTranscript, type TranscriptEntry } from '../transcript.js';
+import { pluginsNotLoaded, ranUnsandboxed, toTranscript, type TranscriptEntry } from '../transcript.js';
 import { ErrorNote, Info, Pill, ReferenceSuitePill, Titled, useAction, useRole } from '../ui.js';
 import { FeatureRunLink } from './FeatureRun.js';
 
@@ -83,6 +83,8 @@ export function JobDetail({ id }: { id: string }) {
   const records = useRecordExports();
   const { events, live } = useJobStream(id, setUpdate);
   const transcript = useMemo(() => toTranscript(events), [events]);
+  // Retention keeps what the job pinned or was given of a plan's sources with its record: a removed transcript may still show those.
+  const keptSources = events.some((event) => event.type === 'sources');
 
   useEffect(() => {
     setUpdate(null);
@@ -164,6 +166,7 @@ export function JobDetail({ id }: { id: string }) {
             )}
             <ReferenceSuitePill runId={job.referenceRunId} />
             {ranUnsandboxed(events) && <Pill tone="bad">Ran without a sandbox</Pill>}
+            {pluginsNotLoaded(events) && <Pill tone="bad">Plugins not loaded</Pill>}
             <span className="muted">
               {startedBy(job).sentence}
             </span>
@@ -268,14 +271,14 @@ export function JobDetail({ id }: { id: string }) {
               </button>
             </div>
           </div>
-          {transcript.length === 0 &&
-            (job.transcriptRemovedAt ? (
-              <p role="note">
-                This job’s transcript was removed under the retention policy on {when(job.transcriptRemovedAt)}. The job’s record, its cost and its outcome are kept.
-              </p>
-            ) : (
-              <p className="muted">{job.status === 'queued' ? 'The job has not started yet.' : active ? 'Waiting for the agent’s first message.' : 'This job recorded no messages.'}</p>
-            ))}
+          {job.transcriptRemovedAt ? (
+            <p role="note">
+              This job’s transcript was removed under the retention policy on {when(job.transcriptRemovedAt)}.{' '}
+              {keptSources ? 'The job’s record, its cost, its outcome and what it pinned or was given of its plan’s sources are kept.' : 'The job’s record, its cost and its outcome are kept.'}
+            </p>
+          ) : (
+            transcript.length === 0 && <p className="muted">{job.status === 'queued' ? 'The job has not started yet.' : active ? 'Waiting for the agent’s first message.' : 'This job recorded no messages.'}</p>
+          )}
           <ol className="plain stack gap-10" aria-label="Transcript lines">
             {transcript.map((entry) => (
               <li key={entry.key} className="transcript-entry">

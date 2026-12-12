@@ -110,6 +110,8 @@ export interface JobFolders {
   home: string;
   /** The job's reference folder, the files fetched for it from Azure DevOps: read, never written. None for commands that are not the job's own. */
   reference?: string;
+  /** The job's plugins folder, its copies of the plugins its repo's settings turn on: read, never written. None for commands that are not the job's own. */
+  plugins?: string;
 }
 
 /** The settings the agent runs with, as the Agent SDK's `settings` option takes them. */
@@ -192,15 +194,15 @@ export function protectedWriteDenies(platform: NodeJS.Platform, workspace: strin
  * drift apart.
  */
 export interface SandboxRules {
-  /** The data folder, the master key, systemd's credentials folder, the work folder's `repos`, `workspaces`, `homes`, `references` and `caches`, and the holdout folders given. */
+  /** The data folder, the master key, systemd's credentials folder, the work folder's folders (`WORK_FOLDERS`), and the holdout folders given. */
   denyRead: string[];
-  /** The job's own workspace, its repo's clone, its home folder, its reference folder and its cache's read paths, read again inside what `denyRead` closes. */
+  /** The job's own workspace, its repo's clone, its home folder, its reference and plugins folders and its cache's read paths, read again inside what `denyRead` closes. */
   allowRead: string[];
   /** The job's workspace, the commands' working directory. */
   workspace: string;
   /** The job's home folder, their `HOME`. */
   home: string;
-  /** The workspace's `.git` file, the job's reference folder, its cache's read paths, and its protected paths as far as the sandbox can name them (`protectedWriteDenies`). */
+  /** The workspace's `.git` file, the job's reference and plugins folders, its cache's read paths, and its protected paths as far as the sandbox can name them (`protectedWriteDenies`). */
   denyWrite: string[];
   /** The only hosts their network reaches, through the sandbox's proxy. */
   allowedHosts: string[];
@@ -216,27 +218,28 @@ export function sandboxRules(confine: Confinement): SandboxRules {
   const clone = path(job.clone, "The repo's clone");
   const home = path(job.home, "The job's home folder");
   const reference = job.reference === undefined ? [] : [path(job.reference, "The job's reference folder")];
+  const plugins = job.plugins === undefined ? [] : [path(job.plugins, "The job's plugins folder")];
   const cacheReads = (confine.cacheReads ?? []).map((folder) => path(folder, "A path of the repo's warm cache"));
   return {
     denyRead: [
       path(service.dataDir, 'The data folder'),
       ...(service.masterKeyFile ? [path(service.masterKeyFile, 'The master key file')] : []),
       ...(service.credentialsDirectory ? [path(service.credentialsDirectory, "systemd's credentials folder")] : []),
-      // Every job's workspace, home folder and reference folder and every repo's clone, so that one job cannot read another's.
+      // Every job's workspace, home, reference and plugins folders, every repo's clone and the marketplaces' clones, so that one job cannot read another's.
       ...Object.values(WORK_FOLDERS).map((folder) => paths.join(work, folder)),
       // The holdout suites, which only the factory's holdout commands read.
       ...new Set((confine.holdoutFolders ?? []).map((folder) => path(folder, 'The holdout folder'))),
     ],
     // Git in the workspace reads the clone's objects, refs and config, and the worktree's own folder in it.
-    allowRead: [workspace, clone, home, ...reference, ...cacheReads],
+    allowRead: [workspace, clone, home, ...reference, ...plugins, ...cacheReads],
     workspace,
     home,
     // Git in the worktree needs no write outside it for what the commands are there for: the factory commits.
     // The clone's worktree folder stays read-only, as does the workspace's `.git` file, which names it: one
     // rewritten could point the factory's own git at a config of the commands'.
-    // The reference folder is the job's to read: what was fetched for it stays as it was fetched.
+    // The reference and plugins folders are the job's to read: what was fetched for it stays as it was fetched.
     // The cache is shared by the repo's jobs, and only a warm-up fills it: what a job reads of it, it may not change.
-    denyWrite: [paths.join(workspace, '.git'), ...reference, ...cacheReads, ...protectedWriteDenies(platform, workspace, confine.protectedPaths ?? [])],
+    denyWrite: [paths.join(workspace, '.git'), ...reference, ...plugins, ...cacheReads, ...protectedWriteDenies(platform, workspace, confine.protectedPaths ?? [])],
     allowedHosts: [...confine.allowedHosts],
   };
 }

@@ -16,6 +16,8 @@ export interface FileChange {
   path: string;
   /** For a rename or a copy, the path it came from. */
   from?: string;
+  /** For a rename or a copy, how alike the two files are, in percent, as git scores them: 100 for the text unchanged. */
+  similarity?: number;
 }
 
 const STATUSES: Record<string, ChangeStatus> = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'copied', T: 'type-changed', U: 'unmerged' };
@@ -43,7 +45,8 @@ export function parseNameStatus(output: string): FileChange[] {
       const path = fields[at + 1];
       at += 2;
       if (from !== undefined && path !== undefined) {
-        changes.push({ status, path, from });
+        const score = /^\d+$/.test(code.slice(1)) ? Number(code.slice(1)) : undefined;
+        changes.push({ status, path, from, ...(score !== undefined ? { similarity: score } : {}) });
       }
       continue;
     }

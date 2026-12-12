@@ -8,6 +8,7 @@ import { Accounts } from './auth/accounts.js';
 import { FirstRunSetup } from './auth/setup.js';
 import { ConfigError, loadConfig } from './config.js';
 import { loadMasterKey, MasterKeyError } from './credentials/master-key.js';
+import { ReaderAccessMonitor } from './credentials/reader-check.js';
 import { CredentialStore } from './credentials/store.js';
 import { AuditIntegrity } from './audit/integrity.js';
 import { scheduleAuditExport } from './audit/schedule.js';
@@ -116,7 +117,13 @@ async function main(): Promise<void> {
   slack = new SlackConnection({ credentials, slack: slackStore, onInteractive: (payload) => presses?.handle(payload), logger });
   await slack.start();
 
-  const app = buildApp({ db, logger, credentials, factory: host, accounts, setup, retention, integrity, models, slack, dashboardDir: config.webDir ?? defaultDashboardDir(), folders: { platform: process.platform, service: config.agentSandbox } });
+  // And so is the check of the reader credential discovery reads with: whether it can write, said in the log at start-up
+  // (a warning when it can) and on the Credentials screen. It is never refused for it.
+  const settingsForReader = new SettingsRepository(db);
+  const reader = credentials ? new ReaderAccessMonitor({ store: credentials, organizationUrl: () => settingsForReader.getOrganizationUrl(), logger }) : undefined;
+  void reader?.check('start-up').catch((error: unknown) => logger.warn({ err: error }, 'could not check the reader credential'));
+
+  const app = buildApp({ db, logger, credentials, factory: host, accounts, setup, retention, integrity, models, slack, reader, dashboardDir: config.webDir ?? defaultDashboardDir(), folders: { platform: process.platform, service: config.agentSandbox } });
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

@@ -3,6 +3,8 @@
 import type { Stage } from '@sigil-factory/shared';
 import type { JobSettings } from '../db/job-settings.js';
 import type { JobRow } from '../db/schema.js';
+import { withSourcesSection } from '../discovery/sources.js';
+import type { SourceCheck } from '../discovery/source-check.js';
 import { messageOf } from '../errors.js';
 import type { Logger } from '../logger.js';
 import type { OpenPullRequest, OpenReviewThread, PullRequestState, StageOutcome, StageProgress, TaskCreator, WorkItemContext, WorkItemSnapshot } from '../orchestrator/ports.js';
@@ -41,12 +43,17 @@ export const STORY_PLAN_CHECK_HEADING = "Independent check of the story's plan";
  * 1. `gather`, before the repo is checked out: what the stage starts from beyond the work
  *    item (a fix's failed run and whether its pull request conflicts, an address job's open
  *    threads, a review's conflict), or the outcome when it ends there.
- * 2. `checkedOut`, once the repo is checked out and before the agent runs: what the task
- *    adds (the watched files and the dependencies a review's change touches; an address
+ * 2. `merge`, once the repo is checked out and before the runner chooses its warm cache: a
+ *    fix's merge of the target branch into its branch, or the outcome when it fails. The merge
+ *    can change a key file the cache is matched by, such as a lock file, so it is made first,
+ *    and the cache is matched to the tree the job builds (bug 838). Every other kind changes
+ *    nothing here.
+ * 3. `checkedOut`, once the job has its cache, or starts cold, and before the agent runs: what
+ *    the task adds (the watched files and the dependencies a review's change touches; an address
  *    job's failed pipeline run; where release notes find the change; what a fix's merge of
  *    the target branch came to), or the outcome when it ends there: a fix whose merge was
  *    clean and had nothing else to fix pushes the merge with no agent run.
- * 3. `finish`, once the agent has answered: what is posted or published, and the outcome. A
+ * 4. `finish`, once the agent has answered: what is posted or published, and the outcome. A
  *    review waits for the pull request's pipeline run here, before it posts, and tells the worker
  *    so (`StageRun.progress`): it is the one wait a stage makes with nothing heavy after it.
  *
@@ -119,7 +126,13 @@ export interface Gathered {
 export const NOTHING_GATHERED: Gathered = { failure: null, openThreads: [], knownPullRequestId: null, mergeTarget: false, conflict: null, earlierFindings: [], reviewStartedAt: null, reviewedBefore: null };
 
 /** What a stage of some kind adds to its task once the repo is checked out. */
-export type CheckedOut = Pick<TaskParts, 'failedPipeline' | 'notes' | 'watched' | 'dependencies' | 'merge' | 'reviewScope'>;
+export type CheckedOut = Pick<TaskParts, 'failedPipeline' | 'notes' | 'watched' | 'dependencies' | 'merge' | 'reviewScope'> & {
+  /** For a review: the documents the pull request's change writes (`documentsWritten`), from which the runner decides whether it is checked against the plan's sources (story 899). */
+  documents?: string[];
+};
+
+/** What a fix's merge of the target branch came to, made before the job's warm cache is chosen; nothing for any other stage, or a fix that merges nothing. */
+export type Merged = Pick<CheckedOut, 'merge'>;
 
 /** What a kind's `finish` is handed: everything found on the way, and the agent's answer. */
 export interface Answered {
@@ -134,11 +147,18 @@ export interface Answered {
   credit: string | null;
   /** The provenance with the agent's session, model and usage. */
   ran: Provenance;
+  /** For implement given the discovery tools: what it read with them beyond the plan's sources, which its pull request names (story 898); none when it read nothing more. */
+  sourcesNote?: string;
+  /** For a plan given the discovery tools: the factory's Sources section, added after everything else is done to the plan's text (story 898). */
+  planSources?: string;
+  /** For a review: whether the documents its change writes were checked against the plan's sources, which its summary says (story 899); none when nothing is said of it. */
+  sourceCheck?: SourceCheck;
 }
 
 export interface KindHandler {
   gather(run: StageRun): Promise<Partial<Gathered> | StageOutcome>;
-  checkedOut(run: StageRun, workspace: Workspace, gathered: Gathered): Promise<CheckedOut | StageOutcome>;
+  merge(run: StageRun, workspace: Workspace, gathered: Gathered): Promise<Merged | StageOutcome>;
+  checkedOut(run: StageRun, workspace: Workspace, gathered: Gathered, merged: Merged): Promise<CheckedOut | StageOutcome>;
   finish(run: StageRun, answered: Answered): Promise<StageOutcome>;
 }
 
@@ -150,14 +170,20 @@ export function kindHandlers(deps: FactoryStageRunnerDependencies): Record<Stage
   const nothing = async () => ({});
   const report = (run: StageRun, answered: Answered) => postReport(deps, run, answered);
   return {
-    read: { gather: nothing, checkedOut: nothing, finish: report },
-    write: { gather: nothing, checkedOut: (run, workspace) => refuseAnothersBranch(deps, run, workspace), finish: (run, answered) => publishImplementation(deps, run, answered) },
-    review: { gather: (run) => startReview(deps, run), checkedOut: (run, workspace, gathered) => checkOutForReview(deps, run, workspace, gathered), finish: (run, answered) => finishReview(deps, run, answered) },
-    fix: { gather: (run) => findFixWork(deps, run), checkedOut: (run, workspace, gathered) => mergeTarget(deps, run, workspace, gathered), finish: (run, answered) => publishFix(deps, run, answered) },
-    address: { gather: (run) => findOpenThreads(deps, run), checkedOut: (run, workspace) => checkOutForAddress(deps, run, workspace), finish: (run, answered) => publishAddressed(deps, run, answered) },
-    test: { gather: nothing, checkedOut: nothing, finish: (run, answered) => publishTests(deps, run, answered) },
+    read: { gather: nothing, merge: nothing, checkedOut: nothing, finish: report },
+    write: { gather: nothing, merge: nothing, checkedOut: (run, workspace) => refuseAnothersBranch(deps, run, workspace), finish: (run, answered) => publishImplementation(deps, run, answered) },
+    review: { gather: (run) => startReview(deps, run), merge: nothing, checkedOut: (run, workspace, gathered) => checkOutForReview(deps, run, workspace, gathered), finish: (run, answered) => finishReview(deps, run, answered) },
+    fix: {
+      gather: (run) => findFixWork(deps, run),
+      merge: (run, workspace, gathered) => mergeTarget(deps, run, workspace, gathered),
+      checkedOut: (run, workspace, gathered, merged) => afterMergeTarget(deps, run, workspace, gathered, merged),
+      finish: (run, answered) => publishFix(deps, run, answered),
+    },
+    address: { gather: (run) => findOpenThreads(deps, run), merge: nothing, checkedOut: (run, workspace) => checkOutForAddress(deps, run, workspace), finish: (run, answered) => publishAddressed(deps, run, answered) },
+    test: { gather: nothing, merge: nothing, checkedOut: nothing, finish: (run, answered) => publishTests(deps, run, answered) },
     notes: {
       gather: async (run) => ({ knownPullRequestId: run.pullRequest ? null : await lastPullRequest(deps, run) }),
+      merge: nothing,
       checkedOut: async (run, workspace, gathered) => ({ notes: { workItemId: run.workItem.id, baseBranch: workspace.baseBranch, defaultBranch: workspace.defaultBranch ?? null, knownPullRequestId: gathered.knownPullRequestId } }),
       finish: report,
     },
@@ -170,11 +196,15 @@ export function kindHandlers(deps: FactoryStageRunnerDependencies): Record<Stage
  * job's settings say to create them. A plan kept in a work item of its own is written there,
  * and the comment says where, and how to approve it (`writePlan`).
  */
-async function postReport(deps: FactoryStageRunnerDependencies, run: StageRun, { written, footer, credit, ran }: Answered): Promise<StageOutcome> {
+async function postReport(deps: FactoryStageRunnerDependencies, run: StageRun, { written: answer, footer, credit, ran, planSources }: Answered): Promise<StageOutcome> {
   const part = run.context.featureRun;
+  // A plan's Sources section is the last thing added to its text, which is defused again first: taking the tasks block
+  // out could join the text round it into a block of its own (story 898).
+  const sealed = (text: string) => (run.job.stage === 'plan' ? withSourcesSection(text, planSources ?? null) : text);
+  const written = sealed(answer);
   // A Feature's plan proposes no Tasks: its stories are its pieces. Nor does a story's plan in implement on a Feature.
   const creator = run.definition.proposesTasks && run.settings.values.planTasks && part?.role !== 'plan' && part?.role !== 'implement' ? deps.taskCreator : undefined;
-  const body = creator ? await createPlanTasks(run, written, creator) : written;
+  const body = creator ? sealed(await createPlanTasks(run, answer, creator)) : written;
   const lead = run.rerun ? revisionLead(run.rerun) : null;
   if (part?.build?.step === 'plan') {
     // A story's plan in implement on a Feature: posted on the story, and kept with the run for its check and implement.
@@ -412,20 +442,18 @@ async function reviewedBefore(deps: FactoryStageRunnerDependencies, { job, pullR
 
 /**
  * For a fix of a pull request in conflict: merges the branch it targets into the work item's
- * branch, as just fetched, and goes on as `afterMerge` says. A clean merge is committed before
- * the agent fixes a failed run on top of it, or verified and pushed with no agent when there is
- * none; a branch that already holds the target branch with nothing else to fix ends here; a
- * merge that stopped on conflicts leaves them, with their markers, to the agent. A catch-up job
- * of a Feature run merges the default branch, which is the base checked out, in the same way.
+ * branch, as just fetched, before the runner chooses the job's warm cache, so that the cache is
+ * matched to the key files of the tree the job builds: a merge that changed the lock file starts
+ * the job cold, as any job whose key files match no cache does (bug 838). A catch-up job of a
+ * Feature run merges the default branch, which is the base checked out, in the same way.
  */
-async function mergeTarget(deps: FactoryStageRunnerDependencies, run: StageRun, workspace: Workspace, gathered: Gathered): Promise<CheckedOut | StageOutcome> {
+async function mergeTarget(deps: FactoryStageRunnerDependencies, run: StageRun, workspace: Workspace, gathered: Gathered): Promise<Merged | StageOutcome> {
   if (!gathered.mergeTarget) {
     return {};
   }
-  const { target, log, provenance, workItem, name } = run;
-  const pullRequest = run.pullRequest;
+  const { target, log, provenance } = run;
   const branch = run.branch!;
-  const targetBranch = run.catchUp ? workspace.baseBranch : pullRequest!.targetBranch;
+  const targetBranch = run.catchUp ? workspace.baseBranch : run.pullRequest!.targetBranch;
   let result;
   try {
     result = await deps.workspaces.mergeTarget(target, targetBranch);
@@ -435,8 +463,25 @@ async function mergeTarget(deps: FactoryStageRunnerDependencies, run: StageRun, 
   }
   const merge: MergeDone = { state: result.outcome, targetBranch, files: result.outcome === 'conflicts' ? result.files : [], ...(gathered.outdatedRun !== undefined ? { outdatedRun: gathered.outdatedRun } : {}) };
   log.info({ targetBranch, outcome: result.outcome, files: merge.files }, 'merged the target branch into the branch');
+  return { merge };
+}
+
+/**
+ * Once the job has its cache, a fix that merged the target branch in goes on as `afterMerge`
+ * says. A clean merge is committed before the agent fixes a failed run on top of it, or verified
+ * and pushed with no agent when there is none; a branch that already holds the target branch with
+ * nothing else to fix ends here; a merge that stopped on conflicts leaves them, with their markers,
+ * to the agent.
+ */
+async function afterMergeTarget(deps: FactoryStageRunnerDependencies, run: StageRun, workspace: Workspace, gathered: Gathered, { merge }: Merged): Promise<CheckedOut | StageOutcome> {
+  if (!merge) {
+    return {};
+  }
+  const { target, provenance, workItem, name, log } = run;
+  const pullRequest = run.pullRequest;
+  const branch = run.branch!;
   const footer = stageFooter(run.stage, provenance.promptVersion ?? '', workspace.commit, name);
-  switch (afterMerge(result.outcome, gathered.failure !== null)) {
+  switch (afterMerge(merge.state, gathered.failure !== null)) {
     case 'nothing':
       return run.catchUp
         ? { status: 'succeeded', summary: stageComment(run.definition.heading, [catchUpNothingLead(merge, branch)], footer), branch, ...provenance }

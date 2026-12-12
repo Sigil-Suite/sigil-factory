@@ -4,10 +4,11 @@ import type { AdoCredentialChoice } from '@sigil-factory/shared';
 import { AdoBuilds } from '../../ado/builds.js';
 import type { AdoClient } from '../../ado/client.js';
 import type { ConnectionIdentity } from '../../ado/identity.js';
+import type { ReaderAccess } from '../../credentials/reader-access.js';
 import { AdoPullRequests } from '../../ado/pull-requests.js';
 import { AdoWorkItemGateway } from '../../ado/work-items.js';
 import { createLogger, type Logger } from '../../logger.js';
-import type { OpenReviewThread, PullRequestRef } from '../../orchestrator/ports.js';
+import type { DiscoveryGateway, OpenReviewThread, PullRequestRef } from '../../orchestrator/ports.js';
 import type { WorkspaceManager } from '../../workspace/workspaces.js';
 import type { ReferenceFeature } from '../reference-feature.js';
 
@@ -24,8 +25,17 @@ export interface AzureDevOpsTarget {
   /** A repo the checks may push a branch to and open a pull request in. */
   repo: string;
   workspaces: Pick<WorkspaceManager, 'prepare' | 'commitAll' | 'push' | 'remove' | 'ensureBranch' | 'remoteHeads' | 'deleteBranch'>;
+  /** The header git signs in to the organization with, as the factory's clones send it; left out, the plugin marketplace check fails saying so. */
+  authHeader?: () => Promise<string | null>;
   /** The reference Feature the Feature run's checks file (`../reference-feature.ts`), or what is wrong with its files; left out, those checks fail saying so. */
   referenceFeature?: { feature: ReferenceFeature } | { problems: string[] };
+  /**
+   * What the discovery tools read through (`AdoDiscovery`, story 897), signing in as `credential`,
+   * so that the discovery checks run whether a reader is stored or not; left out, they fail saying so.
+   */
+  discovery?: DiscoveryGateway;
+  /** The stored reader credential, for the reader's own checks (story 900); null or left out when none is stored, and they are skipped. */
+  reader?: ReaderTarget | null;
   /** Makes names unique to this run, so two runs never collide. */
   runId: string;
   /** The credential `client` and `workspaces` sign in with. Every check runs as whoever it belongs to. */
@@ -35,6 +45,13 @@ export interface AzureDevOpsTarget {
    * the suite uses; null when none is stored, and they are skipped.
    */
   servicePrincipal: { tenantId: string; clientId: string; token(): Promise<string>; client: AdoClient } | null;
+}
+
+/** Discovery as the factory signs it in, with the stored reader credential, and the factory's check of that credential. */
+export interface ReaderTarget {
+  discovery: DiscoveryGateway;
+  /** The check the Credentials screen shows (`checkReaderAccess`). */
+  access(): Promise<ReaderAccess | null>;
 }
 
 export const API = '7.1';

@@ -16,3 +16,7 @@ data-work/
 .DS_Store
 # The deny list of private names the publishing scan reads is kept outside the repo; never here.
 deny-list*.txt
+
+# Claude Code: only the shared settings are kept; worktrees, launch configs and local settings are not.
+.claude/*
+!.claude/settings.json

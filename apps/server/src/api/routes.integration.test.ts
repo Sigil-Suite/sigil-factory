@@ -773,6 +773,7 @@ describe('dashboard API', () => {
     expect(health.credentials).toEqual([
       expect.objectContaining({ name: 'azure-devops-pat', stored: true, hint: 'WXYZ', readable: true }),
       expect.objectContaining({ name: 'azure-devops-service-principal', stored: false, hint: '' }),
+      expect.objectContaining({ name: 'azure-devops-reader', stored: false, hint: '' }),
       expect.objectContaining({ name: 'claude-subscription-token', stored: false, hint: '' }),
       expect.objectContaining({ name: 'claude-api-key', stored: false }),
       expect.objectContaining({ name: 'slack-bot-token', stored: false }),

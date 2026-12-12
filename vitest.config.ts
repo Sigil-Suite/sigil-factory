@@ -21,7 +21,7 @@ export default defineConfig({
       provider: 'v8',
       // Every source file counts, whether or not a test loads it.
       include: ['apps/*/src/**/*.{ts,tsx}', 'packages/*/src/**/*.ts'],
-      exclude: ['**/*.test.{ts,tsx}', '**/*.contract.ts', '**/*.d.ts', '**/dist/**', 'apps/server/drizzle/**', 'apps/server/src/db/testing.ts', 'apps/server/src/credentials/testing.ts', 'apps/server/src/auth/testing.ts', 'apps/server/src/agent/testing.ts', 'apps/server/src/notify/testing.ts', 'apps/server/src/orchestrator/fakes.ts', 'apps/server/src/ado/process-shapes.ts', 'apps/web/src/main.tsx', 'apps/web/src/testing.tsx', 'apps/web/src/**/*.testing.tsx',
+      exclude: ['**/*.test.{ts,tsx}', '**/*.contract.ts', '**/*.d.ts', '**/dist/**', 'apps/server/drizzle/**', 'apps/server/src/db/testing.ts', 'apps/server/src/credentials/testing.ts', 'apps/server/src/auth/testing.ts', 'apps/server/src/agent/testing.ts', 'apps/server/src/notify/testing.ts', 'apps/server/src/discovery/testing.ts', 'apps/server/src/orchestrator/fakes.ts', 'apps/server/src/ado/process-shapes.ts', 'apps/web/src/main.tsx', 'apps/web/src/testing.tsx', 'apps/web/src/**/*.testing.tsx',
         // The live checks run only against the real services, by hand. Their runner, their options and the order of
         // the Azure DevOps checks (azure-devops.ts) are unit-tested.
         'apps/server/src/live/main.ts', 'apps/server/src/live/azure-devops/**', 'apps/server/src/live/services.ts',

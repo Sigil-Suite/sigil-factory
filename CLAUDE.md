@@ -231,3 +231,7 @@ these rules.
 
 - `skills/sigil-factory-work-items` is a skill for writing work items for the factory and
   explaining its tags, not for changing the factory: its `SKILL.md` points here for that.
+- `.claude/settings.json` enables plugins from the owner's Claude Code marketplace
+  ([mliang1604/liangify](https://github.com/mliang1604/liangify)): `core`, `typescript`,
+  `node-service` and `playwright`. Where one of their skills disagrees with this file, this
+  file wins.

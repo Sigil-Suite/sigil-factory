@@ -138,7 +138,17 @@ export function holdoutPathRules(folders: readonly string[], platform: NodeJS.Pl
  * `UnusablePathError` for a folder no rule can name.
  */
 export function referenceFolderRules(folder: string, platform: NodeJS.Platform): string[] {
-  const spelled = rulePath(folder, platform, "The job's reference folder");
+  return readOnlyFolderRules(folder, platform, "The job's reference folder");
+}
+
+/**
+ * The deny rules that keep the agent's file tools from changing a folder it may read: `Edit`
+ * rules on the folder and everything in it, as for the reference folder. The job's plugins folder
+ * (`Workspace.plugins`), its copies of the plugins its repo turns on, gets these. `what` names the
+ * folder in the error for one no rule can name.
+ */
+export function readOnlyFolderRules(folder: string, platform: NodeJS.Platform, what: string): string[] {
+  const spelled = rulePath(folder, platform, what);
   return [`Edit(${spelled})`, `Edit(${spelled}/**)`];
 }
 

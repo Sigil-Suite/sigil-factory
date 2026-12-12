@@ -17,6 +17,28 @@ export function onOrganization(address: string, organizationUrl: string): boolea
   return target.protocol === organization.protocol && target.host.toLowerCase() === organization.host.toLowerCase() && target.username === '' && (pathname === base || pathname.startsWith(`${base}/`));
 }
 
+/**
+ * The address of the organization's search service, where Code Search and work item search
+ * answer: `https://almsearch.dev.azure.com/<org>` for `https://dev.azure.com/<org>`, and
+ * `https://<org>.almsearch.visualstudio.com` for the older `https://<org>.visualstudio.com`.
+ * Null for any other address, such as a server of one's own, where the service's address is not known.
+ */
+export function searchOrganizationUrl(organizationUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(organizationUrl);
+  } catch {
+    return null;
+  }
+  const host = url.host.toLowerCase();
+  const path = url.pathname.replace(/[/]+$/, '');
+  if (host === 'dev.azure.com' && /^\/[^/]+$/.test(path)) {
+    return `${url.protocol}//almsearch.dev.azure.com${path}`;
+  }
+  const legacy = /^([^.]+)\.visualstudio\.com$/.exec(host);
+  return legacy && path === '' ? `${url.protocol}//${legacy[1]}.almsearch.visualstudio.com` : null;
+}
+
 /** How long an address of a query may be: the longest the web page is known to take from a link, with room to spare. */
 export const MAX_QUERY_URL_CHARS = 1_900;
 

@@ -3,14 +3,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { DEFAULT_ALLOWED_HOSTS, newDrain, SIMPLE_SETTINGS } from '@sigil-factory/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { referenceFolderRules } from './agent/denied-paths.js';
 import { agentSettings, sandboxPlan, sandboxRuns, type ServiceFolders } from './agent/sandbox.js';
 import { shellTimeEnvironment, shellTimeLimits } from './agent/shell-time.js';
+import { authorizationHeader } from './ado/client.js';
 import { buildApp } from './app.js';
 import { generateKey } from './credentials/crypto.js';
+import { storableReader } from './credentials/reader.js';
+import { ReaderAccessMonitor } from './credentials/reader-check.js';
 import { storableServicePrincipal } from './credentials/service-principal.js';
 import { CREDENTIAL_NAMES, CredentialStore } from './credentials/store.js';
 import type { DbHandle } from './db/client.js';
@@ -24,6 +27,8 @@ import { jobs as jobsTable } from './db/schema.js';
 import { SettingsRepository } from './db/settings.js';
 import { openTestDatabase, recordingDatabase } from './db/testing.js';
 import { startDrain } from './drain/actions.js';
+import { DISCOVERY_TOOLS, discoveryToolName } from './discovery/rules.js';
+import { mcpClientOf } from './discovery/testing.js';
 import { FactoryHost, startFactory, type Factory } from './factory.js';
 import { retryWhileWaiting } from './factory-waiting.js';
 import { createLogger } from './logger.js';
@@ -48,8 +53,9 @@ function azureDevOpsWithOneItem() {
   return { ...ado, item };
 }
 
-async function waitFor(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  const deadline = Date.now() + 15_000;
+/** Waits for `condition`, for at most `ms`: 15 seconds, well inside the tier's 20 for a case, unless the case says otherwise. */
+async function waitFor(condition: () => boolean | Promise<boolean>, what: string, ms = 15_000): Promise<void> {
+  const deadline = Date.now() + ms;
   while (!(await condition())) {
     if (Date.now() > deadline) {
       throw new Error(`Timed out waiting for ${what}`);
@@ -331,6 +337,208 @@ describe('startFactory', () => {
     expect((await new AuditLog(handle.db).list({ who: 'people' })).total).toBe(0);
   });
 
+  it("never gives the reader credential to an agent, or writes it in the log, a job's events or the work item, while its check runs and a job runs beside it (story 896)", async () => {
+    const origin = copyOrigin();
+    const ado = azureDevOpsWithOneItem();
+    await settings.setOrganizationUrl(ORG);
+    await credentials.set(CREDENTIAL_NAMES.azureDevOpsPat, PAT);
+    await credentials.set(CREDENTIAL_NAMES.claudeApiKey, 'sk-ant-api-test-0123456789');
+    const READER = 'reader-pat-fedcba9876543210-QRST';
+    const reader = storableReader({ kind: 'pat', token: READER, expiresAt: null }, Date.now());
+    if ('problem' in reader) throw new Error(reader.problem);
+    await credentials.set(CREDENTIAL_NAMES.azureDevOpsReader, reader.value, { hint: reader.hint, details: reader.details });
+    await settings.addRepo(PROJECT, REPO);
+    await settings.setProjectEnabled(PROJECT, true);
+    await settings.setRepoEnabled(PROJECT, REPO, true);
+    await settings.allowUser('owner@example.com');
+    // Everything the service logs, at every level.
+    const lines: string[] = [];
+    const logged = createLogger('trace', { write: (line: string) => void lines.push(line) });
+
+    // As the service checks the reader at start-up, through the same log. Its requests are held until the job's agent has started, so the two run at once.
+    let jobUnderWay!: () => void;
+    const jobStarted = new Promise<void>((resolve) => (jobUnderWay = resolve));
+    const heldFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      await jobStarted;
+      return ado.fetch(input, init);
+    }) as typeof fetch;
+    // Its deadline is the test's, not the service's 15 seconds, which start before the factory does: a slow run must not turn what it finds into a timeout.
+    const monitor = new ReaderAccessMonitor({ store: credentials, organizationUrl: () => settings.getOrganizationUrl(), fetch: heldFetch, logger: logged, deadlineMs: 120_000 });
+    const checked = monitor.check('start-up');
+
+    const given: string[] = [];
+    const result = await start({
+      logger: logged,
+      fetch: ado.fetch,
+      timings: { pollIntervalMs: 50, workerIntervalMs: 50 },
+      git: (args, options) => runGit(args.map((arg) => (arg.startsWith(ORG) ? origin : arg)), options),
+      query: ({ prompt, options }) =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          // What the agent is started with: its prompt, its options with their environment and settings, and the process environment it inherits.
+          given.push(JSON.stringify({ prompt, options }), JSON.stringify(process.env));
+          jobUnderWay();
+          yield resultMessage('1. Add an export button.', 'session-1');
+        })(),
+    });
+    expect(result.started).toBe(true);
+    if (!result.started) return;
+    factory = result.factory;
+    await waitFor(() => ado.item.comments.length > 0 && ado.item.tags.includes('awaiting-review'), 'the plan to be posted');
+    expect((await checked)?.state).toBe('can-write');
+
+    expect(given.length).toBeGreaterThan(0);
+    const [job] = await new JobRepository(handle.db).list();
+    const events = JSON.stringify(await new JobRepository(handle.db).listEvents(job!.id));
+    for (const [where, text] of [['agent', given.join('\n')], ['log', lines.join('\n')], ['job events', events], ['work item', JSON.stringify(ado.item)]] as const) {
+      expect(text, where).not.toContain(READER);
+    }
+    // The check did log, warning of a reader that can write. Nor was the agent given the factory's own token.
+    expect(lines.some((line) => line.includes('the reader token can write'))).toBe(true);
+    expect(given.join('\n')).not.toContain(PAT);
+  });
+
+  it('gives a job the discovery tools, signed in as the stored reader, once the setting is on for its repo (stories 896 and 897)', async () => {
+    const origin = copyOrigin();
+    const ado = azureDevOpsWithOneItem();
+    await settings.setOrganizationUrl(ORG);
+    await credentials.set(CREDENTIAL_NAMES.azureDevOpsPat, PAT);
+    await credentials.set(CREDENTIAL_NAMES.claudeApiKey, 'sk-ant-api-test-0123456789');
+    const READER = 'reader-pat-0123456789abcdef-WXYZ';
+    const reader = storableReader({ kind: 'pat', token: READER, expiresAt: null }, Date.now());
+    if ('problem' in reader) throw new Error(reader.problem);
+    await credentials.set(CREDENTIAL_NAMES.azureDevOpsReader, reader.value, { hint: reader.hint, details: reader.details });
+    const readerHeader = authorizationHeader({ kind: 'pat', token: READER });
+    ado.addReader(readerHeader);
+    await settings.addRepo(PROJECT, REPO);
+    await settings.setProjectEnabled(PROJECT, true);
+    await settings.setRepoEnabled(PROJECT, REPO, true);
+    await settings.setOverrides({ project: PROJECT, repo: REPO }, { discovery: true });
+    await settings.allowUser('owner@example.com');
+
+    const offered: { allowed: string[]; answer: string }[] = [];
+    const result = await start({
+      fetch: ado.fetch,
+      timings: { pollIntervalMs: 50, workerIntervalMs: 50 },
+      git: (args, options) => runGit(args.map((arg) => (arg.startsWith(ORG) ? origin : arg)), options),
+      query: ({ options }) =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          // As the agent would: list the repos with the tool it was given, while its job runs.
+          const server = Object.values(options?.mcpServers ?? {})[0] as McpSdkServerConfigWithInstance | undefined;
+          if (server) {
+            const client = await mcpClientOf(server);
+            offered.push({ allowed: [...(options?.allowedTools ?? [])], answer: (await client.callTool('list_repos', {})).content[0]!.text });
+            await client.close();
+          }
+          yield resultMessage('1. Add an export button.', 'session-1');
+        })(),
+    });
+    expect(result.started).toBe(true);
+    if (!result.started) return;
+    factory = result.factory;
+    await waitFor(() => ado.item.comments.length > 0 && ado.item.tags.includes('awaiting-review'), 'the plan to be posted');
+
+    expect(offered).toHaveLength(1);
+    expect(offered[0]!.allowed).toEqual(expect.arrayContaining(DISCOVERY_TOOLS.map(discoveryToolName)));
+    expect(offered[0]!.answer).toContain(REPO);
+    // The tool read Azure DevOps as the reader, whose token the agent was never given.
+    expect(ado.authorizations.has(readerHeader)).toBe(true);
+  });
+
+  it("walks discovery's whole path: the plan finds code in another repo and lists it, the factory pins it, implement writes a document from the pinned copy, and review checks it against it (Feature 895)", async () => {
+    const origin = copyOrigin();
+    const DOCS = 'Contoso Docs';
+    const ado = fakeAzureDevOps({ organizationUrl: ORG, project: PROJECT, repos: [REPO] });
+    const item = ado.addWorkItem({ id: 42, title: 'Document the export format', tags: 'factory:plan' });
+    // The code the work item needs is in a second repo, which the work item does not name: only a search finds it.
+    const pinnedCommit = ado.commitFiles(DOCS, 'main', { 'docs/format.md': 'Rows are comma separated.\n', 'README.md': 'Docs\n' });
+    await settings.setOrganizationUrl(ORG);
+    await credentials.set(CREDENTIAL_NAMES.azureDevOpsPat, PAT);
+    await credentials.set(CREDENTIAL_NAMES.claudeApiKey, 'sk-ant-api-test-0123456789');
+    const READER = 'reader-pat-0123456789abcdef-DISC';
+    const reader = storableReader({ kind: 'pat', token: READER, expiresAt: null }, Date.now());
+    if ('problem' in reader) throw new Error(reader.problem);
+    await credentials.set(CREDENTIAL_NAMES.azureDevOpsReader, reader.value, { hint: reader.hint, details: reader.details });
+    const readerHeader = authorizationHeader({ kind: 'pat', token: READER });
+    ado.addReader(readerHeader);
+    await settings.addRepo(PROJECT, REPO);
+    await settings.setProjectEnabled(PROJECT, true);
+    await settings.setRepoEnabled(PROJECT, REPO, true);
+    // Discovery on for the work item's repo; a review follows implement by itself.
+    await settings.setOverrides({ project: PROJECT, repo: REPO }, { discovery: true, autoReview: true });
+    await settings.allowUser('owner@example.com');
+
+    /** Each job's stage, its task and instructions, and what its agent found with the tools and in its reference folder. */
+    const ran: { stage: string; task: string; instructions: string; found: string[] }[] = [];
+    const sourcesLine = `${PROJECT}/${DOCS}@${pinnedCommit} /docs/format.md`;
+    const result = await start({
+      fetch: ado.fetch,
+      timings: { pollIntervalMs: 50, workerIntervalMs: 50, pullRequestPollIntervalMs: 50 },
+      git: (args, options) => runGit(args.map((arg) => (arg.startsWith(ORG) ? origin : arg)), options),
+      query: ({ prompt, options }) =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          const stage = /is ready for the (\w+) stage\./.exec(prompt)?.[1] ?? 'unknown';
+          const found: string[] = [];
+          ran.push({ stage, task: prompt, instructions: (options!.systemPrompt as { append: string }).append, found });
+          const server = (options?.mcpServers as Record<string, McpSdkServerConfigWithInstance> | undefined)?.discovery;
+          if (stage === 'plan') {
+            // As an agent would: search for what the work item needs, and read the file found.
+            const client = await mcpClientOf(server!);
+            found.push((await client.callTool('search_code', { query: 'comma separated' })).content[0]!.text);
+            found.push((await client.callTool('read_file', { repo: DOCS, path: '/docs/format.md' })).content[0]!.text);
+            await client.close();
+            yield resultMessage(['1. Write docs/export.md, describing the rows as the docs repo does.', '', '```sources', `${DOCS}@main docs/format.md`, '```'].join('\n'), 'session-plan');
+            return;
+          }
+          if (stage === 'implement') {
+            // The pinned copy, in the folder the task names, outside the repo.
+            const folder = /in the folder (.+?), outside the repo/.exec(prompt)![1]!;
+            const copy = path.join(folder, 'sources', PROJECT, `${DOCS}-${pinnedCommit.slice(0, 12)}`, 'docs', 'format.md');
+            const text = fs.readFileSync(copy, 'utf8');
+            found.push(text);
+            fs.mkdirSync(path.join(options!.cwd!, 'docs'), { recursive: true });
+            fs.writeFileSync(path.join(options!.cwd!, 'docs', 'export.md'), `# Export\n\n${text.trim()} (from /docs/format.md of "${DOCS}").\n`);
+            yield resultMessage('**Summary.** Wrote docs/export.md from the format the docs repo describes.', 'session-implement');
+            return;
+          }
+          yield resultMessage('**Verdict.** The document says what its source says.\n\n```criteria\n{"met": true, "unmet": []}\n```\n\n```findings\n[]\n```', `session-${stage}`);
+        })(),
+    });
+    expect(result.started).toBe(true);
+    if (!result.started) return;
+    factory = result.factory;
+    await waitFor(() => item.comments.length > 0 && item.tags.includes('awaiting-review'), 'the plan to be posted');
+
+    // The plan found the file in the other repo with the tools, read as the reader, and listed it: the factory pinned the branch to its commit.
+    expect(ran.map((each) => each.stage)).toEqual(['plan']);
+    expect(ran[0]!.found[0]).toContain(`- /docs/format.md in the repo "${DOCS}" of "${PROJECT}", branch main at commit ${pinnedCommit}: 1 match`);
+    expect(ran[0]!.found[1]).toContain('Rows are comma separated.');
+    expect(ado.authorizations.has(readerHeader)).toBe(true);
+    const [plan] = ado.childrenOf(item.id, 'Plan');
+    expect(plan!.description).toContain(`\`\`\`sources\n${sourcesLine}\n\`\`\``);
+
+    // The docs repo moves on after the plan; the owner approves the Plan, and implement is given the copy at the commit approved.
+    ado.commitFiles(DOCS, 'main', { 'docs/format.md': 'Rows are tab separated.\n' });
+    ado.moveTo(plan!.id, 'Approved');
+    await waitFor(async () => (await new JobRepository(handle.db).list()).some((job) => job.stage === 'review' && job.status === 'succeeded'), 'implement, then its review, to finish');
+
+    expect(ran.map((each) => each.stage)).toEqual(['plan', 'implement', 'review']);
+    expect(ran[1]!.task).toContain('## Sources from the plan');
+    expect(ran[1]!.found).toEqual(['Rows are comma separated.\n']);
+    // The document is on the pull request's branch, and the pull request names nothing read beyond the plan's sources.
+    expect(await runGit(['show', 'factory/wi-42:docs/export.md'], { cwd: origin })).toContain(`Rows are comma separated. (from /docs/format.md of "${DOCS}")`);
+    const [pullRequest] = [...ado.pullRequests.values()];
+    expect(pullRequest!.description).not.toContain('Read beyond');
+    // The review read the same pinned copy, was told to check the document against it, and its summary says it did.
+    expect(ran[2]!.task).toContain(`${DOCS}-${pinnedCommit.slice(0, 12)}/docs/format.md`);
+    expect(ran[2]!.instructions).toContain("## Claims checked against the plan's sources");
+    const review = item.comments.at(-1)!;
+    expect(review).toContain("**Checked against the plan's sources.** This change writes documents, so the review checked what they say about other repos and work items against the source from the plan that it was given and could be copied:");
+    expect(review).toContain(`- \`/docs/format.md\` of "${DOCS}" in "${PROJECT}" at commit \`${pinnedCommit.slice(0, 12)}\``);
+    // The reader's token went to no agent.
+    expect(ran.map((each) => each.task + each.instructions).join('\n')).not.toContain(READER);
+    expect(ado.unexpected).toEqual([]);
+  });
+
   it("takes a phase tag on a Feature as its run: recorded in the repo its stories name, the Feature Active, its children its owner's, and the tag answered", async () => {
     const ado = fakeAzureDevOps({ organizationUrl: ORG, project: PROJECT, repos: [REPO] });
     const olga = { id: 'id-olga', uniqueName: 'olga@example.com', displayName: 'Olga Owner', descriptor: 'aad.olga' };
@@ -538,10 +746,15 @@ describe('startFactory', () => {
 
     // The owner approves the Plan: its Build order is kept with the run, and implement builds the stories in that order.
     ado.moveTo(plan!.id, 'Approved');
-    await waitFor(async () => {
-      const now = await new FeatureRunRepository(handle.db).find(PROJECT, 70);
-      return now?.phase === 'review' && now.state !== 'running';
-    }, 'every story to be built and the whole Feature reviewed');
+    // Thirteen jobs, one after another: 15 to 16 seconds alone on Windows, and more on a busy machine, so this wait has most of the case's minute.
+    await waitFor(
+      async () => {
+        const now = await new FeatureRunRepository(handle.db).find(PROJECT, 70);
+        return now?.phase === 'review' && now.state !== 'running';
+      },
+      'every story to be built and the whole Feature reviewed',
+      50_000,
+    );
     const implemented = (await new FeatureRunRepository(handle.db).find(PROJECT, 70))!;
     expect(implemented).toMatchObject({
       phase: 'review',

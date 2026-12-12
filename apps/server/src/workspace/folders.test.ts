@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { clonePath, legacyClonePath, pathsFor, repoCachesPath, repoHash, safeName } from './folders.js';
+import { clonePath, legacyClonePath, marketplaceCachePath, pathsFor, repoCachesPath, repoHash, safeName } from './folders.js';
 
 const WORK = path.join('data-work');
 
@@ -39,6 +39,19 @@ describe("a repo's caches folder", () => {
   it('is named as its clone is, under caches, without .git', () => {
     expect(repoCachesPath(WORK, 'Contoso Labs', 'Contoso Web')).toBe(path.join(WORK, 'caches', 'Contoso_Labs', 'Contoso_Web-4a671a2d7e'));
     expect(repoCachesPath(WORK, 'Contoso Labs', 'Contoso_Web')).not.toBe(repoCachesPath(WORK, 'Contoso Labs', 'Contoso Web'));
+  });
+});
+
+describe("a plugin marketplace's cache folder (story 848)", () => {
+  it('is named by a hash of the address under marketplaces, the same in every version', () => {
+    // The first sixteen hex digits of the SHA-256 of the address. A change to the hash would fetch every marketplace again.
+    expect(marketplaceCachePath(WORK, 'https://github.com/contoso/tools.git')).toBe(path.join(WORK, 'marketplaces', '273fcc27be637575'));
+    expect(marketplaceCachePath('/work', 'https://github.com/contoso/tools.git', pathsFor('linux'))).toBe('/work/marketplaces/273fcc27be637575');
+  });
+
+  it('gives each address a folder of its own, however alike, the case of its path included', () => {
+    const folders = ['https://github.com/contoso/tools.git', 'https://github.com/contoso/tools', 'https://github.com/contoso/Tools.git', 'https://github.com/fabrikam/tools.git'].map((url) => marketplaceCachePath(WORK, url));
+    expect(new Set(folders).size).toBe(folders.length);
   });
 });
 

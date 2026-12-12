@@ -1,15 +1,24 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { ADO_CREDENTIAL_CHOICES, CLAUDE_CHOICES, type AdoCredentialChoice, type ClaudeChoice, type CredentialsView } from '@sigil-factory/shared';
-import { type ReactNode } from 'react';
+import { ADO_CREDENTIAL_CHOICES, CLAUDE_CHOICES, CREDENTIAL_NAMES, type AdoCredentialChoice, type ClaudeChoice, type CredentialsView } from '@sigil-factory/shared';
+import { type ReactNode, useState } from 'react';
 import { credentialLabel } from '../format.js';
 import { useResource } from '../resource.js';
 import { AdminTabs, ErrorNote, useAction } from '../ui.js';
-import { SecretCard, SERVICE_PRINCIPAL, ServicePrincipalCard } from './CredentialCard.js';
+import { ReaderCard, SecretCard, SERVICE_PRINCIPAL, ServicePrincipalCard } from './CredentialCard.js';
+
+/** How often the screen is read again while the reader's access is being checked, which takes 15 seconds at most. */
+export const CHECKING_POLL_MS = 1_000;
 
 /** What the factory signs in with: which credential it uses for Azure DevOps and for Claude, and a card for each credential. */
 export function Credentials() {
-  const { data, error, setData } = useResource<CredentialsView>('/api/credentials', 0);
+  // Read once, and again only while the server says the reader is being checked, until it says what it found.
+  const [checking, setChecking] = useState(false);
+  const { data, error, setData } = useResource<CredentialsView>('/api/credentials', checking ? CHECKING_POLL_MS : 0);
+  const nowChecking = data?.reader?.access.state === 'checking';
+  if (nowChecking !== checking) {
+    setChecking(nowChecking);
+  }
 
   if (!data) {
     return (
@@ -38,6 +47,8 @@ export function Credentials() {
       {data.credentials.map((credential) =>
         credential.name === SERVICE_PRINCIPAL ? (
           <ServicePrincipalCard key={credential.name} credential={credential} view={data} onChange={setData} />
+        ) : credential.name === CREDENTIAL_NAMES.azureDevOpsReader ? (
+          <ReaderCard key={credential.name} credential={credential} view={data} onChange={setData} />
         ) : (
           <SecretCard key={credential.name} credential={credential} view={data} onChange={setData} />
         ),

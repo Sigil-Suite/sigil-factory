@@ -641,6 +641,40 @@ export const SIMPLE_SETTINGS = {
     tidyTypePattern,
     MAX_REQUIREMENT_TYPES,
   ),
+  discovery: toggle({
+    default: false,
+    label: 'Discovery in other repos and work items',
+    on: { option: 'Give plan, implement and review the discovery tools', inherited: 'giving plan, implement and review the discovery tools' },
+    off: { option: 'Read only what the work item links to', inherited: 'reading only what the work item links to' },
+    widens: true,
+    help: "On, and with a reader credential stored, the plan, implement and review stages are given read-only tools that search code and work items across the organization, read a work item, list repos, and read a file or a folder at a branch, a tag or a commit. The factory makes those calls itself, as the reader identity, so the agent never has a credential, and Azure DevOps lets it read only what that identity may. Every answer is capped, marked as data and not instructions, and each call is in the job's transcript. Off, or with no reader credential, a stage reads only its own repo and what the work item links to.",
+    group: 'What a stage reads',
+    stored: 'discovery',
+    command: 'discovery',
+    usage: ['Whether plan, implement and review may search and read other repos and work items', 'with the reader credential (off by default)'],
+    audit: switchAudit('settings.discovery', 'discovery', 'enabled'),
+    said: (on) =>
+      on
+        ? 'Plan, implement and review are now given the discovery tools, while a reader credential is stored: they may search and read other repos and work items, as far as the reader identity may.'
+        : 'Plan, implement and review now read only their own repo and what the work item links to.',
+  }),
+  discoveryLogLines: count({
+    default: 30,
+    min: 0,
+    max: 150,
+    unit: 'lines',
+    label: 'Log lines discovery gives of a failed step',
+    help: "When a stage given the discovery tools reads a failed pipeline run, it is given each failed step's errors and this many of the last lines of its log, at most five steps. Pipeline logs can hold what a build printed, such as paths, versions and the output of tests, and what a stage reads is in its job's transcript, which everyone who may see the dashboard can read.",
+    group: 'What a stage reads',
+    stored: 'discovery-log-lines',
+    command: 'discovery-log-lines',
+    usage: ["How many of the last lines of a failed step's log the discovery tools give, from 0", 'to 150 (30 by default). 0 gives the steps and their errors, and no log text'],
+    audit: { action: 'settings.discovery-log-lines', target: (lines) => `discovery log lines ${lines}`, detail: (lines) => ({ lines }) },
+    said: (lines) =>
+      lines === 0
+        ? "The discovery tools now give a failed pipeline run's steps and their errors, and no log text."
+        : `The discovery tools now give up to the last ${lines === 1 ? 'line' : `${lines} lines`} of each failed step's log.`,
+  }),
   protectedPaths: list(
     {
       default: [],

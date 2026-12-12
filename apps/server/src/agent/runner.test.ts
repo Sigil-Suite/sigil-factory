@@ -1,6 +1,6 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from '../logger.js';
 import { AgentRunner, type AgentRunnerDependencies, type AgentRunRequest, type QueryFunction } from './runner.js';
@@ -112,5 +112,110 @@ describe('AgentRunner at its turn limit (bug 728)', () => {
     const runner = new AgentRunner({ jobs, credential: async () => ({ kind: 'api-key', value: 'sk-ant-api-test' }), logger: createLogger('silent'), query, env: {}, sandbox: { platform: 'linux', service: SERVICE } });
 
     expect(await runner.run(request(), controller.signal)).toMatchObject({ status: 'failed', reason: 'cancelled', error: 'The job was cancelled' });
+  });
+});
+
+describe('AgentRunner and the discovery tools (story 897)', () => {
+  const optionsOf = async (overrides: Partial<AgentRunRequest>) => {
+    const seen: Options[] = [];
+    const query: QueryFunction = ({ options }) => {
+      seen.push(options!);
+      return (async function* () {
+        yield init;
+      })();
+    };
+    await new AgentRunner({ jobs: fakeJobs(), credential: async () => ({ kind: 'api-key', value: 'sk-ant-api-test' }), logger: createLogger('silent'), query, env: {}, sandbox: { platform: 'linux', service: SERVICE } }).run(request(overrides), new AbortController().signal);
+    return seen[0]!;
+  };
+
+  it("gives a job its discovery server as its one MCP server, and lets it call the server's tools beside the stage's own", async () => {
+    const server = createSdkMcpServer({ name: 'discovery', tools: [] });
+
+    const options = await optionsOf({ stage: 'review', discovery: { server, allowedTools: ['mcp__discovery__read_file', 'mcp__discovery__list_repos'] } });
+    const without = await optionsOf({ stage: 'review' });
+
+    expect(options.mcpServers).toEqual({ discovery: server });
+    expect(options.strictMcpConfig).toBe(true);
+    expect(options.allowedTools).toEqual([...(without.allowedTools ?? []), 'mcp__discovery__read_file', 'mcp__discovery__list_repos']);
+    // Its tools are added to what the stage may call, not to the stage's set of built-in tools.
+    expect(options.tools).toEqual(without.tools);
+    expect(without.mcpServers).toBeUndefined();
+  });
+});
+
+describe("AgentRunner and the repo's plugins (story 848)", () => {
+  const PLUGINS = '/var/lib/sigil-factory-work/plugins/job-1';
+  const optionsOf = async (overrides: Partial<AgentRunRequest>, messages: SDKMessage[] = [init]) => {
+    const seen: Options[] = [];
+    const jobs = fakeJobs();
+    const query: QueryFunction = ({ options }) => {
+      seen.push(options!);
+      return (async function* () {
+        yield* messages;
+      })();
+    };
+    await new AgentRunner({ jobs, credential: async () => ({ kind: 'api-key', value: 'sk-ant-api-test' }), logger: createLogger('silent'), query, env: {}, sandbox: { platform: 'linux', service: SERVICE } }).run(request(overrides), new AbortController().signal);
+    return { options: seen[0]!, jobs };
+  };
+
+  it("loads the factory's copy of each plugin, looks for no MCP server in it, and keeps every hook and other MCP server off", async () => {
+    const { options } = await optionsOf({ stage: 'implement', plugins: { folder: PLUGINS, paths: [`${PLUGINS}/lint`, `${PLUGINS}/deploy`] } });
+
+    expect(options.plugins).toEqual([
+      { type: 'local', path: `${PLUGINS}/lint`, skipMcpDiscovery: true },
+      { type: 'local', path: `${PLUGINS}/deploy`, skipMcpDiscovery: true },
+    ]);
+    expect(options.strictMcpConfig).toBe(true);
+    expect(options.mcpServers).toBeUndefined();
+    expect(options.settings).toMatchObject({ disableAllHooks: true });
+  });
+
+  it("lets the agent's file tools and its sandboxed commands read the plugins folder, never change it", async () => {
+    const { options } = await optionsOf({ stage: 'implement', plugins: { folder: PLUGINS, paths: [`${PLUGINS}/lint`] } });
+
+    expect(options.disallowedTools).toEqual(expect.arrayContaining([`Edit(/${PLUGINS})`, `Edit(/${PLUGINS}/**)`]));
+    expect(options.disallowedTools).not.toEqual(expect.arrayContaining([expect.stringMatching(/^Read\(.*plugins/)]));
+    const filesystem = (options.settings as { sandbox?: { filesystem?: { allowRead?: string[]; denyWrite?: string[] } } }).sandbox!.filesystem!;
+    expect(filesystem.allowRead).toContain(PLUGINS);
+    expect(filesystem.denyWrite).toContain(PLUGINS);
+  });
+
+  it('gives no plugin option to a job its repo gives none', async () => {
+    expect((await optionsOf({})).options.plugins).toBeUndefined();
+    expect((await optionsOf({ plugins: { folder: PLUGINS, paths: [] } })).options.plugins).toBeUndefined();
+  });
+
+  it('records the plugins and skills Claude Code loaded, and any plugin it could not, with the start of the transcript', async () => {
+    const loaded = message({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'session-1',
+      model: 'claude-opus-5-5',
+      tools: ['Read'],
+      permissionMode: 'dontAsk',
+      claude_code_version: '2.1.330',
+      skills: ['lint:lint', 'review'],
+      plugins: [{ name: 'lint', path: `${PLUGINS}/lint`, version: '1.0.0' }, { name: 'deploy', path: `${PLUGINS}/deploy` }],
+      plugin_errors: [{ plugin: 'inline[2]', type: 'manifest-validation-error', message: 'bad manifest', path: `${PLUGINS}/broken` }],
+    });
+
+    const { jobs } = await optionsOf({ plugins: { folder: PLUGINS, paths: [`${PLUGINS}/lint`] } }, [loaded]);
+
+    expect(jobs.events[0]).toEqual({
+      type: 'init',
+      payload: {
+        sessionId: 'session-1',
+        model: 'claude-opus-5-5',
+        tools: ['Read'],
+        permissionMode: 'dontAsk',
+        claudeCodeVersion: '2.1.330',
+        plugins: [{ name: 'lint', path: `${PLUGINS}/lint`, version: '1.0.0' }, { name: 'deploy', path: `${PLUGINS}/deploy` }],
+        skills: ['lint:lint', 'review'],
+        pluginErrors: [{ plugin: 'inline[2]', type: 'manifest-validation-error', message: 'bad manifest' }],
+      },
+    });
+    // A Claude Code that lists none says so as empty lists, and no errors.
+    expect((await optionsOf({}, [init])).jobs.events[0]!.payload).toEqual(expect.objectContaining({ plugins: [], skills: [] }));
+    expect((await optionsOf({}, [init])).jobs.events[0]!.payload).not.toHaveProperty('pluginErrors');
   });
 });

@@ -24,6 +24,11 @@ describe('what an expiring credential is called', () => {
     expect(expiringCredentialLabel({ name: 'azure-devops-service-principal', details: { tenantId: 't', clientId: 'c', method: 'secret' } })).toBe("Azure DevOps service principal's client secret");
   });
 
+  it('names the reader by the part of it that expires', () => {
+    expect(expiringCredentialLabel({ name: 'azure-devops-reader', details: { kind: 'pat' } })).toBe('Azure DevOps reader token');
+    expect(expiringCredentialLabel({ name: 'azure-devops-reader', details: { kind: 'service-principal', tenantId: 't', clientId: 'c', method: 'certificate' } })).toBe("Azure DevOps reader's certificate");
+  });
+
   it('names no webhook address, and not the Slack bot token, which are never said to expire', () => {
     expect(expiringCredentialLabel({ name: 'slack-webhook-url', details: null })).toBeUndefined();
     expect(expiringCredentialLabel({ name: 'slack-bot-token', details: null })).toBeUndefined();

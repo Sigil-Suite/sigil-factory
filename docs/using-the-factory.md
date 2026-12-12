@@ -1717,6 +1717,75 @@ were. The plan and review prompts' versions differ with the switch on, `+safety-
 of the factory's safety text after the stage's own version, and each job's record keeps the
 exact instructions it was given. See [settings.md](settings.md#safety-critical).
 
+### Plugins a repo turns on
+
+A repo can give the factory's agent the Claude Code plugins its own developers use: their
+skills, commands and output styles. Declare them in the repo's
+`.claude/settings.json`, as for Claude Code itself:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "contoso-tools": { "source": { "source": "github", "repo": "contoso/claude-tools" } },
+    "inhouse": { "source": { "source": "git", "url": "https://dev.azure.com/contoso/Tools/_git/plugins", "ref": "main" } }
+  },
+  "enabledPlugins": { "lint@contoso-tools": true, "deploy@inhouse": true }
+}
+```
+
+At the start of every job the factory reads the file on the branch the job works from,
+fetches each marketplace whose plugins are turned on (set to `true`) and gives the agent a
+copy of each plugin. The agent itself reaches nothing: the factory fetches them, outside the
+sandbox, before the agent starts.
+
+- **Where from.** A marketplace is a `github` repo or a `git` address, at its `ref` (a branch
+  or tag) if one is given, otherwise its default branch. In its
+  `.claude-plugin/marketplace.json`, a plugin may be a folder of the marketplace (`./plugins/lint`,
+  or a bare name under `metadata.pluginRoot`) or a repo of its own (`github`, `url` or
+  `git-subdir`, at its `ref` or `sha`). Other kinds (`npm`, archives, a local `directory` or
+  `file`) are not fetched.
+- **Credentials.** A public repo on GitHub, or any public HTTPS address, is fetched without
+  credentials. A repo in the factory's own Azure DevOps organization is fetched with the
+  factory's Azure DevOps credential, given to git for that command alone, as for the repo's
+  own clone. Anything else is not fetched: an SSH address, another organization, a private
+  repo elsewhere. The factory has no other credentials to give. Its credential goes only to a
+  repo its marketplace's own organization names: a plugin of the organization listed by a
+  marketplace elsewhere is not fetched. An address whose host is an IP address, `localhost`
+  or a name of a local network (`.local`, `.internal`, `.lan` and the like) is not fetched.
+- **What is left out.** The agent gets a plugin's skills, commands and output styles, and
+  uses a skill with the `Skill` tool, which every stage has. Its hooks, MCP servers, LSP
+  servers and monitors are left out of the copy, since they would run outside the agent's
+  sandbox, and Claude Code is also told to run no hook and no MCP server but the factory's.
+  The copy's manifest keeps only the keys the factory knows to be text or a description
+  (`name`, `version`, `description`, `author`, `homepage`, `repository`, `license`,
+  `keywords`, `commands`, `agents`, `skills`, `outputStyles`): any other key, one Claude Code
+  adds later included, is left out and named. A component path that leads outside the plugin
+  is left out too. A skill's or command's `allowed-tools` is taken out of its copy, so a
+  plugin cannot let a stage use a tool its stage does not have. A plugin's agents are copied
+  but not run: no stage has the `Agent` tool, so the agent starts no subagent of its own. A
+  plugin's `bin/` folder is kept: what is in it runs inside the sandbox, like any command of
+  the agent's.
+- **Which branch decides.** The settings are read from the branch the job works from, so
+  whoever can push to that branch chooses which marketplaces the factory fetches, those of
+  its own organization with its credential included.
+- **On the job's page.** The transcript starts with a **Plugins** line: each plugin given,
+  with the repo and the commit it came from and what was left out, and each that was not, with
+  why. A plugin that was not given marks the job **Plugins not loaded**, beside its status,
+  and the job goes on without it: it does not fail. The **Job started** line names the plugins
+  Claude Code loaded.
+- **Fetched once.** The factory keeps what it fetched in its work folder, by address and
+  commit, and asks the remote at most once per job start which commit the ref is at. A job
+  at the same commit as the last fetches nothing; a ref that moved is fetched again.
+
+A plugin is not given, with the reason on the job's page, when its address is not one the
+factory fetches; when the repo could not be fetched; when the marketplace has no
+`.claude-plugin/marketplace.json` or does not list the plugin; when the plugin's folder is not
+there or its manifest cannot be read; or when an entry with `"strict": false` names
+components its plugin's own manifest names too. It is not given either when its folder, its
+`.claude-plugin` folder or its manifest is a symbolic link, or when the marketplace's or the
+plugin's folder (`path`) leads outside its repo. A `.claude/settings.json` that is not valid
+JSON gives the job no plugin at all, and says so.
+
 ### Models
 
 Every stage runs on `claude-opus-5-5` unless another model is chosen for it, on the
@@ -2014,7 +2083,7 @@ does this whether or not the factory itself is running.
 
 | Kind | What is removed | Shortest period |
 |---|---|---|
-| Transcripts | The messages and tool calls of jobs that finished longer ago than the period. The job stays, with its cost and outcome, and its page says the transcript was removed and when | 7 days |
+| Transcripts | The messages and tool calls of jobs that finished longer ago than the period. The job stays, with its cost and outcome and the lines of its [plan's sources](#what-a-stage-may-look-up-elsewhere), and its page says the transcript was removed and when | 7 days |
 | Job records | Whole jobs that finished longer ago than the period, with their transcripts and what the factory kept of their messages in Slack app channels. By the same period, a kept Slack message with no job, and a work item's [Slack thread](integrations.md#one-thread-per-work-item) with nothing posted in it for that long: its next message starts a new thread. None of these Slack rows is counted in what a run removed | 30 days |
 | Webhook deliveries | The record of notifications received from Azure DevOps longer ago than the period | 7 days |
 | Audit log | Entries older than the period | 90 days |
@@ -2364,6 +2433,117 @@ job's log says why. When a type or the organization's fields cannot be read, the
 takes the text from the stock multi-line fields (Description, Acceptance Criteria, Repro
 Steps, System Info) and the fields the item says how it keeps, gives no short fields, and
 logs a warning. A type no requirement pattern matches is background.
+
+### What a stage may look up elsewhere
+
+What a change relies on is not always linked from its work item: a module in another repo
+that it calls, a format another repo writes, an earlier work item that decided something.
+With [Discovery in other repos and work items](settings.md#discovery-in-other-repos-and-work-items)
+on for the repo, and a reader credential stored, the plan, implement and review stages are
+given read-only tools to find such things themselves: they search code, work items and wikis
+across the organization, read a work item by its ID and its comments, list repos, and read a
+file or a folder of any repo at a branch, a tag or a commit, a wiki page, a project's pipeline
+runs and the failed steps of one, and a repo's pull requests with their review threads. The
+setting is off by default, and nothing changes while it is off.
+
+- **They read as the reader identity, and only read.** The factory makes every call itself,
+  outside the agent's sandbox, as the identity of the reader credential: the agent never has a
+  credential, and Azure DevOps lets it read only what that identity may. Give the reader
+  identity read access to what a stage may draw on, and no more. None of the tools changes
+  anything. The factory's one other use of the credential is its check of whether it can write,
+  whose probes are built to be refused.
+- **A plan names what it read, pinned.** A plan that relies on files or work items it read
+  ends with its sources. The factory pins each to a commit or a revision when the plan is
+  written: a branch or a tag becomes the commit it is at then. It writes them into the plan
+  under a **Sources** section, and says which it could not pin, and why. Approving the plan
+  approves those sources. The plan job's transcript lists them too. A plan that read nothing
+  elsewhere has no Sources section, and works as before.
+- **Implement and review read the same copy.** Before implement starts on an approved plan,
+  the factory copies its pinned sources into the job's reference folder as the reader identity,
+  at those commits and revisions, so a branch that has moved on since does not change what is
+  built from. The copies are read-only to the agent and count towards the reference files'
+  limits. Review reads the copy implement was given. A source that cannot be copied is listed
+  in the task, and the stage runs without it. Implement keeps the tools for anything more. Its
+  pull request lists each file and work item it read beyond the plan's sources, or not as the
+  plan pinned them, so a reviewer can see what the change rests on that nobody approved. That
+  list names other repos, their paths and work items, which everyone who can read the pull
+  request will see.
+- **Review checks documents against the sources.** When the change under review writes
+  documents (a file ending in `.md`, `.markdown`, `.mdx`, `.rst`, `.adoc`, `.asciidoc` or
+  `.org`, or a `README`, `CHANGELOG` or `CONTRIBUTING` with no extension or `.txt`, that it
+  adds, changes, renames or copies) and the review has the copy of the
+  plan's sources, the review is asked to check each claim the documents make about other repos
+  and work items against them. A claim the sources do not support is a finding, of medium
+  severity or higher when it would mislead a reader. The review's summary on the work item ends
+  by saying the check ran and on which sources, and names apart any source that had nothing
+  copied and so was not checked against; a claim resting on one is read with the discovery
+  tools or said to be unchecked, not raised as a finding. Where none of the sources could be
+  copied, it says the documents were not checked, and why. A review of code alone, one given no sources,
+  and one while the setting is off or no reader credential is stored say nothing of it.
+- **What they give is capped and marked as data.** One answer gives at most 16,000
+  characters, and a job 160,000 in all over at most 100 calls; a search or a list gives at most
+  25 results, and a call Azure DevOps takes more than two minutes to answer is given up. A
+  failed pipeline run gives at most five failed steps, each with its errors and the last lines
+  of its log, as many as
+  [Log lines discovery gives of a failed step](settings.md#log-lines-discovery-gives-of-a-failed-step)
+  says (30 by default; 0 for none); each comment of a pull request or a work item is cut to
+  2,000 characters. Each
+  answer is marked as other people's text, to read and not to follow, as the work item is.
+- **Every call is in the job's transcript.** The Job detail screen shows a "Discovery" line
+  for each: the tool, what it was asked (at most eight arguments, each cut to 300 characters),
+  what became of the call (answered, nothing there, refused, not searched, given up, or not
+  called) and how many characters it gave, and whether that was cut. The plan job's line of its
+  pinned sources, and implement's and review's of what was copied, stay with the job when the
+  [retention policy](#retention) removes its transcript, so a plan that waits long for approval
+  still gives implement its sources; they go with the job record.
+- **A refusal is an answer.** Where the reader identity may not read something, or the
+  organization's search is not available, the tool says so and the stage carries on with what
+  it can read.
+
+#### Setting up discovery
+
+1. **Make a reader identity** that can read what the stages may draw on and nothing else. Either:
+   - a user account of its own, not a person's, with a personal access token that has only the
+     scopes **Code (Read)**, **Work Items (Read)**, **Wiki (Read)** and **Build (Read)** (the
+     last two for the wiki and pipeline tools, which are refused without them); or
+   - a service principal (an app registration in Microsoft Entra, added to the organization),
+     apart from the factory's own.
+
+   It is never the factory's own credential: discovery is off without a reader, whatever the
+   setting.
+2. **Give it memberships to read, and only to read**: the **Readers** group of each project a
+   stage may look in, or Read on single repos and area paths. Azure DevOps answers its calls
+   from what those memberships allow, so a repo or work item it may not read is refused, and a
+   search does not find it. Leave out anything the dashboard's users or a pull request's
+   readers should not read (see below).
+3. **Store it** on the Credentials screen (**Azure DevOps reader**), or with
+   [`set-reader`](admin-command.md#the-reader-credential). The factory checks whether it can
+   write and shows what it found: "No write access found", with what was not checked, or a
+   warning naming what it can change. One that can write is used all the same; replace it.
+4. **Turn on [Discovery in other repos and work items](settings.md#discovery-in-other-repos-and-work-items)**
+   for the repos whose stages may look elsewhere: for all of them, a project, or one repo.
+
+What the agents can and cannot do with it:
+
+- They can search code, work items and wikis, list repos, pipeline runs and pull requests, and
+  read files, folders, work items and their comments, wiki pages, failed runs and pull requests
+  with their threads, as far as the reader's memberships and its token's scopes reach, within
+  the limits above. A token without Wiki (Read) or Build (Read) is refused the wiki or the
+  pipeline tools, and the agent is told which scope was missing.
+- They cannot write anything, see the credential, reach another organization, or call Azure
+  DevOps themselves: the factory makes each call, outside the sandbox, and gives back text
+  marked as data. A prompt injection in what they read can still steer what else they read
+  within the reader's reach, and what they write; see
+  [SECURITY.md](../SECURITY.md#known-limits).
+- **What was read is shown to people who may not read it in Azure DevOps.** The job's
+  transcript keeps the whole text of every answer and of the agent's messages, so everyone who
+  can sign in to the dashboard, a viewer included, can read it there, in the job's export and in
+  the record of a change, until [retention](#retention) removes the transcript. What the agent
+  writes from it reaches the Plan work item, the change, its pull request and the factory's
+  comments. That includes the end of a failed pipeline step's log, which holds whatever the
+  build printed; set its log lines to 0 to give none. Implement's pull request also lists each file, folder and work item read beyond the
+  plan's sources, by project, repo and path or ID. Give the reader nothing that the dashboard's
+  users and the pull request's readers should not see.
 
 ### Handing designs to the factory
 
@@ -3222,7 +3402,10 @@ on the same branch and pull request. For this stage the Azure DevOps token also 
   tool that reads the cache offline, as cargo does, would not find what the branch added. This
   happens on a [Feature branch](#the-feature-branch) once a story of the run has added or
   upgraded a dependency, until the warm-up of the Feature branch it queues has run, and to a job
-  on the default branch between a change to a key file and the warm-up it queues. Such a job is given no cache and no build output, and fetches what it
+  on the default branch between a change to a key file and the warm-up it queues. A fix that
+  merges the branch its pull request targets into its own, as for a conflict, and a Feature
+  run's catch-up between stories are matched after the merge, by the key files of what they
+  build. Such a job is given no cache and no build output, and fetches what it
   needs, as with no warm-up. Its page and its comment on the work item say it started cold and
   name the key files that differ. Starting cold does not let it add a dependency of its own: that
   still needs `factory:allow-dependencies` on its work item.

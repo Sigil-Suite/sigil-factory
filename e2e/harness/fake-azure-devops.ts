@@ -9,7 +9,9 @@
  * It encodes assumptions about the real service (see docs/testing.md, "Fakes of outside
  * services"): a wrong one passes every test and fails live.
  */
+import { createHash } from 'node:crypto';
 import { ALL_TYPES, fieldsAnswer, stateRefusal, statesTaken, typeAnswer } from '../../apps/server/src/ado/process-shapes.js';
+import { titleHasAnyWord } from '../../apps/server/src/discovery/shapes.js';
 
 export interface FakeWorkItem {
   id: number;
@@ -163,6 +165,10 @@ export interface FakePullRequest {
    * (`finishPullRequest`) gives none.
    */
   completion?: { sourceCommit: string | null; options: Record<string, unknown> };
+  /** Who opened it, by display name, and when, for one a person opened (`publishPullRequest`); the factory's are by `Sigil Factory`. */
+  author?: string;
+  createdAt?: string;
+  closedAt?: string;
 }
 
 /** A reviewer of a pull request, as the service gives one back. */
@@ -209,6 +215,20 @@ interface PullRequestBody {
 export interface FakeRunJob {
   name: string;
   steps: { name: string; result: 'succeeded' | 'failed' | 'skipped'; errors?: string[]; log?: string[] }[];
+}
+
+/** What a run is of, as `addRun` takes it: its pipeline, and the full ref it ran on. A run of none is on no branch, as a review's wait finds none. */
+export interface FakeRunAbout {
+  pipeline?: { id: number; name: string };
+  branch?: string;
+}
+
+/** A wiki of the project (story 994): a project wiki at the root of its repo, or a code wiki published from a folder of one; its pages by page path, in the order written. */
+interface FakeWikiHeld {
+  name: string;
+  type: 'projectWiki' | 'codeWiki';
+  mappedPath: string;
+  pages: Map<string, string>;
 }
 
 export interface FakeAzureDevOpsOptions {
@@ -292,6 +312,16 @@ export const FAKE_APP: FakeIdentity = {
   descriptor: 'aadsp.NWYxYzZhMmU',
 };
 
+/** The owner of a reader token (`addReader`): a person who may only read. */
+export const FAKE_READER = 'reader@example.com';
+/** The reader service principal's app (`addReader` with an Entra token), which may only read. */
+export const FAKE_READER_APP: FakeIdentity = {
+  id: '7a2d4c1e-3b5f-4a6d-8e9f-0a1b2c3d4e5f',
+  uniqueName: '11111111-2222-4333-8444-555555555555\\3c5e7a9b-2d4f-4618-8a0c-1e3f5a7b9d02',
+  displayName: 'Sigil Factory reader',
+  descriptor: 'aadsp.N2EyZDRjMWU',
+};
+
 /** A person with this sign-in name, with an ID and a descriptor made from it. */
 export const fakePerson = (uniqueName: string): FakeIdentity => ({ id: `id-${uniqueName}`, uniqueName, displayName: uniqueName, descriptor: `aad.${uniqueName}` });
 
@@ -333,8 +363,18 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
   const workItemTypes = [...(options.workItemTypes ?? FAKE_WORK_ITEM_TYPES)];
   const items = new Map<number, FakeWorkItem>();
   const authorizations = new Set<string>();
+  /** The `Authorization` headers of readers: identities that may only read (`addReader`). */
+  const readers = new Set<string>();
+  /**
+   * Makes the credential sent with this `Authorization` header a reader's: a token with only
+   * read scopes, owned by `FAKE_READER`, or a service principal's app (`FAKE_READER_APP`) with
+   * no write permission anywhere.
+   */
+  const addReader = (authorization: string) => void readers.add(authorization);
   /** Calls the fake had no answer for, as `METHOD route`. A test can assert it stays empty. */
   const unexpected: string[] = [];
+  /** Every request of the organization, as `<method> <route>`, in the order asked: for a test of what a call asks, and what it does not. */
+  const requested: string[] = [];
   let nextId = 101;
   /** Pipeline runs by ID, each with its jobs and their steps, as `addRun` made them. */
   const runs = new Map<number, FakeRunJob[]>();
@@ -342,11 +382,86 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
 
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-  /** A finished pipeline run with these jobs. Returns its ID. */
-  const addRun = (jobs: FakeRunJob[]) => {
+  /** What each run is of, by its ID, as `addRun` was told. */
+  const runsAbout = new Map<number, FakeRunAbout>();
+  /** A finished pipeline run with these jobs, of a pipeline and on a branch when told. Returns its ID. */
+  const addRun = (jobs: FakeRunJob[], about: FakeRunAbout = {}) => {
     const id = nextRunId++;
     runs.set(id, jobs);
+    runsAbout.set(id, about);
     return id;
+  };
+
+  /**
+   * A run as `GET build/builds` and `GET build/builds/{id}` give it (seen live on 12 December
+   * 2026, story 994): its number, its pipeline under `definition`, completed with a result of
+   * `failed` when a step failed, the ref and commit it ran on, why it ran, and its times, queued a
+   * minute after the one before; no validation results, as a run that started has none.
+   */
+  const rawRun = (id: number) => {
+    const jobs = runs.get(id) ?? [];
+    const about = runsAbout.get(id) ?? {};
+    const at = (minutes: number) => new Date(Date.UTC(2026, 11, 6, 10, 0, 0) + minutes * 60_000).toISOString();
+    return {
+      id,
+      buildNumber: `20261206.${id}`,
+      status: 'completed',
+      result: jobs.some((job) => job.steps.some((step) => step.result === 'failed')) ? 'failed' : 'succeeded',
+      definition: { id: about.pipeline?.id ?? 1, name: about.pipeline?.name ?? 'Contoso Web CI', path: '\\', type: 'build' },
+      ...(about.branch ? { sourceBranch: about.branch } : {}),
+      reason: 'manual',
+      queueTime: at(id),
+      startTime: at(id),
+      finishTime: at(id + 1),
+      validationResults: [],
+      project: { id: fakeGuid(`project/${project}`), name: project },
+    };
+  };
+
+  /** The project's wikis, by name in lower case: none until a page is written (`writeWikiPage`). */
+  const wikis = new Map<string, FakeWikiHeld>();
+  /** A person writes a page of a wiki of the project, made if it is not there. A code wiki is published from `mappedPath` of a repo. */
+  const writeWikiPage = (wiki: { name: string; type: 'projectWiki' | 'codeWiki'; mappedPath?: string }, path: string, content: string) => {
+    const held = wikis.get(wiki.name.toLowerCase()) ?? { name: wiki.name, type: wiki.type, mappedPath: wiki.mappedPath ?? '/', pages: new Map<string, string>() };
+    wikis.set(wiki.name.toLowerCase(), held);
+    held.pages.set(`/${path.split('/').filter(Boolean).join('/')}`, content);
+  };
+  /**
+   * The file a page is kept in, as wiki search gives its path (seen live on 12 December 2026,
+   * story 994): under the wiki's mapped folder, `.md` after its name, a dash for each space; a
+   * dash of its name is written `%2D` (as Azure DevOps documents it, not yet seen live).
+   */
+  const wikiFileOf = (wiki: FakeWikiHeld, page: string) =>
+    `${wiki.mappedPath === '/' ? '' : wiki.mappedPath.replace(/\/+$/, '')}${page
+      .split('/')
+      .map((part) => part.replace(/-/g, '%2D').replace(/ /g, '-'))
+      .join('/')}.md`;
+  /** A wiki as `GET wiki/wikis` gives it. */
+  const rawWiki = (wiki: FakeWikiHeld) => ({ id: fakeGuid(`wiki/${wiki.name}`), name: wiki.name, type: wiki.type, mappedPath: wiki.mappedPath, projectId: fakeGuid(`project/${project}`), versions: [{ version: wiki.type === 'projectWiki' ? 'wikiMaster' : 'main' }] });
+  /**
+   * A wiki's page, as `GET wiki/wikis/{wiki}/pages?path=…&recursionLevel=oneLevel&includeContent=true`
+   * gives it (seen live on 12 December 2026, story 994): its path, its Markdown, and each page one
+   * level under it by its path. The root is no page of its own: it has no content, and no ID.
+   */
+  const answerWikiPages = (wikiName: string, url: URL) => {
+    const wiki = wikis.get(wikiName.toLowerCase());
+    if (!wiki) {
+      return json({ message: 'Could not find a Wiki with the provided Wiki Id.', typeKey: 'WikiNotFoundException' }, 404);
+    }
+    const path = `/${(url.searchParams.get('path') ?? '/').split('/').filter(Boolean).join('/')}`;
+    const content = path === '/' ? '' : wiki.pages.get(path);
+    if (content === undefined) {
+      return json({ message: `Wiki page \u2018${path}\u2019 could not be found. Ensure that the path of the page is correct and the page exists.`, typeKey: 'WikiPageNotFoundException' }, 404);
+    }
+    const prefix = path === '/' ? '/' : `${path}/`;
+    const under = [...wiki.pages.keys()].filter((page) => page.startsWith(prefix) && page !== path && !page.slice(prefix.length).includes('/'));
+    return json({
+      path,
+      gitItemPath: path === '/' ? '/' : wikiFileOf(wiki, path),
+      ...(url.searchParams.get('includeContent') === 'true' ? { content } : {}),
+      isParentPage: under.length > 0,
+      subPages: under.map((page, order) => ({ path: page, gitItemPath: wikiFileOf(wiki, page), order, subPages: [] })),
+    });
   };
 
   /**
@@ -399,6 +514,7 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     ...(item.markdown || item.criteriaMarkdown ? { multilineFieldsFormat: { ...(item.markdown ? { 'System.Description': 'markdown' } : {}), ...(item.criteriaMarkdown ? { [ACCEPTANCE_CRITERIA]: 'markdown' } : {}) } } : {}),
     ...(expand ? { relations: relations(item) } : {}),
     fields: {
+      'System.TeamProject': project,
       'System.Title': item.title,
       'System.WorkItemType': item.type,
       'System.State': item.state,
@@ -704,9 +820,37 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     return pullRequest;
   };
 
-  /** The heads of branches, by repo and full ref name, as the refs list gives them; a branch not here is one the repo does not have. */
+  /** The heads of branches, by repo and full ref name, as the refs list gives them; a branch not here is one the repo does not have. A tag is here too, under `refs/tags/`. */
   const branchHeads = new Map<string, string>();
   const branchKey = (repo: string, ref: string) => `${repo.toLowerCase()}\n${ref}`;
+
+  /** Each commit a test pushed with `commitFiles`, by its ID: the repo it is in and its files, text by path from the root. */
+  const commits = new Map<string, { repo: string; files: Record<string, string> }>();
+  let commitCount = 0;
+  /**
+   * A person pushes a commit to `branch` of a repo, holding exactly these files, text by path
+   * from the root; the repo is made if the project does not have it. Returns the commit's ID.
+   */
+  const commitFiles = (repo: string, branch: string, files: Record<string, string>): string => {
+    if (!repos.some((name) => name.toLowerCase() === repo.toLowerCase())) {
+      repos.push(repo);
+    }
+    const commit = createHash('sha1').update(`${project}/${repo}/${(commitCount += 1)}`).digest('hex');
+    commits.set(commit, { repo, files: Object.fromEntries(Object.entries(files).map(([path, text]) => [`/${path.split('/').filter(Boolean).join('/')}`, text])) });
+    branchHeads.set(branchKey(repo, `refs/heads/${branch}`), commit);
+    return commit;
+  };
+  /** A person tags a commit, with a lightweight tag. */
+  const tagCommit = (repo: string, tag: string, commit: string) => void branchHeads.set(branchKey(repo, `refs/tags/${tag}`), commit);
+  /** The repos the readers (`addReader`) are given no membership that lets them read, by name in lower case. */
+  const hiddenFromReaders = new Set<string>();
+  /**
+   * The readers are given no membership that lets them read this repo, as when the reader account
+   * is in the Readers group of a project but denied the repo. Believed, not yet seen live: Azure
+   * DevOps lists the repo to them as if it were not there, refuses it as one that is not there
+   * (404), and Code Search finds nothing in it.
+   */
+  const hideFromReaders = (repo: string) => void hiddenFromReaders.add(repo.toLowerCase());
 
   /**
    * The branch a pull request targets moves to `head`, and the service does not work its merge
@@ -742,8 +886,18 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
   };
 
   /** A pull request as the service gives one back. */
-  const rawPullRequest = (entry: FakePullRequest) => ({
+  /**
+   * A pull request as the service gives it. A list gives only the first 400 characters of each
+   * description (`listed`), and the pull request read alone the whole of it (seen live on 12
+   * December 2026, story 994).
+   */
+  const rawPullRequest = (entry: FakePullRequest, listed = false) => ({
     pullRequestId: entry.id,
+    title: entry.title,
+    description: listed ? entry.description.slice(0, 400) : entry.description,
+    createdBy: { displayName: entry.author ?? 'Sigil Factory' },
+    creationDate: entry.createdAt ?? new Date(Date.UTC(2026, 11, 6, 9, entry.id)).toISOString(),
+    ...(entry.closedAt ? { closedDate: entry.closedAt } : {}),
     sourceRefName: entry.sourceRefName,
     targetRefName: entry.targetRefName,
     isDraft: entry.isDraft,
@@ -760,6 +914,21 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
   const rawConflicts = (entry: FakePullRequest) => {
     const listed = entry.mergeStatus === 'conflicts' ? entry.conflicts : [];
     return { count: listed.length, value: listed.map((path, index) => ({ conflictId: index + 1, conflictType: 'editEdit', conflictPath: `/${path}`, resolutionStatus: 'unresolved' })) };
+  };
+
+  /** A person opens a pull request in a repo of the project, and people write threads on it, each comment after the first answering the one before. */
+  const publishPullRequest = (
+    repo: string,
+    pull: { title: string; description: string; status: 'active' | 'completed' | 'abandoned'; author: string; source: string; target?: string; threads?: { status: string; filePath?: string; line?: number; comments: { author: string; text: string }[] }[] },
+  ): FakePullRequest => {
+    const opened = addPullRequest({ repo, sourceBranch: pull.source, ...(pull.target ? { targetBranch: pull.target } : {}), title: pull.title });
+    Object.assign(opened, { description: pull.description, isDraft: false, status: pull.status, author: pull.author, ...(pull.status === 'active' ? {} : { closedAt: new Date(Date.UTC(2026, 11, 6, 9, opened.id + 30)).toISOString() }) });
+    for (const written of pull.threads ?? []) {
+      const [first, ...rest] = written.comments;
+      const thread = addThread(opened.id, { content: first!.text, author: first!.author, status: written.status, ...(written.filePath ? { filePath: written.filePath } : {}), ...(written.line ? { line: written.line } : {}) });
+      rest.forEach((comment, index) => thread.comments.push({ id: index + 2, parentCommentId: index + 1, author: comment.author, content: comment.text }));
+    }
+    return opened;
   };
 
   /** A comment thread on a pull request, as a reviewer starts one: active, with one comment. */
@@ -819,12 +988,14 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
         return json(rawPullRequest(opened));
       }
       const source = url.searchParams.get('searchCriteria.sourceRefName');
-      // Without a status the service lists the active ones; `all` lists every one.
+      // Without a status the service lists the active ones; `all` lists every one. A title is found as words in it, any case (seen live, story 994). Newest first.
       const wanted = (url.searchParams.get('searchCriteria.status') ?? 'active').toLowerCase();
-      const found = [...pullRequests.values()].filter(
-        (entry) => entry.repo.toLowerCase() === repo!.toLowerCase() && (!source || entry.sourceRefName === source) && (wanted === 'all' || entry.status === wanted),
-      );
-      return json({ value: found.map(rawPullRequest) });
+      const title = url.searchParams.get('searchCriteria.title') ?? null;
+      const found = [...pullRequests.values()]
+        .filter((entry) => entry.repo.toLowerCase() === repo!.toLowerCase() && (!source || entry.sourceRefName === source) && (wanted === 'all' || entry.status === wanted) && (title === null || titleHasAnyWord(entry.title, title)))
+        .sort((a, b) => b.id - a.id)
+        .slice(0, Number(url.searchParams.get('$top') ?? 1000));
+      return json({ value: found.map((entry) => rawPullRequest(entry, true)) });
     }
     const pullRequest = pullRequests.get(Number(id));
     if (!pullRequest) {
@@ -938,9 +1109,178 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     return null;
   };
 
+  /**
+   * The calls of the reader credential's check (`ado/access.ts`), or null for another call.
+   * The project's area tree, a root and one child area, `Team`, each with an ID of its own.
+   * The scope probes, each a change with nothing in it of something that cannot exist: refused
+   * with 400 for the change itself, with the messages the live service gave a token with every
+   * scope (seen 11 December 2026), and with 401 for a reader's token, believed and not yet seen
+   * live. An Entra token has no scopes, so a reader app's probes pass as any app's. And the
+   * evaluation of permissions: every bit on the project's Git, area and project tokens allowed,
+   * but none for a reader.
+   */
+  const answerAccess = (route: string, method: string, body: unknown, reader: boolean, bearer: boolean): Response | null => {
+    const rootArea = `vstfs:///Classification/Node/${fakeGuid(`area/${project}`)}`;
+    const teamArea = `${rootArea}:vstfs:///Classification/Node/${fakeGuid(`area/${project}/Team`)}`;
+    if (route === `${project}/_apis/wit/classificationnodes/areas` && method === 'GET') {
+      return json({
+        id: 1,
+        identifier: fakeGuid(`area/${project}`),
+        name: project,
+        structureType: 'area',
+        hasChildren: true,
+        path: `\\${project}\\Area`,
+        children: [{ id: 2, identifier: fakeGuid(`area/${project}/Team`), name: 'Team', structureType: 'area', hasChildren: false, path: `\\${project}\\Area\\Team` }],
+      });
+    }
+    const zero = '00000000-0000-0000-0000-000000000000';
+    const probes: Record<string, { status: number; message: string; typeKey: string }> = {
+      'PATCH _apis/wit/workitems/2147483647': { status: 400, message: 'At least one operation is required for Apply.', typeKey: 'VssPropertyValidationException' },
+      [`POST _apis/git/repositories/${zero}/refs`]: { status: 400, message: 'The collection must contain at least one element.\r\nParameter name: refUpdates', typeKey: 'ArgumentException' },
+      [`POST _apis/git/repositories/${zero}/pullRequests/1/threads`]: { status: 400, message: 'Value cannot be null.\r\nParameter name: comments', typeKey: 'ArgumentNullException' },
+      'POST _apis/wiki/wikis': { status: 400, message: 'A team project Id or name is required in the URL or request body.\r\nParameter name: ProjectId', typeKey: 'ArgumentException' },
+      [`POST ${zero}/_apis/build/builds`]: { status: 400, message: 'The guid specified for parameter projectId must not be Guid.Empty.\r\nParameter name: projectId', typeKey: 'ArgumentException' },
+    };
+    const probe = probes[`${method} ${route}`];
+    if (probe) {
+      if (reader && !bearer) {
+        return json({ message: 'TF400813: The user is not authorized to access this resource.', typeKey: 'UnauthorizedRequestException' }, 401);
+      }
+      return json({ message: probe.message, typeKey: probe.typeKey }, probe.status);
+    }
+    if (route === '_apis/security/permissionevaluationbatch' && method === 'POST') {
+      const projectId = fakeGuid(`project/${project}`);
+      const known = new Set([
+        `repoV2/${projectId}`,
+        ...repos.map((name) => `repoV2/${projectId}/${fakeGuid(`repo/${project}/${name}`)}`),
+        rootArea,
+        teamArea,
+        `$PROJECT:vstfs:///Classification/TeamProject/${projectId}`,
+      ]);
+      const asked = ((body as { evaluations?: { securityNamespaceId: string; token: string; permissions: number }[] } | undefined)?.evaluations ?? []).map((evaluation) => ({
+        ...evaluation,
+        value: !reader && known.has(evaluation.token),
+      }));
+      return json({ alwaysAllowAdministrators: false, evaluations: asked });
+    }
+    return null;
+  };
+
+  /** A repo of the project by its name, any case, as the service finds one; undefined for one it does not have. */
+  const repoNamed = (name: string) => repos.find((each) => each.toLowerCase() === name.toLowerCase());
+  /** A repo as `git/repositories` gives it: its ID, its name, its project and its default branch. */
+  const repoAnswer = (name: string) => ({ id: fakeGuid(`repo/${project}/${name}`), name, project: { id: fakeGuid(`project/${project}`), name: project }, defaultBranch: 'refs/heads/main' });
+  const repoMissing = (name: string) => json({ message: `TF401019: The Git repository with name or identifier ${name} does not exist or you do not have permissions for the operation you are attempting.`, typeKey: 'GitRepositoryNotFoundException' }, 404);
+
+  /** The organization's search service, where Code Search and work item search answer (`searchOrganizationUrl`). */
+  const searchUrl = organizationUrl.replace(/^https:\/\/dev\.azure\.com\//, 'https://almsearch.dev.azure.com/');
+  /**
+   * A search, as the service answers it (seen live on 11 December 2026, story 897): Code Search
+   * finds each file on a repo's default branch whose text holds the words, any case, with one
+   * entry under `matches.content` for each place, and its branch and commit under `versions`;
+   * work item search finds each work item whose title or description holds them, with the
+   * passages, the words marked `<highlighthit>`. Both give the count and an `infoCode` of 0. The
+   * real service indexes a push some time after it; here it is found at once.
+   */
+  const answerSearch = (route: string, body: { searchText?: string; $top?: number; filters?: Record<string, string[]> }, reader: boolean) => {
+    const wanted = String(body.searchText ?? '').toLowerCase();
+    const top = Number(body.$top ?? 100);
+    const inProject = (name: string) => !body.filters?.Project && !body.filters?.['System.TeamProject'] ? true : [...(body.filters?.Project ?? []), ...(body.filters?.['System.TeamProject'] ?? [])].includes(name);
+    if (route === '_apis/search/codesearchresults') {
+      const results = repos
+        .filter((repo) => inProject(project) && (!body.filters?.Repository || body.filters.Repository.includes(repo)) && !(reader && hiddenFromReaders.has(repo.toLowerCase())))
+        .flatMap((repo) => {
+          const head = branchHeads.get(branchKey(repo, 'refs/heads/main'));
+          const files = head ? (commits.get(head)?.files ?? {}) : {};
+          return Object.entries(files).flatMap(([path, text]) => {
+            const places = text.toLowerCase().split(wanted).length - 1;
+            return places > 0
+              ? [{ fileName: path.split('/').pop(), path, matches: { content: Array.from({ length: places }, () => ({ charOffset: 0, length: wanted.length, line: 0, column: 0, codeSnippet: null, type: 'content' })) }, collection: { name: 'DefaultCollection' }, project: { id: fakeGuid(`project/${project}`), name: project }, repository: { id: fakeGuid(`repo/${project}/${repo}`), name: repo, type: 'git' }, versions: [{ branchName: 'main', changeId: head }], contentId: fakeGuid(`${head}${path}`) }]
+              : [];
+          });
+        });
+      return json({ count: results.length, results: results.slice(0, top), infoCode: 0, facets: {} });
+    }
+    const mark = (passage: string) => passage.replace(new RegExp(wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (found) => `<highlighthit>${found}</highlighthit>`);
+    if (route === '_apis/search/wikisearchresults') {
+      // As seen live on 12 December 2026 (story 994): each page by the path of its file, with its wiki, its project and the passages of its content that matched.
+      const found = [...wikis.values()]
+        .filter(() => inProject(project))
+        .flatMap((wiki) =>
+          [...wiki.pages]
+            .filter(([, content]) => content.toLowerCase().includes(wanted))
+            .map(([page, content]) => ({
+              fileName: wikiFileOf(wiki, page).split('/').pop(),
+              path: wikiFileOf(wiki, page),
+              collection: { name: 'DefaultCollection' },
+              project: { id: fakeGuid(`project/${project}`), name: project, visibility: 'Private' },
+              wiki: { id: fakeGuid(`wiki/${wiki.name}`), mappedPath: wiki.mappedPath, name: wiki.name, version: wiki.type === 'projectWiki' ? 'wikiMaster' : 'main' },
+              hits: [{ fieldReferenceName: 'content', highlights: content.split('\n').filter((line) => line.toLowerCase().includes(wanted)).map(mark) }],
+              contentId: fakeGuid(`${wiki.name}${page}`),
+            })),
+        );
+      return json({ count: found.length, results: found.slice(0, top), infoCode: 0, facets: {} });
+    }
+    const results = [...items.values()]
+      .filter(() => inProject(project))
+      .map((item) => ({ item, passages: [['system.title', item.title], ['system.description', item.description.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()]].filter(([, passage]) => passage!.toLowerCase().includes(wanted)) }))
+      .filter((found) => found.passages.length > 0)
+      .map(({ item, passages }) => ({
+        project: { id: fakeGuid(`project/${project}`), name: project },
+        fields: { 'system.id': String(item.id), 'system.workitemtype': item.type, 'system.title': item.title, 'system.state': item.state, 'system.rev': String(item.rev) },
+        hits: passages.map(([field, passage]) => ({ fieldReferenceName: field, highlights: [mark(passage!)] })),
+        url: itemUrl(item.id),
+      }));
+    return json({ count: results.length, results: results.slice(0, top), infoCode: 0, facets: {} });
+  };
+
+  /**
+   * A repo's items at a commit, as the service answers them (seen live on 11 December 2026,
+   * story 897): with `scopePath` and `recursionLevel=OneLevel`, the folder itself then what is in
+   * it, each with its path, its object type and the commit; with `path` and `$format=octetStream`,
+   * a file's bytes, or a folder's metadata as JSON. A path that is not there is a 404.
+   */
+  const answerItems = (repo: string, url: URL) => {
+    const commit = url.searchParams.get('versionDescriptor.version') ?? branchHeads.get(branchKey(repo, 'refs/heads/main')) ?? '';
+    const files = commits.get(commit)?.repo.toLowerCase() === repo.toLowerCase() ? commits.get(commit)!.files : null;
+    const wanted = `/${(url.searchParams.get('scopePath') ?? url.searchParams.get('path') ?? '/').split('/').filter(Boolean).join('/')}`;
+    if (!files) {
+      return json({ message: `TF401029: Couldn't find Git commit with ID ${commit}.`, typeKey: 'GitCommitDoesNotExistException' }, 404);
+    }
+    const isFolder = wanted === '/' || Object.keys(files).some((path) => path.startsWith(`${wanted}/`));
+    const entry = (path: string, folder: boolean) => ({ objectId: fakeGuid(`${commit}${path}`).replace(/-/g, ''), gitObjectType: folder ? 'tree' : 'blob', commitId: commit, path, ...(folder ? { isFolder: true } : {}), url: `${organizationUrl}/_apis/git/repositories/${repo}/items?path=${encodeURIComponent(path)}` });
+    if (files[wanted] === undefined && !isFolder) {
+      return json({ message: `TF401174: The item '${wanted.slice(1)}' could not be found in the repository '${repo}' at the version specified by '<Commit: ${commit}>' (resolved to commit '${commit}')`, typeKey: 'GitItemNotFoundException' }, 404);
+    }
+    if (url.searchParams.get('recursionLevel') === 'OneLevel') {
+      if (!isFolder) {
+        return json({ count: 1, value: [entry(wanted, false)] });
+      }
+      const prefix = wanted === '/' ? '/' : `${wanted}/`;
+      const below = new Map<string, boolean>();
+      for (const path of Object.keys(files).filter((each) => each.startsWith(prefix))) {
+        const [first, ...rest] = path.slice(prefix.length).split('/');
+        below.set(`${prefix}${first}`, rest.length > 0 || below.get(`${prefix}${first}`) === true);
+      }
+      return json({ count: below.size + 1, value: [entry(wanted, true), ...[...below].map(([path, folder]) => entry(path, folder))] });
+    }
+    if (isFolder) {
+      return json(entry(wanted, true));
+    }
+    return new Response(Buffer.from(files[wanted]!, 'utf8'), { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+  };
+
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const address = String(input);
     const method = init?.method ?? 'GET';
+    if (address.startsWith(`${searchUrl}/`) && method === 'POST') {
+      const searcher = (init?.headers as Record<string, string> | undefined)?.authorization ?? '';
+      authorizations.add(searcher);
+      const searched = decodeURIComponent(new URL(address).pathname).slice(new URL(searchUrl).pathname.length + 1);
+      if (searched === '_apis/search/codesearchresults' || searched === '_apis/search/workitemsearchresults' || searched === '_apis/search/wikisearchresults') {
+        return answerSearch(searched, typeof init?.body === 'string' ? JSON.parse(init.body) : {}, readers.has(searcher));
+      }
+    }
     if (!address.startsWith(`${organizationUrl}/`)) {
       unexpected.push(`${method} ${address}`);
       return json({ message: `The fake Azure DevOps does not answer for ${address}` }, 404);
@@ -948,10 +1288,21 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     const url = new URL(address);
     const authorization = (init?.headers as Record<string, string> | undefined)?.authorization ?? '';
     authorizations.add(authorization);
-    // An Entra token is the service principal's app; a personal access token is its owner's.
-    const caller = authorization.startsWith('Bearer ') ? FAKE_APP : fakePerson(FAKE_SERVICE_IDENTITY);
+    // An Entra token is the service principal's app; a personal access token is its owner's. A reader's is the reader's.
+    const bearer = authorization.startsWith('Bearer ');
+    const reader = readers.has(authorization);
+    const caller = reader ? (bearer ? FAKE_READER_APP : fakePerson(FAKE_READER)) : bearer ? FAKE_APP : fakePerson(FAKE_SERVICE_IDENTITY);
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    const route = decodeURIComponent(url.pathname).slice(new URL(organizationUrl).pathname.length + 1);
+    const asked = decodeURIComponent(url.pathname).slice(new URL(organizationUrl).pathname.length + 1);
+    // A work item, a batch of them and the fields are read at the organization too, as discovery reads them: the same as the project's.
+    const route = /^_apis\/(wit|git)\//.test(asked) ? `${project}/${asked}` : asked;
+    requested.push(`${method} ${route}`);
+
+    // As asked, before the rewrite above: the scope probes are at the organization, of things no project has.
+    const access = answerAccess(asked, method, body, reader, bearer);
+    if (access) {
+      return access;
+    }
 
     if (route === '_apis/connectionData') {
       // As the real service is believed to answer: the caller's ID, its subject descriptor, and its name.
@@ -961,12 +1312,42 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       // Each with its ID, which the real service gives as a GUID and which a rename does not change.
       return json({ value: [{ id: fakeGuid(`project/${project}`), name: project }] });
     }
+    // What a reader may see of the repos: none it has no membership that lets it read.
+    const seen = (name: string) => !(reader && hiddenFromReaders.has(name.toLowerCase()));
     if (route === `${project}/_apis/git/repositories`) {
-      return json({ value: repos.map((name) => ({ id: fakeGuid(`repo/${project}/${name}`), name })) });
+      const visible = repos.filter(seen);
+      return json({ count: visible.length, value: visible.map(repoAnswer) });
+    }
+    const repoRoute = new RegExp(`^${project}/_apis/git/repositories/([^/]+)(/items)?$`, 'i').exec(route);
+    if (repoRoute && method === 'GET') {
+      const repo = repoNamed(repoRoute[1]!);
+      if (!repo || !seen(repo)) {
+        return repoMissing(repoRoute[1]!);
+      }
+      return repoRoute[2] ? answerItems(repo, url) : json(repoAnswer(repo));
     }
     if (route === `${project}/_apis/build/builds` && method === 'GET') {
-      // No branch has a run (one `addRun` makes is on none): as a review asks for the latest run on its pull request's branch.
-      return json({ count: 0, value: [] });
+      // Newest queued first, of a pipeline, on a branch and of a result when asked. A run `addRun` was told no branch of is on none, so a review's wait finds none.
+      const pipeline = url.searchParams.get('definitions');
+      const branch = url.searchParams.get('branchName');
+      const result = url.searchParams.get('resultFilter');
+      const listed = [...runs.keys()]
+        .map(rawRun)
+        .filter((run) => (pipeline === null || String(run.definition.id) === pipeline) && (branch === null || run.sourceBranch === branch) && (result === null || run.result === result))
+        .sort((a, b) => b.queueTime.localeCompare(a.queueTime))
+        .slice(0, Number(url.searchParams.get('$top') ?? 1000));
+      return json({ count: listed.length, value: listed });
+    }
+    const buildRoute = new RegExp(`^${project}/_apis/build/builds/(\\d+)$`).exec(route);
+    if (buildRoute && method === 'GET') {
+      return runs.has(Number(buildRoute[1])) ? json(rawRun(Number(buildRoute[1]))) : json({ message: `The requested build ${buildRoute[1]} could not be found.`, typeKey: 'BuildNotFoundException' }, 404);
+    }
+    if (route === `${project}/_apis/wiki/wikis` && method === 'GET') {
+      return json({ count: wikis.size, value: [...wikis.values()].map(rawWiki) });
+    }
+    const pagesRoute = new RegExp(`^${project}/_apis/wiki/wikis/([^/]+)/pages$`, 'i').exec(route);
+    if (pagesRoute && method === 'GET') {
+      return answerWikiPages(pagesRoute[1]!, url);
     }
     const runRoute = new RegExp(`^${project}/_apis/build/builds/(\\d+)/(timeline|logs/(\\d+))$`).exec(route);
     if (runRoute && method === 'GET') {
@@ -986,6 +1367,9 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
     }
     const refsRoute = new RegExp(`^${project}/_apis/git/repositories/([^/]+)/refs$`, 'i').exec(route);
     if (refsRoute && method === 'GET') {
+      if (!repoNamed(refsRoute[1]!) || !seen(refsRoute[1]!)) {
+        return repoMissing(refsRoute[1]!);
+      }
       // As the service does: every branch whose ref name begins with `refs/` and the filter, so `heads/main` lists `main-old` too.
       const prefix = `refs/${url.searchParams.get('filter') ?? ''}`;
       const found = [...branchHeads].filter(([key]) => key.startsWith(`${refsRoute[1]!.toLowerCase()}\n${prefix}`)).map(([key, objectId]) => ({ name: key.split('\n')[1]!, objectId }));
@@ -1044,7 +1428,7 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       return json({ count: wanted.length, value: wanted.map((item) => raw(item, expand)) });
     }
 
-    const match = new RegExp(`^${project}/_apis/wit/workitems/(\\d+)(/updates|/comments)?$`, 'i').exec(route);
+    const match = new RegExp(`^${project}/_apis/wit/workitems/(\\d+)(/updates|/comments|/revisions/(\\d+))?$`, 'i').exec(route);
     const item = match ? items.get(Number(match[1])) : undefined;
     if (match && !item) {
       return json({ message: `TF401232: Work item ${match[1]} does not exist, or you do not have permissions to read it.` }, 404);
@@ -1071,6 +1455,20 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       const page = value.slice(skip, skip + Number(url.searchParams.get('$top') ?? 200));
       return json({ count: page.length, value: page });
     }
+    if (item && match![3] !== undefined && method === 'GET') {
+      // A revision, as the service is taken to answer it (story 898): the work item as the change that made that revision left it,
+      // its text and State, with its links; a revision it never had is not there (404).
+      const rev = Number(match![3]);
+      if (rev < 1 || rev > item.rev) {
+        return json({ message: `The revision ${rev} of work item ${item.id} does not exist.`, typeKey: 'WitResourceNotFoundException' }, 404);
+      }
+      const made = item.updates.slice(0, rev);
+      const then = made.filter((update) => update.text).at(-1)?.text ?? textOf(item);
+      const state = made.map((update) => update.fields?.['System.State']?.newValue).filter((each) => typeof each === 'string').at(-1) ?? item.state;
+      const others = Object.fromEntries(Object.entries(item.fields ?? {}).filter(([field]) => field !== ACCEPTANCE_CRITERIA));
+      const asThen = { ...item, state: String(state), title: then.title, description: then.description, markdown: then.markdown, criteriaMarkdown: then.criteriaMarkdown, fields: { ...others, ...(then.criteria !== undefined ? { [ACCEPTANCE_CRITERIA]: then.criteria } : {}) } };
+      return json({ ...raw(asThen, url.searchParams.get('$expand')?.toLowerCase() === 'relations'), rev });
+    }
     if (item && match![2] === '/comments') {
       if (method === 'POST') {
         item.comments.push(body.text);
@@ -1078,7 +1476,8 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
         return json({ id: item.comments.length });
       }
       // Newest first, as the factory asks for them, each with the time it was posted, as the real service gives it.
-      const dated = item.comments.map((text, index) => ({ text, createdDate: item.commentDates[index] ?? new Date().toISOString(), createdBy: { displayName: item.commentAuthors[index] ?? 'Sigil Factory' } }));
+      // Each as Markdown, the format the factory posts in and a person's comment here is written in; one written in the web page would be HTML.
+      const dated = item.comments.map((text, index) => ({ text, format: 'markdown', createdDate: item.commentDates[index] ?? new Date().toISOString(), createdBy: { displayName: item.commentAuthors[index] ?? 'Sigil Factory' } }));
       return json({ totalCount: item.comments.length, comments: dated.reverse().slice(0, Number(url.searchParams.get('$top') ?? 200)) });
     }
     const asOf = url.searchParams.get('asOf');
@@ -1147,11 +1546,18 @@ export function fakeAzureDevOps(options: FakeAzureDevOpsOptions = {}) {
       return json(raw(item, url.searchParams.get('$expand')?.toLowerCase() === 'relations'));
     }
 
+    // A project the organization does not have, as the service refuses one named in the address (seen live on 11 December 2026):
+    // only the repo, item and ref routes discovery reads, so that any other call to another project is still unexpected.
+    const elsewhere = /^([^/]+)\/_apis\/git\/repositories(?:\/[^/]+(?:\/items|\/refs)?)?$/.exec(route)?.[1];
+    if (elsewhere && elsewhere.toLowerCase() !== project.toLowerCase()) {
+      return json({ message: `TF200016: The following project does not exist: ${elsewhere}. Verify that the name of the project is correct and that the project exists on the specified Azure DevOps Server.`, typeKey: 'ProjectDoesNotExistWithNameException' }, 404);
+    }
+
     unexpected.push(`${method} ${route}`);
     return json({ message: `Unexpected ${method} ${route}` }, 404);
   }) as typeof fetch;
 
-  return { fetch: fetchImpl, organizationUrl, project, repos, workItemTypes, items, addRun, addWorkItem, link, assign, removeWorkItem, setTags, editPlan, editStory, moveTo, addPersonComment, childrenOf, pullRequests, addPullRequest, addThread, vote, finishPullRequest, setMerge, moveTarget, pushSource, dropPullRequestLinks, refusePullRequestLinks, pullRequestsLinkedTo, authorizations, unexpected };
+  return { fetch: fetchImpl, organizationUrl, project, repos, commitFiles, tagCommit, workItemTypes, items, addRun, writeWikiPage, publishPullRequest, addWorkItem, link, assign, removeWorkItem, setTags, editPlan, editStory, moveTo, addPersonComment, childrenOf, pullRequests, addPullRequest, addThread, vote, finishPullRequest, setMerge, moveTarget, pushSource, dropPullRequestLinks, refusePullRequestLinks, pullRequestsLinkedTo, authorizations, unexpected, requested, addReader, hideFromReaders };
 }
 
 export type FakeAzureDevOps = ReturnType<typeof fakeAzureDevOps>;

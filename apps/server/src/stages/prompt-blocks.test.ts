@@ -3,7 +3,7 @@
 import { STAGES, type Stage } from '@sigil-factory/shared';
 import { describe, expect, it } from 'vitest';
 import type { BuildInfo, FailedSteps, WorkItemContext } from '../orchestrator/ports.js';
-import { UNTRUSTED_BLOCKS } from './blocks.js';
+import { TASK_BLOCKS, UNTRUSTED_BLOCKS } from './blocks.js';
 import { blocksFor, revisesWithFeedback, STAGE_DEFINITIONS } from './definitions.js';
 import { rerunMessage } from './feedback.js';
 import { renderTask } from './prompts.js';
@@ -82,6 +82,6 @@ describe('the blocks of untrusted text each stage is given', () => {
         expect(UNTRUSTED_BLOCKS, `${stage}: ${name}`).toContain(name);
       }
     }
-    expect(sorted(STAGES.flatMap(blocksFor))).toEqual(sorted(UNTRUSTED_BLOCKS));
+    expect(sorted(STAGES.flatMap(blocksFor))).toEqual(sorted(TASK_BLOCKS));
   });
 });

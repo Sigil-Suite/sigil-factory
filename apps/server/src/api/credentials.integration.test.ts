@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BEARER_REFUSED } from '../ado/client.js';
+import { fakeAzureDevOps } from '../../../../e2e/harness/fake-azure-devops.js';
+import { authorizationHeader, BEARER_REFUSED } from '../ado/client.js';
 import { claudeCredentialFrom } from '../agent/environment.js';
 import { buildApp } from '../app.js';
 import { Accounts, MAX_FAILED_ATTEMPTS } from '../auth/accounts.js';
@@ -37,7 +38,9 @@ describe('credentials API', () => {
   let host: FactoryHost;
   let starts: number;
   let requests: { url: string; headers: Record<string, string> }[];
-  let respond: (url: string) => Response;
+  let respond: (url: string, init?: RequestInit) => Response | Promise<Response>;
+  /** Every line the service logged, as pino wrote it. */
+  let logged: string[];
   let probes: { prompt: string; options: { env: Record<string, string | undefined>; cwd: string } & Record<string, unknown> }[];
   let probeMessages: unknown[];
   let probeError: Error | null;
@@ -72,10 +75,11 @@ describe('credentials API', () => {
     host = new FactoryHost(await start(), start);
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
       requests.push({ url: String(input), headers: (init?.headers ?? {}) as Record<string, string> });
-      return respond(String(input));
+      return respond(String(input), init);
     }) as typeof fetch;
 
-    app = buildApp({ db: handle.db, logger: createLogger('silent'), credentials: store, accounts, factory: host,
+    logged = [];
+    app = buildApp({ db: handle.db, logger: createLogger('info', { write: (line: string) => void logged.push(line) }), credentials: store, accounts, factory: host,
       fetch: fetchImpl,
       query: ((params: (typeof probes)[number]) => {
         probes.push(params);
@@ -121,6 +125,7 @@ describe('credentials API', () => {
     expect(view.credentials.map((entry: { name: string; stored: boolean }) => [entry.name, entry.stored])).toEqual([
       ['azure-devops-pat', false],
       ['azure-devops-service-principal', false],
+      ['azure-devops-reader', false],
       ['claude-subscription-token', false],
       ['claude-api-key', false],
       ['slack-bot-token', false],
@@ -215,6 +220,105 @@ describe('credentials API', () => {
     const response = await post('/api/credentials/claude-api-key/delete', { password: PASSWORD });
     expect(response.json().credentials.find((entry: { name: string }) => entry.name === 'claude-api-key')).toMatchObject({ stored: false });
     expect(await store.info('claude-api-key')).toBeNull();
+  });
+
+  describe('the reader', () => {
+    const READER_TOKEN = 'reader-pat-0123456789abcdef-QRST';
+    const TENANT = '11111111-2222-4333-8444-555555555555';
+    const CLIENT = '66666666-7777-4888-9999-000000000000';
+    const SECRET = 'Abc8Q~reader-secret-value_0123456789.WXYZ';
+    let ado: ReturnType<typeof fakeAzureDevOps>;
+    const readerOf = (view: { reader: unknown }) => view.reader as { kind: string; servicePrincipal: unknown; access: { state: string; owner: string | null; message: string } } | null;
+
+    beforeEach(() => {
+      ado = fakeAzureDevOps();
+      // Azure DevOps is the HTTP fake; Entra issues the reader app one token.
+      respond = (url, init) => (url.startsWith('https://login.microsoftonline.com/') ? json({ token_type: 'Bearer', expires_in: 3599, access_token: 'entra-reader-token' }) : ado.fetch(url, init));
+    });
+
+    it('stores a token with the password, checks it before answering, and flags one that can write on the screen and in the log, never sending or logging it', async () => {
+      expect(readerOf((await get('/api/credentials')).json())).toBeNull();
+
+      const response = await post('/api/credentials/azure-devops-reader', { kind: 'pat', value: ` ${READER_TOKEN}\n`, expiresOn: '2027-03-01', password: PASSWORD });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body).not.toContain(READER_TOKEN);
+      expect(response.json().credentials.find((entry: { name: string }) => entry.name === 'azure-devops-reader')).toMatchObject({ stored: true, hint: 'QRST', expiresAt: Date.parse('2027-03-01T23:59:59Z') });
+      // The fake lets a token it was not told is a reader write, as a full-scope token may.
+      expect(readerOf(response.json())).toEqual({
+        kind: 'pat',
+        servicePrincipal: null,
+        access: { state: 'can-write', owner: expect.any(String), message: expect.stringContaining('The token can write'), checkedAt: expect.any(Number) },
+      });
+      expect(JSON.parse((await store.get('azure-devops-reader'))!)).toEqual({ version: 1, kind: 'pat', token: READER_TOKEN });
+      // The factory's own token is untouched, and the factory does not start on a reader.
+      expect(await store.info('azure-devops-pat')).toBeNull();
+      expect(response.json().factory.running).toBe(false);
+
+      const warned = logged.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.credential === 'azure-devops-reader' && line.access === 'can-write');
+      expect(warned).toEqual([expect.objectContaining({ level: 40, kind: 'pat', why: 'stored', msg: expect.stringContaining('the reader token can write') })]);
+      expect(logged.join('\n')).not.toContain(READER_TOKEN);
+      const audited = await handle.db.select().from(auditLog).orderBy(asc(auditLog.id));
+      expect(audited.at(-1)).toMatchObject({ action: 'credential.store', target: 'azure-devops-reader' });
+      expect(JSON.stringify(audited)).not.toContain(READER_TOKEN);
+    });
+
+    it('says no write access was found for a token with read scopes only, and logs that without a warning', async () => {
+      ado.addReader(authorizationHeader({ kind: 'pat', token: READER_TOKEN }));
+
+      const response = await post('/api/credentials/azure-devops-reader', { kind: 'pat', value: READER_TOKEN, password: PASSWORD });
+
+      expect(readerOf(response.json())?.access).toMatchObject({ state: 'read-only', owner: 'reader@example.com' });
+      expect(logged.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.credential === 'azure-devops-reader' && line.access)).toEqual([expect.objectContaining({ level: 30, access: 'read-only' })]);
+    });
+
+    it("stores a service principal in the token's place, judged by its permissions with the reader app's own Entra token", async () => {
+      await post('/api/credentials/azure-devops-reader', { kind: 'pat', value: READER_TOKEN, password: PASSWORD });
+      ado.addReader('Bearer entra-reader-token');
+
+      const response = await post('/api/credentials/azure-devops-reader', { kind: 'service-principal', tenantId: TENANT, clientId: CLIENT, method: 'secret', secret: SECRET, password: PASSWORD });
+
+      expect(response.body).not.toContain(SECRET);
+      expect(readerOf(response.json())).toEqual({
+        kind: 'service-principal',
+        servicePrincipal: { tenantId: TENANT, clientId: CLIENT, method: 'secret', thumbprint: null, subject: null },
+        access: expect.objectContaining({ state: 'read-only', message: expect.stringContaining('No write access found: it has none of the write permissions') }),
+      });
+      expect(JSON.parse((await store.get('azure-devops-reader'))!)).toMatchObject({ kind: 'service-principal', principal: { secret: SECRET } });
+      expect(requests.filter((request) => request.url.startsWith('https://login.microsoftonline.com/')).map((request) => request.url)).toEqual([`https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`]);
+      expect(logged.join('\n')).not.toContain(SECRET);
+    });
+
+    it('flags a service principal that may write, naming what it may do', async () => {
+      const response = await post('/api/credentials/azure-devops-reader', { kind: 'service-principal', tenantId: TENANT, clientId: CLIENT, method: 'secret', secret: SECRET, password: PASSWORD });
+
+      expect(readerOf(response.json())?.access).toMatchObject({ state: 'can-write', message: expect.stringContaining(`Contribute on ${ado.project}`) });
+    });
+
+    it('needs the password, and refuses a reader of no kind without storing it or quoting it', async () => {
+      expect((await post('/api/credentials/azure-devops-reader', { kind: 'pat', value: READER_TOKEN, password: 'wrong' })).statusCode).toBe(403);
+      const refused = await post('/api/credentials/azure-devops-reader', { value: READER_TOKEN, password: PASSWORD });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error).toContain('Say which kind of reader it is');
+      expect(refused.body).not.toContain(READER_TOKEN);
+      expect(await store.info('azure-devops-reader')).toBeNull();
+    });
+
+    it('is tested by checking it again, shown as being checked once it changed elsewhere, and deleted only with the password', async () => {
+      expect((await post('/api/credentials/azure-devops-reader/test')).json()).toEqual({ outcome: 'failed', message: 'It is not stored.' });
+      await post('/api/credentials/azure-devops-reader', { kind: 'pat', value: READER_TOKEN, password: PASSWORD });
+      expect((await post('/api/credentials/azure-devops-reader/test')).json()).toEqual({ outcome: 'passed', message: expect.stringMatching(/^Azure DevOps accepted it as .*\. Warning: The token can write/) });
+
+      // Stored again by the admin command, which runs in a process of its own.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await store.set('azure-devops-reader', JSON.stringify({ version: 1, kind: 'pat', token: `${READER_TOKEN}-2` }), { hint: '-2', details: { kind: 'pat' } });
+      expect(readerOf((await get('/api/credentials')).json())?.access).toEqual({ state: 'checking', owner: null, message: 'Checking whether it can write.', checkedAt: null });
+
+      expect((await post('/api/credentials/azure-devops-reader/delete', { password: 'wrong' })).statusCode).toBe(403);
+      const deleted = await post('/api/credentials/azure-devops-reader/delete', { password: PASSWORD });
+      expect(readerOf(deleted.json())).toBeNull();
+      expect(await store.info('azure-devops-reader')).toBeNull();
+    });
   });
 
   describe('the service principal', () => {

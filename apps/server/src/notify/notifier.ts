@@ -1,6 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { brandName, NOTIFY_CHANNELS, type NotifyChannel, type NotifyEvent, type SettingsScope } from '@sigil-factory/shared';
+import { readerExpiringLabel } from '../credentials/reader.js';
 import { expiringPartLabel } from '../credentials/service-principal.js';
 import { CREDENTIAL_NAMES, type CredentialInfo, type CredentialStore } from '../credentials/store.js';
 import type { OperationalState } from '../db/operational-state.js';
@@ -70,6 +71,9 @@ const CREDENTIAL_LABELS: Record<string, string> = {
  * named by that part.
  */
 export function expiringCredentialLabel(credential: Pick<CredentialInfo, 'name' | 'details'>): string | undefined {
+  if (credential.name === CREDENTIAL_NAMES.azureDevOpsReader) {
+    return readerExpiringLabel(credential.details);
+  }
   return credential.name === CREDENTIAL_NAMES.azureDevOpsServicePrincipal ? expiringPartLabel(credential.details) : CREDENTIAL_LABELS[credential.name];
 }
 

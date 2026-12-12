@@ -18,12 +18,19 @@ import {
   credentialStatusLine,
   keyFileModeProblem,
   parseAdoChoice,
+  parseReaderCommand,
   parseServicePrincipalCommand,
   pemFileUnreadableSaid,
   pemPasteComplete,
+  readerAccessSaid,
+  readerStoredSaid,
+  SET_READER_USAGE,
   SET_SERVICE_PRINCIPAL_USAGE,
   servicePrincipalStoredSaid,
+  type ServicePrincipalCommand,
 } from './cli-service-principal.js';
+import { storableReader, type ReaderParts } from './credentials/reader.js';
+import { checkReaderAccess } from './credentials/reader-check.js';
 import { storableServicePrincipal, type ServicePrincipalParts } from './credentials/service-principal.js';
 import { generateKey, keyFingerprint } from './credentials/crypto.js';
 import { loadMasterKey, MasterKeyError } from './credentials/master-key.js';
@@ -153,6 +160,13 @@ ${overrideHelp()}
   set-service-principal <tenant-id> <client-id> certificate [--key-file <path> --cert-file <path>]
                                       The same with a certificate: its PEM private key and PEM certificate, read from
                                       the two files or pasted at the prompt. Stored encrypted; the files may then go
+  set-reader pat [--expires YYYY-MM-DD]
+                                      Store the reader discovery reads with: a personal access token with Code
+                                      (Read), Work Items (Read), Wiki (Read) and Build (Read), read from the terminal or
+                                      standard input. Its access is checked, with a warning if it can write
+  set-reader service-principal <tenant-id> <client-id> secret|certificate [...]
+                                      The same as a service principal, with the options of set-service-principal.
+                                      It replaces a reader token; delete-credential azure-devops-reader removes it
   set-credential <name>               Store a credential; the value is read from the terminal or standard input.
                                       Storing a Claude credential fetches the list of Claude models with it
   delete-credential <name>
@@ -548,24 +562,30 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         case 'set-service-principal': {
           const asked = parseServicePrincipalCommand(args);
           const store = credentials();
-          const ids = { tenantId: asked.tenantId, clientId: asked.clientId };
-          let parts: ServicePrincipalParts;
-          if (asked.method === 'secret') {
-            const secret = await io.readSecret(`Client secret for ${asked.clientId} (its value, not its ID): `);
-            parts = { ...ids, method: 'secret', secret, secretExpiresAt: asked.secretExpiresAt };
-          } else if (asked.keyFile !== null && asked.certFile !== null) {
-            const files = { ...ids, keyFile: asked.keyFile, certFile: asked.certFile };
-            const platform = io.platform ?? process.platform;
-            parts = { ...ids, method: 'certificate', pem: `${readKeyFile(files, platform)}\n${readPemFile(asked.certFile, 'certificate', files, platform)}` };
-          } else {
-            parts = { ...ids, method: 'certificate', pem: await io.readSecret('Paste the certificate and its private key (PEM). Reading stops after both END lines: ', { multiline: true }) };
-          }
+          const parts = await servicePrincipalParts(asked, io);
           const storable = storableServicePrincipal(parts, Date.now());
           if ('problem' in storable) {
             throw new UsageError(`${storable.problem} Nothing was stored.`);
           }
           const info = await store.set(CREDENTIAL_NAMES.azureDevOpsServicePrincipal, storable.value, { hint: storable.hint, details: storable.details, expiresAt: storable.expiresAt });
           io.out(servicePrincipalStoredSaid(info, await settings.getAdoCredentialChoice()));
+          return 0;
+        }
+        case 'set-reader': {
+          const asked = parseReaderCommand(args);
+          const store = credentials();
+          const parts: ReaderParts =
+            asked.kind === 'pat'
+              ? { kind: 'pat', token: await io.readSecret('Reader personal access token (Code: Read and Work Items: Read only): '), expiresAt: asked.expiresAt }
+              : { kind: 'service-principal', ...(await servicePrincipalParts(asked, io)) };
+          const storable = storableReader(parts, Date.now());
+          if ('problem' in storable) {
+            throw new UsageError(`${storable.problem} Nothing was stored.`);
+          }
+          const info = await store.set(CREDENTIAL_NAMES.azureDevOpsReader, storable.value, { hint: storable.hint, details: storable.details, expiresAt: storable.expiresAt });
+          io.out(readerStoredSaid(info));
+          // Checked as the service checks it when it is stored: a reader that can write is kept, with a warning.
+          io.out(readerAccessSaid(await checkReaderAccess({ store, organizationUrl: () => settings.getOrganizationUrl(), fetch: io.fetch })));
           return 0;
         }
         case 'set-dashboard-url': {
@@ -590,6 +610,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
           requireCredentialName(name!);
           if (name === CREDENTIAL_NAMES.azureDevOpsServicePrincipal) {
             throw new UsageError(`The service principal has several parts. Store it with:\n${SET_SERVICE_PRINCIPAL_USAGE}`);
+          }
+          if (name === CREDENTIAL_NAMES.azureDevOpsReader) {
+            throw new UsageError(`The reader is a token or a service principal, stored with its kind. Store it with:\n${SET_READER_USAGE}`);
           }
           const store = credentials();
           const value = (await io.readSecret(`Value for ${name}: `)).trim();
@@ -957,6 +980,21 @@ function sandboxHost(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, allowUns
 
 /** The command whose files are read, for what is said when one cannot be. */
 type PemFiles = { tenantId: string; clientId: string; keyFile: string; certFile: string };
+
+/** A service principal's parts as `set-service-principal` or `set-reader service-principal` asked for them: the secret through the hidden prompt, the certificate and key from their files or pasted there. */
+async function servicePrincipalParts(asked: ServicePrincipalCommand, io: CliIo): Promise<ServicePrincipalParts> {
+  const ids = { tenantId: asked.tenantId, clientId: asked.clientId };
+  if (asked.method === 'secret') {
+    const secret = await io.readSecret(`Client secret for ${asked.clientId} (its value, not its ID): `);
+    return { ...ids, method: 'secret', secret, secretExpiresAt: asked.secretExpiresAt };
+  }
+  if (asked.keyFile !== null && asked.certFile !== null) {
+    const files = { ...ids, keyFile: asked.keyFile, certFile: asked.certFile };
+    const platform = io.platform ?? process.platform;
+    return { ...ids, method: 'certificate', pem: `${readKeyFile(files, platform)}\n${readPemFile(asked.certFile, 'certificate', files, platform)}` };
+  }
+  return { ...ids, method: 'certificate', pem: await io.readSecret('Paste the certificate and its private key (PEM). Reading stops after both END lines: ', { multiline: true }) };
+}
 
 /** Reads a PEM file for `set-service-principal`. Its contents are never printed, not even in an error. */
 function readPemFile(file: string, what: 'private key' | 'certificate', command: PemFiles, platform: NodeJS.Platform): string {

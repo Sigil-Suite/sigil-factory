@@ -3,6 +3,7 @@
 import type { Check } from './runner.js';
 import { adoLiveContext, type AdoLiveContext, type AzureDevOpsTarget } from './azure-devops/context.js';
 import { directory } from './azure-devops/directory.js';
+import { DISCOVERY_CHECKS } from './azure-devops/discovery.js';
 import { FEATURE_RUN_CHECKS } from './azure-devops/feature-run.js';
 import { failedStepCommand, failedSteps, failureLog, latestBuild, timelineIssues } from './azure-devops/pipelines.js';
 import {
@@ -22,6 +23,9 @@ import {
   threadResolve,
   threads,
 } from './azure-devops/pull-requests.js';
+import { pluginsMarketplace } from './azure-devops/plugins.js';
+import { readerPermissions, readerScopes } from './azure-devops/reader-access.js';
+import { READER_CHECKS } from './azure-devops/reader-discovery.js';
 import { referenceFiles } from './azure-devops/reference-files.js';
 import { webhook } from './azure-devops/service-hooks.js';
 import { appComment, appIdentity, appToken, identity } from './azure-devops/sign-in.js';
@@ -75,6 +79,9 @@ const IN_ORDER: ((context: AdoLiveContext) => Check)[] = [
   appToken,
   appIdentity,
   appComment,
+  // The reader credential's check that it cannot write (story 896): read-only, it changes nothing.
+  readerScopes,
+  readerPermissions,
   latestBuild,
   // The last check that uses the pull request: the ones above need it open.
   pullRequestAbandoned,
@@ -86,6 +93,12 @@ const IN_ORDER: ((context: AdoLiveContext) => Check)[] = [
   failedSteps,
   failedStepCommand,
   webhook,
+  // A plugin marketplace on a branch of its own, cloned with the factory's token (story 848).
+  pluginsMarketplace,
+  // What the discovery tools read, on the branch the push check made, and a tag of their own (story 897).
+  ...DISCOVERY_CHECKS,
+  // The stored reader credential as discovery signs in with it, skipped when none is stored (story 900).
+  ...READER_CHECKS,
   // A Feature run's calls, on the reference Feature filed for them (story 683): last, since they make the most.
   ...FEATURE_RUN_CHECKS,
 ];
@@ -93,4 +106,10 @@ const IN_ORDER: ((context: AdoLiveContext) => Check)[] = [
 export function azureDevOpsChecks(target: AzureDevOpsTarget): Check[] {
   const context = adoLiveContext(target);
   return IN_ORDER.map((check) => check(context));
+}
+
+/** The reader's checks alone (`--only reader`): read-only, they need no check before them. */
+export function readerChecks(target: AzureDevOpsTarget): Check[] {
+  const context = adoLiveContext(target);
+  return READER_CHECKS.map((check) => check(context));
 }

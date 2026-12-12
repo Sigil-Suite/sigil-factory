@@ -29,6 +29,7 @@ import {
   parseRetentionChange,
   parseRole,
   parseScope,
+  parseReader,
   parseServicePrincipal,
   parseStartMany,
   parseStartStage,
@@ -415,6 +416,37 @@ describe('the service principal', () => {
     const refused = error(parseServicePrincipal({ tenantId: 7, clientId: ids.clientId, method: 'secret', secret: SECRET }, NOW));
     expect(refused).toContain('Give the directory (tenant) ID');
     expect(refused).not.toContain(SECRET);
+  });
+});
+
+describe('the reader', () => {
+  const NOW = Date.parse('2026-12-11T12:00:00Z');
+  const ids = { tenantId: '11111111-2222-4333-8444-555555555555', clientId: '66666666-7777-4888-9999-000000000000' };
+  const TOKEN = 'reader-pat-0123456789abcdef-WXYZ';
+  const SECRET = 'Abc8Q~reader-secret-value_0123456789.QRST';
+
+  it('reads a token, trimmed, with an optional expiry date, as any token is read', () => {
+    expect(value(parseReader({ kind: 'pat', value: ` ${TOKEN} `, expiresOn: '2027-03-01' }, NOW))).toMatchObject({ hint: 'WXYZ', details: { kind: 'pat' }, expiresAt: Date.UTC(2027, 2, 1, 23, 59, 59) });
+    expect(value(parseReader({ kind: 'pat', value: TOKEN }, NOW)).expiresAt).toBeNull();
+    expect(error(parseReader({ kind: 'pat', value: TOKEN, expiresOn: 'soon' }, NOW))).toBe('Give the expiry date as YYYY-MM-DD, or leave it empty. Nothing was stored.');
+  });
+
+  it('reads a service principal with the parts the factory’s own takes', () => {
+    expect(value(parseReader({ kind: 'service-principal', ...ids, method: 'secret', secret: SECRET, secretExpiresOn: '2027-06-30' }, NOW))).toMatchObject({
+      hint: 'QRST',
+      details: { kind: 'service-principal', ...ids, method: 'secret' },
+      expiresAt: Date.UTC(2027, 5, 30, 23, 59, 59),
+    });
+    expect(error(parseReader({ kind: 'service-principal', ...ids, method: 'password', secret: SECRET }, NOW))).toContain('Say how the app proves who it is');
+  });
+
+  it('refuses a reader of no known kind, or one that cannot be used, and never quotes the secret', () => {
+    expect(error(parseReader({ value: TOKEN }, NOW))).toBe('Say which kind of reader it is: a personal access token ("pat") or a service principal ("service-principal"). Nothing was stored.');
+    const refused = error(parseReader({ kind: 'pat', value: `${TOKEN}\n${TOKEN}` }, NOW));
+    expect(refused).toMatch(/Nothing was stored\.$/);
+    expect(refused).not.toContain(TOKEN);
+    const principal = error(parseReader({ kind: 'service-principal', ...ids, method: 'secret', secret: ids.clientId }, NOW));
+    expect(principal).toMatch(/^That looks like the secret's ID\..* Nothing was stored\.$/);
   });
 });
 

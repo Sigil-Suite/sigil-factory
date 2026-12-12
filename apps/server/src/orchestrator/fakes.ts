@@ -1,13 +1,40 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from 'node:crypto';
 import { ALL_TYPES, fieldsAnswer, stateRefusal, statesTaken, typeAnswer } from '../ado/process-shapes.js';
 import { typeStatesOf } from '../ado/type-states.js';
 import { chooseRelated, DEFAULT_RELATED, fieldInfoOf, relatedContent, typeInfoOf } from '../ado/related-items.js';
+import { repoPath } from '../discovery/rules.js';
+import { discoveredWorkItem, refLookups, textOf, titleHasAnyWord } from '../discovery/shapes.js';
 import { markFactoryComment } from '../stages/feedback.js';
 import { stepCommand } from '../ado/step-command.js';
 import {
   RevisionConflictError,
+  type AccessGateway,
+  type AccessIdentity,
+  type WritePermission,
+  type WriteScopeAnswer,
+  type WriteScopes,
+  type PermissionSearch,
   type BuildGateway,
+  type CodeSearchAnswer,
+  type DiscoveredComments,
+  type DiscoveredFile,
+  type DiscoveredFolder,
+  type DiscoveredPullRequest,
+  type DiscoveredPullRequestDetail,
+  type DiscoveredRepo,
+  type DiscoveredRun,
+  type DiscoveredRunDetail,
+  type DiscoveredWikiPage,
+  type DiscoveredWorkItem,
+  type DiscoveryGateway,
+  type PullRequestStatusFilter,
+  type WikiSearchAnswer,
+  type NoRef,
+  type ReadAt,
+  type ResolvedRef,
+  type WorkItemSearchAnswer,
   type FailedSteps,
   type ChildWorkItemSource,
   type NewPlanItem,
@@ -53,7 +80,7 @@ import { isRunningTag, stageFromTag } from './tags.js';
 export const fakePerson = (name: string): TagAdder => ({ id: `id-${name}`, name, displayName: name, kind: 'person' });
 
 /** An error as the Azure DevOps client throws one for a refused request: it carries the HTTP status. */
-const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+const httpError = (status: number, message: string, typeKey: string | null = null) => Object.assign(new Error(message), { status, typeKey });
 
 /** A thread as the fake pull request holds it: every comment with its number and the comment it answers. */
 export interface FakeReviewThread {
@@ -456,6 +483,8 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
   private nextChildId = 900;
   /** Each work item's Title, Description and Acceptance Criteria after each change to it, with when, by `project#id`: what `textAsOf` reads. */
   private readonly texts = new Map<string, { at: number; text: WorkItemText }[]>();
+  /** Each work item whole, as discovery reads it, after each change to its text or State, by `project#id`: what `wholeItemAt` reads. */
+  private readonly revisions = new Map<string, FakeWholeItem[]>();
 
   /**
    * A work item whose description names the repo `Contoso Web`, unless one is given. Its
@@ -828,6 +857,7 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
   private recordText(project: string, id: number): void {
     const key = this.key(project, id);
     this.texts.set(key, [...(this.texts.get(key) ?? []), { at: this.now(), text: this.textOf(project, id) }]);
+    this.revisions.set(key, [...(this.revisions.get(key) ?? []), this.wholeItem(key, this.require(project, id))]);
   }
 
   private textOf(project: string, id: number): WorkItemText {
@@ -879,6 +909,50 @@ export class FakeWorkItemGateway implements WorkItemGateway, TriggerSource, Runn
     return `${project}#${id}`;
   }
 
+  /**
+   * Every work item there is, as discovery reads one whole (`FakeDiscoveryGateway`): its fields
+   * as Azure DevOps keeps them, its State, and its links in the order the service lists them,
+   * the parent first, then the children, then the others.
+   */
+  wholeItems(): FakeWholeItem[] {
+    return [...this.items.entries()].map(([key, item]) => this.wholeItem(key, item));
+  }
+
+  /**
+   * A work item whole as it was at a revision (story 898): as the last change to its text or
+   * State at or before that revision left it, its revision number the one asked for. Null for a
+   * work item there is not, and a revision it never had.
+   */
+  wholeItemAt(id: number, rev: number): FakeWholeItem | null {
+    const found = [...this.items.entries()].find(([, item]) => item.id === id);
+    if (!found || rev < 1 || rev > found[1].rev) {
+      return null;
+    }
+    const [key, item] = found;
+    const then = (this.revisions.get(key) ?? []).filter((each) => each.rev <= rev).at(-1) ?? this.wholeItem(key, item);
+    return { ...then, rev };
+  }
+
+  private wholeItem(key: string, item: WorkItemSnapshot): FakeWholeItem {
+    const parent = this.extras.get(key)?.parent ?? null;
+    const children = this.childrenOf(item.project, item.id).filter((child) => this.items.has(this.key(item.project, child)));
+    const criteria = this.criteria.get(key);
+    return {
+      project: item.project,
+      id: item.id,
+      rev: item.rev,
+      type: item.type,
+      state: this.extras.get(key)?.state ?? 'New',
+      title: item.title,
+      fields: { 'System.Title': item.title, 'System.Description': item.description, ...(criteria ? { 'Microsoft.VSTS.Common.AcceptanceCriteria': criteria } : {}), ...this.otherFields.get(key) },
+      links: [
+        ...(parent === null ? [] : [{ rel: 'System.LinkTypes.Hierarchy-Reverse', name: 'Parent', id: parent }]),
+        ...children.map((child) => ({ rel: 'System.LinkTypes.Hierarchy-Forward', name: 'Child', id: child })),
+        ...(this.links.get(key) ?? []),
+      ],
+    };
+  }
+
   private require(project: string, id: number): WorkItemSnapshot {
     const item = this.items.get(this.key(project, id));
     if (!item) {
@@ -895,33 +969,485 @@ export interface FakeRunJob {
   steps: { name: string; result: 'succeeded' | 'failed' | 'skipped'; errors?: string[]; log?: string[] }[];
 }
 
+/** What a run is of, as `FakeBuildGateway.addRun` takes it: its pipeline, and the full ref it ran on. */
+export interface FakeRunAbout {
+  pipeline?: { id: number; name: string };
+  branch?: string;
+}
+
+/** The pipeline a run is of when `addRun` names none. */
+export const FAKE_PIPELINE = { id: 1, name: 'Contoso Web CI' };
+
 /**
  * Pipeline runs kept in memory, for what the gateways' contract holds of them: a failed run's
- * failed steps (story 712). The runner's tests give their own `BuildGateway` for the rest.
+ * failed steps (story 712), and the runs the discovery tools list and read (story 994). The
+ * runner's tests give their own `BuildGateway` for the rest.
  */
 export class FakeBuildGateway implements Pick<BuildGateway, 'failedSteps'> {
-  private readonly runs = new Map<number, FakeRunJob[]>();
+  private readonly runs = new Map<number, { jobs: FakeRunJob[]; run: DiscoveredRun }>();
   private nextId = 301;
 
-  /** A run with these jobs, finished. Returns its ID. */
-  addRun(jobs: FakeRunJob[]): number {
+  /** A run with these jobs, finished, queued a minute after the one before. Returns its ID. */
+  addRun(jobs: FakeRunJob[], about: FakeRunAbout = {}): number {
     const id = this.nextId++;
-    this.runs.set(id, jobs);
+    this.runs.set(id, { jobs, run: fakeRun(id, jobs, about) });
     return id;
   }
 
+  /** Every run, as discovery lists them, newest queued first. */
+  listed(): DiscoveredRun[] {
+    return [...this.runs.values()].map((each) => each.run).sort((a, b) => (b.queued ?? '').localeCompare(a.queued ?? ''));
+  }
+
+  /** A run as discovery reads it by its ID; undefined for one that is not there. */
+  runOf(id: number): DiscoveredRun | undefined {
+    return this.runs.get(id)?.run;
+  }
+
   async failedSteps(_project: string, buildId: number, limits: { steps: number; lines: number }): Promise<FailedSteps> {
-    const failed = (this.runs.get(buildId) ?? []).flatMap((job) => job.steps.filter((step) => step.result === 'failed').map((step) => ({ job: job.name, step })));
+    const failed = (this.runs.get(buildId)?.jobs ?? []).flatMap((job) => job.steps.filter((step) => step.result === 'failed').map((step) => ({ job: job.name, step })));
+    // With no line asked for, no log is read, as `AdoBuilds` reads none.
+    const logOf = (log: string[] | undefined) => (limits.lines > 0 ? (log ?? []) : []);
     return {
       total: failed.length,
       steps: failed.slice(0, limits.steps).map(({ job, step }) => ({
         step: step.name,
         job,
         errors: step.errors ?? [],
-        logTail: (step.log ?? []).slice(-limits.lines),
-        logLines: step.log?.length ?? 0,
-        command: stepCommand(step.log ?? []),
+        logTail: limits.lines > 0 ? logOf(step.log).slice(-limits.lines) : [],
+        logLines: logOf(step.log).length,
+        command: stepCommand(logOf(step.log)),
       })),
     };
   }
+}
+
+/** A run as the HTTP fake gives one too: completed, failed when a step failed, numbered for its day, queued and finished a minute apart from the one before. */
+export function fakeRun(id: number, jobs: FakeRunJob[], about: FakeRunAbout = {}): DiscoveredRun {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 6, 10, 0, 0) + minutes * 60_000).toISOString();
+  return {
+    id,
+    number: `20261206.${id}`,
+    pipeline: about.pipeline ?? FAKE_PIPELINE,
+    status: 'completed',
+    result: jobs.some((job) => job.steps.some((step) => step.result === 'failed')) ? 'failed' : 'succeeded',
+    branch: about.branch ?? null,
+    commit: null,
+    reason: 'manual',
+    queued: at(id),
+    finished: at(id + 1),
+  };
+}
+
+/**
+ * What the reader credential's check is answered with, kept in memory: the identity, and
+ * either every write (a credential that can write, such as the factory's own) or none (a
+ * reader). The project has a root area and one child area, `Team`, as the HTTP fake's has.
+ * Held to the same contract as `AdoAccess` against the HTTP fake.
+ */
+export class FakeAccessGateway implements AccessGateway {
+  constructor(private readonly given: { identity: AccessIdentity; canWrite: boolean; project: string; repos: string[] }) {}
+
+  async whoAmI(): Promise<AccessIdentity | null> {
+    return { ...this.given.identity };
+  }
+
+  /** An app signs in with an Entra token, which has no scopes: its probes go past the scope whatever it may do, as the HTTP fake's and the live service's do. */
+  async writeScopes(): Promise<WriteScopes> {
+    const answer: WriteScopeAnswer = this.given.canWrite || this.given.identity.kind === 'app' ? 'granted' : 'refused';
+    return { workItems: answer, code: answer, pullRequestThreads: answer, wiki: answer, builds: answer };
+  }
+
+  /** The one project, checked in full; `search` is kept up as `AdoAccess` keeps it. */
+  async writePermissions(search?: PermissionSearch): Promise<WritePermission[]> {
+    const found = this.allowed();
+    if (search) {
+      Object.assign(search, { projects: 1, checked: 1 });
+      search.found.push(...found);
+    }
+    return found;
+  }
+
+  private allowed(): WritePermission[] {
+    if (!this.given.canWrite) {
+      return [];
+    }
+    const { project, repos } = this.given;
+    const onRepo = ['Contribute', 'Force push (rewrite history, delete branches and tags)', 'Create branch', 'Contribute to pull requests'];
+    const at = (repo: string | null, area: string | null) => (permission: string) => ({ project, repo, area, permission });
+    return [
+      ...[...onRepo, 'Create repository'].map(at(null, null)),
+      ...repos.flatMap((repo) => onRepo.map(at(repo, null))),
+      ...['Edit work items in this node', 'Edit work item comments in this node'].flatMap((permission) => [at(null, null)(permission), at(null, 'Team')(permission)]),
+      ...['Delete and restore work items', 'Start a build'].map(at(null, null)),
+    ];
+  }
+}
+
+/** A work item as `FakeWorkItemGateway.wholeItems` gives it to discovery. */
+export interface FakeWholeItem {
+  project: string;
+  id: number;
+  rev: number;
+  type: string;
+  state: string;
+  title: string;
+  fields: Record<string, unknown>;
+  links: { rel: string; name: string; id: number }[];
+}
+
+/** A repo the discovery fake holds: its branches and tags, each at a commit, and each commit's files, by path from the root. */
+interface FakeRepo {
+  project: string;
+  name: string;
+  heads: Map<string, string>;
+  tags: Map<string, string>;
+  commits: Map<string, Record<string, string>>;
+}
+
+/** The address a work item's link leads to, as the service writes it. */
+const FAKE_ORGANIZATION = 'https://dev.azure.com/example';
+
+/** A wiki the discovery fake holds: its type, and its pages by page path, in the order they were written. */
+interface FakeWiki {
+  project: string;
+  name: string;
+  type: 'projectWiki' | 'codeWiki';
+  pages: Map<string, string>;
+}
+
+/** A pull request as a person opened it, with its threads, as `FakeDiscoveryGateway.publishPullRequest` takes it. */
+export interface FakePublishedPullRequest {
+  title: string;
+  description: string;
+  status: 'active' | 'completed' | 'abandoned';
+  author: string;
+  source: string;
+  target?: string;
+  threads?: { status: string; filePath?: string; line?: number; comments: { author: string; text: string }[] }[];
+}
+
+/**
+ * In-memory stand-in for what the discovery tools read of Azure DevOps (story 897), held to the
+ * same contract as the real gateway against the HTTP fake (`gateways.contract.ts`): repos with
+ * commits on branches and tags, Code Search over each repo's default branch, and work item
+ * search and reads over the work items of a `FakeWorkItemGateway`. A search finds what was
+ * committed at once, where the real service indexes it some time later.
+ */
+export class FakeDiscoveryGateway implements DiscoveryGateway {
+  /** Every call made, by the method's name, for a test that checks what was asked. */
+  readonly calls: { method: keyof DiscoveryGateway; args: unknown }[] = [];
+  /** When set, every call is refused with this status and message, as Azure DevOps refuses a reader identity. */
+  refuse: { status: number; message: string } | null = null;
+  private readonly repos = new Map<string, FakeRepo>();
+  /** The repos the reader identity is given no membership that lets it read, by `project#name` in lower case. */
+  private readonly hidden = new Set<string>();
+  private commitCount = 0;
+  private readonly wikis: FakeWiki[] = [];
+  private readonly pulls: DiscoveredPullRequestDetail[] = [];
+  private nextPullRequest = 1;
+
+  constructor(
+    private readonly workItems: Pick<FakeWorkItemGateway, 'wholeItems' | 'wholeItemAt' | 'comments'> = new FakeWorkItemGateway(),
+    repos: { project: string; name: string }[] = [],
+    private readonly builds: Pick<FakeBuildGateway, 'listed' | 'runOf' | 'failedSteps'> = new FakeBuildGateway(),
+  ) {
+    for (const repo of repos) {
+      this.repoOf(repo.project, repo.name);
+    }
+  }
+
+  /** A person pushes a commit to `branch` holding exactly these files, text by path; the repo is made if it is not there. Returns the commit's ID. */
+  commitFiles(project: string, repo: string, branch: string, files: Record<string, string>): string {
+    const held = this.repoOf(project, repo);
+    const commit = createHash('sha1').update(`${project}/${repo}/${(this.commitCount += 1)}`).digest('hex');
+    held.commits.set(commit, Object.fromEntries(Object.entries(files).map(([path, text]) => [repoPath(path), text])));
+    held.heads.set(branch, commit);
+    return commit;
+  }
+
+  /** A person tags a commit. */
+  tag(project: string, repo: string, name: string, commit: string): void {
+    this.repoOf(project, repo).tags.set(name, commit);
+  }
+
+  /**
+   * The reader identity is given no membership that lets it read this repo: it is not listed, a
+   * read of it is refused as one of a repo that is not there (404), and Code Search finds nothing
+   * in it, as Azure DevOps is believed to answer (not yet seen live).
+   */
+  hide(project: string, repo: string): void {
+    this.hidden.add(`${project}#${repo}`.toLowerCase());
+  }
+
+  /** The repos the reader identity may read. */
+  private visible(): FakeRepo[] {
+    return [...this.repos.values()].filter((repo) => !this.hidden.has(`${repo.project}#${repo.name}`.toLowerCase()));
+  }
+
+  async searchCode(search: { text: string; project?: string; repo?: string; top: number }): Promise<CodeSearchAnswer> {
+    this.called('searchCode', search);
+    const wanted = search.text.toLowerCase();
+    const hits = this.visible()
+      .filter((repo) => (!search.project || repo.project === search.project) && (!search.repo || repo.name === search.repo))
+      .flatMap((repo) => {
+        const commit = repo.heads.get('main');
+        const files = commit ? (repo.commits.get(commit) ?? {}) : {};
+        return Object.entries(files)
+          .map(([path, text]) => ({ project: repo.project, repo: repo.name, path, branch: 'main', commit: commit ?? null, matches: text.toLowerCase().split(wanted).length - 1 }))
+          .filter((hit) => hit.matches > 0);
+      })
+      .sort((a, b) => a.path.localeCompare(b.path));
+    return { total: hits.length, hits: hits.slice(0, search.top), infoCode: 0 };
+  }
+
+  async searchWorkItems(search: { text: string; project?: string; top: number }): Promise<WorkItemSearchAnswer> {
+    this.called('searchWorkItems', search);
+    const wanted = search.text.toLowerCase();
+    const hits = this.workItems
+      .wholeItems()
+      .filter((item) => !search.project || item.project === search.project)
+      .map((item) => {
+        const passages = [item.title, String(item.fields['System.Description'] ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()];
+        return { item, highlights: passages.filter((passage) => passage.toLowerCase().includes(wanted)) };
+      })
+      .filter((found) => found.highlights.length > 0)
+      .map(({ item, highlights }) => ({ id: item.id, project: item.project, type: item.type, state: item.state, title: item.title, highlights }));
+    return { total: hits.length, hits: hits.slice(0, search.top), infoCode: 0 };
+  }
+
+  async readWorkItem(id: number): Promise<DiscoveredWorkItem> {
+    this.called('readWorkItem', { id });
+    const item = this.workItems.wholeItems().find((each) => each.id === id);
+    if (!item) {
+      throw httpError(404, `TF401232: Work item ${id} does not exist, or you do not have permissions to read it.`);
+    }
+    return this.whole(item);
+  }
+
+  async readWorkItemAt(id: number, rev: number): Promise<DiscoveredWorkItem> {
+    this.called('readWorkItemAt', { id, rev });
+    const item = this.workItems.wholeItemAt(id, rev);
+    if (!item) {
+      throw httpError(404, `TF401232: Work item ${id} does not exist, or you do not have permissions to read it.`);
+    }
+    return this.whole(item);
+  }
+
+  /** A work item whole, as `AdoDiscovery` reads one: its fields, its type's states, and what its links lead to now. */
+  private whole(item: FakeWholeItem): DiscoveredWorkItem {
+    const all = this.workItems.wholeItems();
+    const types = new Map(ALL_TYPES.map((type) => [type.name.toLowerCase(), typeInfoOf(type)]));
+    const details = new Map(all.map((each) => [each.id, { title: each.title, type: each.type, state: each.state }]));
+    return discoveredWorkItem(
+      {
+        id: item.id,
+        rev: item.rev,
+        fields: { ...item.fields, 'System.TeamProject': item.project, 'System.WorkItemType': item.type, 'System.State': item.state },
+        relations: item.links.map((link) => ({ rel: link.rel, url: `${FAKE_ORGANIZATION}/_apis/wit/workItems/${link.id}`, attributes: { name: link.name } })),
+      },
+      fieldInfoOf(fieldsAnswer()),
+      types.get(item.type.toLowerCase()) ?? null,
+      details,
+    );
+  }
+
+  async listRepos(project: string | null): Promise<DiscoveredRepo[]> {
+    this.called('listRepos', { project });
+    return this.visible()
+      .filter((repo) => project === null || repo.project === project)
+      .map((repo) => ({ project: repo.project, name: repo.name, defaultBranch: 'main' }))
+      .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  }
+
+  async readFile(at: { project: string; repo: string; path: string; ref: string | null; maxBytes: number }): Promise<DiscoveredFile> {
+    this.called('readFile', at);
+    const found = this.resolve(at.project, at.repo, at.ref);
+    if ('kind' in found) {
+      return found;
+    }
+    const { read, files } = found.at(at.path);
+    const text = files[read.path];
+    if (text !== undefined) {
+      const bytes = Buffer.from(text, 'utf8');
+      return bytes.byteLength > at.maxBytes ? { ...read, kind: 'too-large', maxBytes: at.maxBytes } : { ...read, kind: 'file', bytes: bytes.byteLength, text: textOf(bytes) };
+    }
+    return { ...read, kind: isFolderIn(files, read.path) ? 'folder' : 'missing' };
+  }
+
+  async listFolder(at: { project: string; repo: string; path: string; ref: string | null }): Promise<DiscoveredFolder> {
+    this.called('listFolder', at);
+    const found = this.resolve(at.project, at.repo, at.ref);
+    if ('kind' in found) {
+      return found;
+    }
+    const { read, files } = found.at(at.path);
+    if (files[read.path] !== undefined) {
+      return { ...read, kind: 'file' };
+    }
+    if (!isFolderIn(files, read.path)) {
+      return { ...read, kind: 'missing' };
+    }
+    return { ...read, kind: 'folder', entries: entriesIn(files, read.path) };
+  }
+
+  /** A person writes a page of a wiki of a project, made if it is not there: the project's own wiki, or a code wiki. */
+  writeWikiPage(project: string, wiki: { name: string; type: 'projectWiki' | 'codeWiki' }, path: string, content: string): void {
+    let held = this.wikis.find((each) => each.project === project && each.name.toLowerCase() === wiki.name.toLowerCase());
+    if (!held) {
+      held = { project, name: wiki.name, type: wiki.type, pages: new Map() };
+      this.wikis.push(held);
+    }
+    held.pages.set(repoPath(path), content);
+  }
+
+  /** A person opens a pull request in a repo of a project, and people write threads on it. Returns its ID. */
+  publishPullRequest(project: string, repo: string, pull: FakePublishedPullRequest): number {
+    const id = this.nextPullRequest++;
+    this.pulls.push({
+      id,
+      project,
+      repo,
+      title: pull.title,
+      status: pull.status,
+      isDraft: false,
+      author: pull.author,
+      source: pull.source,
+      target: pull.target ?? 'main',
+      created: new Date(Date.UTC(2026, 11, 6, 9, id)).toISOString(),
+      closed: pull.status === 'active' ? null : new Date(Date.UTC(2026, 11, 6, 9, id + 30)).toISOString(),
+      description: pull.description,
+      reviewers: [],
+      threads: (pull.threads ?? []).map((thread, index) => ({ id: index + 1, status: thread.status, filePath: thread.filePath ? `/${thread.filePath.replace(/^\/+/, '')}` : null, line: thread.line ?? null, comments: thread.comments })),
+    });
+    return id;
+  }
+
+  async searchWiki(search: { text: string; project?: string; top: number }): Promise<WikiSearchAnswer> {
+    this.called('searchWiki', search);
+    const wanted = search.text.toLowerCase();
+    const hits = this.wikis
+      .filter((wiki) => !search.project || wiki.project === search.project)
+      .flatMap((wiki) =>
+        [...wiki.pages]
+          .map(([path, content]) => ({ project: wiki.project, wiki: wiki.name, path, highlights: content.split('\n').filter((line) => line.toLowerCase().includes(wanted)) }))
+          .filter((hit) => hit.highlights.length > 0),
+      );
+    return { total: hits.length, hits: hits.slice(0, search.top), infoCode: 0 };
+  }
+
+  async readWikiPage(at: { project: string; wiki: string | null; path: string }): Promise<DiscoveredWikiPage> {
+    this.called('readWikiPage', at);
+    const inProject = this.wikis.filter((each) => each.project === at.project);
+    const wiki = at.wiki === null ? inProject.find((each) => each.type === 'projectWiki') : inProject.find((each) => each.name.toLowerCase() === at.wiki!.toLowerCase());
+    if (!wiki) {
+      if (at.wiki === null) {
+        return { kind: 'no-wiki', project: at.project, wikis: inProject.map((each) => each.name) };
+      }
+      throw httpError(404, 'Could not find a Wiki with the provided Wiki Id.', 'WikiNotFoundException');
+    }
+    const path = repoPath(at.path);
+    const content = path === '/' ? '' : wiki.pages.get(path);
+    if (content === undefined) {
+      return { kind: 'missing', project: at.project, wiki: wiki.name, path };
+    }
+    const under = (page: string) => page !== path && page.startsWith(path === '/' ? '/' : `${path}/`) && !page.slice(path === '/' ? 1 : path.length + 1).includes('/');
+    return { kind: 'page', project: at.project, wiki: wiki.name, path, content, subPages: [...wiki.pages.keys()].filter(under) };
+  }
+
+  async listPipelineRuns(query: { project: string; pipeline: number | null; branch: string | null; result: string | null; top: number }): Promise<DiscoveredRun[]> {
+    this.called('listPipelineRuns', query);
+    return this.builds
+      .listed()
+      .filter((run) => (query.pipeline === null || run.pipeline.id === query.pipeline) && (query.branch === null || run.branch === query.branch) && (query.result === null || run.result === query.result))
+      .slice(0, query.top);
+  }
+
+  async readPipelineRun(at: { project: string; run: number; steps: number; lines: number }): Promise<DiscoveredRunDetail> {
+    this.called('readPipelineRun', at);
+    const run = this.builds.runOf(at.run);
+    if (!run) {
+      throw httpError(404, `The requested build ${at.run} could not be found.`, 'BuildNotFoundException');
+    }
+    return { ...run, failed: await this.builds.failedSteps(at.project, at.run, { steps: at.steps, lines: at.lines }), refused: [] };
+  }
+
+  async listPullRequests(query: { project: string; repo: string; status: PullRequestStatusFilter; title: string | null; top: number }): Promise<DiscoveredPullRequest[]> {
+    this.called('listPullRequests', query);
+    this.resolve(query.project, query.repo, null);
+    return this.pulls
+      .filter((pull) => pull.project === query.project && pull.repo.toLowerCase() === query.repo.toLowerCase() && (query.status === 'all' || pull.status === query.status) && (query.title === null || titleHasAnyWord(pull.title, query.title)))
+      .reverse()
+      .slice(0, query.top)
+      .map(({ description: _description, reviewers: _reviewers, threads: _threads, ...listed }) => listed);
+  }
+
+  async readPullRequest(at: { project: string; repo: string; id: number }): Promise<DiscoveredPullRequestDetail> {
+    this.called('readPullRequest', at);
+    this.resolve(at.project, at.repo, null);
+    const pull = this.pulls.find((each) => each.id === at.id && each.repo.toLowerCase() === at.repo.toLowerCase());
+    if (!pull) {
+      throw httpError(404, 'TF401180: The requested pull request was not found.', 'GitPullRequestNotFoundException');
+    }
+    return structuredClone(pull);
+  }
+
+  async readWorkItemComments(id: number, top: number): Promise<DiscoveredComments> {
+    this.called('readWorkItemComments', { id, top });
+    const item = this.workItems.wholeItems().find((each) => each.id === id);
+    if (!item) {
+      throw httpError(404, `TF401232: Work item ${id} does not exist, or you do not have permissions to read it.`);
+    }
+    // The factory's own comments end with its marker, as the real gateway posts them.
+    const all = this.workItems.comments.filter((comment) => comment.id === id).map((comment) => ({ author: comment.author ?? 'Sigil Factory', created: '', text: comment.author ? comment.markdown : markFactoryComment(comment.markdown) }));
+    return { id, project: item.project, total: all.length, comments: all.reverse().slice(0, top) };
+  }
+
+  private called(method: keyof DiscoveryGateway, args: unknown): void {
+    this.calls.push({ method, args });
+    if (this.refuse) {
+      throw httpError(this.refuse.status, this.refuse.message);
+    }
+  }
+
+  /** The commit a ref is in a repo, and where a path is read at it; or that it is none, as `AdoDiscovery` finds it. A repo that is not there is refused (404). */
+  private resolve(project: string, name: string, ref: string | null): NoRef | { at(path: string): { read: ReadAt; files: Record<string, string> } } {
+    // A project the organization does not have is refused as such, whatever the ref, as Azure DevOps refuses one named in the address (seen live).
+    if (![...this.repos.values()].some((each) => each.project.toLowerCase() === project.toLowerCase())) {
+      throw httpError(404, `TF200016: The following project does not exist: ${project}. Verify that the name of the project is correct and that the project exists on the specified Azure DevOps Server.`, 'ProjectDoesNotExistWithNameException');
+    }
+    const repo = this.repos.get(`${project}#${name.toLowerCase()}`);
+    if (!repo || this.hidden.has(`${project}#${name}`.toLowerCase())) {
+      throw httpError(404, `TF401019: The Git repository with name or identifier ${name} does not exist or you do not have permissions for the operation you are attempting.`);
+    }
+    for (const lookup of refLookups(ref ?? 'refs/heads/main')) {
+      const commit = lookup.kind === 'commit' ? lookup.commit : (lookup.kind === 'branch' ? repo.heads : repo.tags).get(lookup.name);
+      if (commit && repo.commits.has(commit)) {
+        const resolved: ResolvedRef = { kind: lookup.kind, name: lookup.kind === 'commit' ? commit : lookup.name, commit };
+        return { at: (path) => ({ read: { project, repo: repo.name, path: repoPath(path), ref: resolved }, files: repo.commits.get(commit) ?? {} }) };
+      }
+    }
+    return { kind: 'no-ref', project, repo: repo.name, ref };
+  }
+
+  private repoOf(project: string, name: string): FakeRepo {
+    const key = `${project}#${name.toLowerCase()}`;
+    const found = this.repos.get(key) ?? { project, name, heads: new Map(), tags: new Map(), commits: new Map() };
+    this.repos.set(key, found);
+    return found;
+  }
+}
+
+/** Whether a path is a folder of these files: the root, or a folder some file is under. */
+const isFolderIn = (files: Record<string, string>, path: string) => path === '/' || Object.keys(files).some((file) => file.startsWith(`${path}/`));
+
+/** What is in a folder of these files, one level down, folders first, each by its path from the root. */
+function entriesIn(files: Record<string, string>, path: string): { path: string; folder: boolean }[] {
+  const prefix = path === '/' ? '/' : `${path}/`;
+  const entries = new Map<string, boolean>();
+  for (const file of Object.keys(files).filter((each) => each.startsWith(prefix))) {
+    const [first, ...rest] = file.slice(prefix.length).split('/');
+    entries.set(`${prefix}${first}`, rest.length > 0 || entries.get(`${prefix}${first}`) === true);
+  }
+  return [...entries].map(([entry, folder]) => ({ path: entry, folder })).sort((a, b) => Number(b.folder) - Number(a.folder) || a.path.localeCompare(b.path));
 }

@@ -1,13 +1,20 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { deniedPathRules, holdoutPathRules, protectedPathRules, referenceFolderRules, rulePath, UnusablePathError } from './denied-paths.js';
+import { deniedPathRules, holdoutPathRules, protectedPathRules, readOnlyFolderRules, referenceFolderRules, rulePath, UnusablePathError } from './denied-paths.js';
 
 describe('referenceFolderRules', () => {
   it("denies changing the job's reference folder and everything in it, and leaves reading it alone", () => {
     expect(referenceFolderRules('/var/lib/sigil-factory-work/references/job-1/', 'linux')).toEqual(['Edit(//var/lib/sigil-factory-work/references/job-1)', 'Edit(//var/lib/sigil-factory-work/references/job-1/**)']);
     expect(referenceFolderRules('C:\\ProgramData\\SigilFactory\\work\\references\\job-1', 'win32')).toEqual(['Edit(//c/ProgramData/SigilFactory/work/references/job-1)', 'Edit(//c/ProgramData/SigilFactory/work/references/job-1/**)']);
     expect(() => referenceFolderRules('references/job-1', 'linux')).toThrow(UnusablePathError);
+  });
+});
+
+describe('readOnlyFolderRules', () => {
+  it("denies changing the job's plugins folder and everything in it, leaves reading it alone, and names the folder it cannot name", () => {
+    expect(readOnlyFolderRules('/var/lib/sigil-factory-work/plugins/job-1', 'linux', "The job's plugins folder")).toEqual(['Edit(//var/lib/sigil-factory-work/plugins/job-1)', 'Edit(//var/lib/sigil-factory-work/plugins/job-1/**)']);
+    expect(() => readOnlyFolderRules('plugins/job-1', 'linux', "The job's plugins folder")).toThrow("The job's plugins folder plugins/job-1 is not an absolute path");
   });
 });
 

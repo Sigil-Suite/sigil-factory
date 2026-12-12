@@ -127,6 +127,12 @@ export const CREDENTIAL_NAMES = {
    * always replaced and deleted as a whole.
    */
   azureDevOpsServicePrincipal: 'azure-devops-service-principal',
+  /**
+   * The reader: a second Azure DevOps identity, a personal access token or a service principal,
+   * used only to read what discovery looks for in other repos and work items, never to write
+   * and never given to an agent. Its kind and its parts are sealed together as one value.
+   */
+  azureDevOpsReader: 'azure-devops-reader',
   /** A Claude subscription token. Used in preference to the API key when both are stored. */
   claudeSubscriptionToken: 'claude-subscription-token',
   claudeApiKey: 'claude-api-key',

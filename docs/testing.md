@@ -329,7 +329,8 @@ export SIGIL_FACTORY_MASTER_KEY_FILE="$HOME/.sigil-factory/master.key"
 
 npm run test:live -- --project "Contoso Labs" --repo "Contoso Web"          # shows the plan, does nothing
 npm run test:live -- --project "Contoso Labs" --repo "Contoso Web" --yes    # runs it
-npm run test:live -- --only claude --yes                                  # one part: azure-devops, claude or chat
+npm run test:live -- --only claude --yes                                  # one part: azure-devops, reader, claude or chat
+npm run test:live -- --project "Contoso Labs" --repo "Contoso Web" --only reader --yes   # the stored reader's checks alone
 npm run test:live -- --project "Contoso Labs" --repo "Contoso Web" --ado-credential service-principal --yes
 npm run test:live -- --only chat --slack-dm someone@example.com --yes    # with a Slack direct message to them
 ```
@@ -346,7 +347,10 @@ npm run test:live -- --only chat --slack-dm someone@example.com --yes    # with 
 - It signs in to Azure DevOps with the credential the factory is set to use, unless
   `--ado-credential` names the other, and every check runs as that identity: run it once
   with each to verify both. As the app the vote check is skipped, since a vote stands for a
-  person.
+  person. The discovery checks read as that identity too; the reader's checks (`reader-*`,
+  skipped when no reader credential is stored) read as the stored reader, as the factory signs
+  it in, and compare what it sees with what the suite's identity does. `--only reader` runs
+  them alone; they change nothing.
 - `--slack-dm` names, by their email address in Slack, the person the direct message check
   writes to; the message is deleted at the end. Without it that check is skipped.
 - A check that cannot run here is skipped and says why; one whose prerequisite failed is

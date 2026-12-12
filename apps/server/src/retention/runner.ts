@@ -12,7 +12,7 @@ import { OperationalState } from '../db/operational-state.js';
 import { SettingsRepository } from '../db/settings.js';
 import type { Logger } from '../logger.js';
 import { TERMINAL_JOB_STATUSES } from '../orchestrator/job-statuses.js';
-import { jobHomesDir, jobReferencesDir, jobWorkspacesDir } from '../workspace/workspaces.js';
+import { jobHomesDir, jobPluginsDir, jobReferencesDir, jobWorkspacesDir } from '../workspace/workspaces.js';
 import { appliedDetail, AUDIT_REMOVED_ACTION, cutoffs, heldRepos, noCounts, orphanedWorkspaces, removableThrough, RETENTION_APPLIED_ACTION, slackCutoffs, totalRemoved, validatedRunId } from './policy.js';
 
 export interface RetentionOptions {
@@ -34,7 +34,17 @@ const IDS_PER_QUERY = 500;
 
 /** A job that ended, and did so before `cutoff`. Queued and running jobs never match. */
 const finishedBefore = (cutoff: number) => and(inArray(jobs.status, [...TERMINAL_JOB_STATUSES]), sql`${jobs.finishedAt} is not null`, lt(jobs.finishedAt, cutoff));
-const hasTranscript = sql`exists (select 1 from ${jobEvents} where ${jobEvents.jobId} = ${jobs.id})`;
+/**
+ * The one kind of event a transcript's removal keeps, as part of the job's record: what a plan
+ * job pinned of its plan's sources and could not, and what implement or review was given of them
+ * (story 898). They name repos, paths at commits, work items at revisions and the copies' paths
+ * and sizes, at most 40 sources and 100 lines not copied, a line not pinned cut to 300 characters
+ * (`planSourcesRecord`); never a file's or a work item's text. Implement reads the plan job's, and
+ * review implement's, however long the plan waited for approval; they go with the job.
+ */
+export const KEPT_EVENT_TYPE = 'sources';
+/** A job with a transcript to remove: an event other than the one kind kept. */
+const hasTranscript = sql`exists (select 1 from ${jobEvents} where ${jobEvents.jobId} = ${jobs.id} and ${jobEvents.type} <> ${KEPT_EVENT_TYPE})`;
 const count = sql<number>`count(*)`;
 
 /** Which jobs a retention hold keeps (`held`), and which it does not (`free`); both undefined while no hold is on anywhere. */
@@ -219,12 +229,15 @@ export class RetentionRunner {
     return counts;
   }
 
-  /** Removes a job's transcript rows, a batch at a time. False when the run was stopped before the last of them. */
-  private async removeEvents(jobId: string, halted: () => boolean): Promise<boolean> {
+  /**
+   * Removes a job's transcript rows, a batch at a time: all of them for a job that goes, and all
+   * but the kind kept (`KEPT_EVENT_TYPE`) for a job that stays. False when the run was stopped
+   * before the last of them.
+   */
+  private async removeEvents(jobId: string, halted: () => boolean, jobStays = false): Promise<boolean> {
+    const which = jobStays ? sql`${jobEvents.jobId} = ${jobId} and ${jobEvents.type} <> ${KEPT_EVENT_TYPE}` : sql`${jobEvents.jobId} = ${jobId}`;
     for (;;) {
-      const removed = await this.db.run(
-        sql`delete from ${jobEvents} where ${jobEvents.id} in (select ${jobEvents.id} from ${jobEvents} where ${jobEvents.jobId} = ${jobId} limit ${this.batchSize})`,
-      );
+      const removed = await this.db.run(sql`delete from ${jobEvents} where ${jobEvents.id} in (select ${jobEvents.id} from ${jobEvents} where ${which} limit ${this.batchSize})`);
       if (removed.rowsAffected < this.batchSize) {
         return true;
       }
@@ -305,7 +318,7 @@ export class RetentionRunner {
     }
   }
 
-  /** The transcripts of jobs that finished before the cut-off and no hold keeps. The job stays, and says when its transcript went. */
+  /** The transcripts of jobs that finished before the cut-off and no hold keeps. The job stays, with its `sources` events, and says when its transcript went. */
   private async removeTranscripts(cutoff: number, halted: () => boolean, free: SQL | undefined): Promise<number> {
     let removed = 0;
     while (!halted()) {
@@ -317,7 +330,7 @@ export class RetentionRunner {
         // Marked before the rows go: a run stopped between the two leaves a job that is picked up again, never an unexplained empty transcript.
         // The output of a failed holdout suite goes with the transcript: it is as much a record of the run.
         await this.db.update(jobs).set({ transcriptRemovedAt: this.now(), holdoutOutput: null }).where(eq(jobs.id, id));
-        if (!(await this.removeEvents(id, halted))) {
+        if (!(await this.removeEvents(id, halted, true))) {
           return removed;
         }
         removed += 1;
@@ -402,8 +415,8 @@ export class RetentionRunner {
   }
 
   /**
-   * Folders under `workspaces/`, `homes/` and `references/` whose job finished a while ago:
-   * left by a clean-up that failed, or by a crash. A job's three folders have one name.
+   * Folders under `workspaces/`, `homes/`, `references/` and `plugins/` whose job finished a while
+   * ago: left by a clean-up that failed, or by a crash. A job's four folders have one name.
    */
   private async leftoverWorkspaces(): Promise<string[]> {
     if (!this.options.workDir) {
@@ -418,7 +431,7 @@ export class RetentionRunner {
       }
     };
     const workDir = this.options.workDir;
-    const folders = [...new Set((await Promise.all([jobWorkspacesDir, jobHomesDir, jobReferencesDir].map((dir) => listed(dir(workDir))))).flat())];
+    const folders = [...new Set((await Promise.all([jobWorkspacesDir, jobHomesDir, jobReferencesDir, jobPluginsDir].map((dir) => listed(dir(workDir))))).flat())];
     const known: { id: string; status: string; finishedAt: number | null }[] = [];
     for (let start = 0; start < folders.length; start += IDS_PER_QUERY) {
       known.push(
@@ -437,7 +450,7 @@ export class RetentionRunner {
       try {
         // The folder's entry in its clone's list of worktrees is pruned by git the next time a job uses that clone.
         await fs.rm(path.join(jobWorkspacesDir(this.options.workDir!), folder), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-        for (const dir of [jobHomesDir, jobReferencesDir]) {
+        for (const dir of [jobHomesDir, jobReferencesDir, jobPluginsDir]) {
           await fs.rm(path.join(dir(this.options.workDir!), folder), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         }
         removed += 1;

@@ -91,8 +91,12 @@ function note(given: 'requirement' | 'background' | undefined, notRead: RelatedN
   }
 }
 
-/** One item's part of its section, its fields cut to `room` characters together, and how many characters of text it gave. */
-function itemBody(item: RelatedWorkItem, room: number): { body: string; used: number } {
+/**
+ * One item's part of its section, its fields cut to `room` characters together, and how many
+ * characters of text it gave. The discovery tools give a work item they read the same way
+ * (`get_work_item`), with no link to name: an empty `relation` leaves its line out.
+ */
+export function itemBody(item: Omit<RelatedWorkItem, 'requirement'>, room: number): { body: string; used: number } {
   const texts = item.fields.map((field) => field.text.trim());
   const shown = fairShares(
     texts.map((text) => text.length),
@@ -104,7 +108,7 @@ function itemBody(item: RelatedWorkItem, room: number): { body: string; used: nu
     used: shown.reduce((sum, length) => sum + length, 0),
     body: [
       `### #${item.id} [${item.type}, ${state}] ${item.title}`,
-      `Link: ${item.relation}`,
+      ...(item.relation ? [`Link: ${item.relation}`] : []),
       ...item.attributes.map((attribute) => `${attribute.name}: ${attribute.value}`),
       ...item.fields.map((field, at) => `\n#### ${field.name}\n${shorten(texts[at]!, shown[at]!)}`),
       ...(item.fields.length === 0 ? ['\n(No text.)'] : []),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { AdoClient } from '../ado/client.js';
-import { azureDevOpsChecks, type AzureDevOpsTarget } from './azure-devops.js';
+import { azureDevOpsChecks, readerChecks, type AzureDevOpsTarget } from './azure-devops.js';
 import { planProblems } from './runner.js';
 import { chatChecks, claudeChecks } from './services.js';
 
@@ -65,6 +65,8 @@ const ORDER = [
   'app-token',
   'app-identity',
   'app-comment',
+  'reader-scopes',
+  'reader-permissions',
   'builds',
   'pull-request-abandoned',
   'merge-conflicts',
@@ -74,6 +76,22 @@ const ORDER = [
   'failed-steps',
   'failed-step-command',
   'webhook',
+  'plugins-marketplace',
+  'discovery-repos',
+  'discovery-read',
+  'discovery-tag',
+  'discovery-work-item',
+  'discovery-work-item-revision',
+  'discovery-search-work-items',
+  'discovery-search-code',
+  'discovery-wiki',
+  'discovery-pipeline-runs',
+  'discovery-pull-requests',
+  'discovery-work-item-comments',
+  'reader-read-only',
+  'reader-reads',
+  'reader-memberships',
+  'reader-other-reads',
   'feature-run-file',
   'feature-run-children',
   'feature-run-state-and-owner',
@@ -101,13 +119,21 @@ describe('the Azure DevOps live checks', () => {
     expect(planProblems(checks)).toEqual([]);
   });
 
+  it("run the reader's checks alone, as --only reader does, needing nothing before them", () => {
+    const checks = readerChecks(target('pat', false));
+
+    expect(checks.map((check) => check.id)).toEqual(['reader-read-only', 'reader-reads', 'reader-memberships', 'reader-other-reads']);
+    expect(planProblems(checks)).toEqual([]);
+    expect(checks.filter((check) => check.creates || check.leaves)).toEqual([]);
+  });
+
   it('say whom they sign in as, and what they create', () => {
     const asApp = azureDevOpsChecks(target('service-principal', true));
     const asOwner = azureDevOpsChecks(target('pat', false));
 
     expect(asApp[0]!.title).toBe('The stored service principal signs in, and Azure DevOps says it is the app, not a person');
     expect(asOwner[0]!.title).toBe('The stored token signs in, and Azure DevOps says who it is: a person');
-    expect(asOwner.filter((check) => check.creates).map((check) => check.id)).toEqual(['work-item', 'deleted-work-item', 'bug-fields', 'parent-context', 'related-context', 'work-item-as-of', 'reference-files', 'push', 'pull-request', 'pull-request-vote', 'merge-conflicts', 'merge-restart', 'webhook', 'feature-run-file', 'feature-run-branch', 'feature-run-story-merge', 'feature-run-pull-request']);
+    expect(asOwner.filter((check) => check.creates).map((check) => check.id)).toEqual(['work-item', 'deleted-work-item', 'bug-fields', 'parent-context', 'related-context', 'work-item-as-of', 'reference-files', 'push', 'pull-request', 'pull-request-vote', 'merge-conflicts', 'merge-restart', 'webhook', 'plugins-marketplace', 'discovery-tag', 'feature-run-file', 'feature-run-branch', 'feature-run-story-merge', 'feature-run-pull-request']);
     expect(asOwner.find((check) => check.id === 'push')!.creates).toBe("the branch factory/live-check-run1 in Contoso Web (if the repo's pipeline builds factory/* branches, the push starts a run of it)");
   });
 
@@ -124,6 +150,8 @@ describe('the Azure DevOps live checks', () => {
       'claude-thinking-api-key',
       'claude-denied-paths',
       'claude-sandbox',
+      'claude-plugins',
+      'claude-discovery-tools',
       'chat-slack',
       'chat-teams',
       'chat-slack-app-thread',

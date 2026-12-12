@@ -42,6 +42,7 @@ import {
 } from '@sigil-factory/shared';
 import { BEARER_REFUSED } from '../ado/client.js';
 import { ADO_CREDENTIAL_NAMES } from '../credentials/choices.js';
+import type { ReaderAccess } from '../credentials/reader-access.js';
 import type { AuditRow, JobEventRow, JobRow } from '../db/schema.js';
 import { retentionNotes } from '../retention/policy.js';
 import { agentToldView } from '../records/record.js';
@@ -370,6 +371,22 @@ export function adoTestResult(
     };
   }
   return { outcome: 'failed', message: `Azure DevOps could not be reached${status ? ` (it answered ${status})` : ''}.` };
+}
+
+/**
+ * The outcome of testing the reader credential: a check of its access. One that can write
+ * passes, with the warning: it works, and the factory still uses it. One whose access could
+ * not be told fails, saying why.
+ */
+export function readerTestResult(access: ReaderAccess | null): CredentialTestResult {
+  if (!access) {
+    return { outcome: 'failed', message: 'It is not stored.' };
+  }
+  if (access.state === 'unknown') {
+    return { outcome: 'failed', message: access.message };
+  }
+  const accepted = `Azure DevOps accepted it${access.owner ? ` as ${access.owner}` : ''}.`;
+  return { outcome: 'passed', message: access.state === 'can-write' ? `${accepted} Warning: ${access.message}` : `${accepted} ${access.message}` };
 }
 
 /** The Azure DevOps credential in use as things stand: the chosen one when it is stored and can be read, otherwise null. There is no falling back to the other. */

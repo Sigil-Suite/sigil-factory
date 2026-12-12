@@ -72,6 +72,12 @@ export interface Workspace {
    */
   reference: string;
   /**
+   * An empty folder of the job's own, outside the workspace, for its copies of the plugins its
+   * repo's settings turn on (`plugins/fetcher.ts`): the agent may read it and never change it.
+   * Removed with the workspace.
+   */
+  plugins: string;
+  /**
    * The repo's warm cache the job was given, which the stage runner sets once the workspace is
    * prepared (`JobCaches.forJob`, story 652); null or missing for a job that starts cold.
    */
@@ -247,12 +253,12 @@ export class WorkspaceManager {
       const checkout = branch === null ? ['--detach', workspace, start] : ['-B', branch, workspace, start];
       await this.git(['worktree', 'add', ...checkout], { cwd: clone, ...local });
       const commit = await this.git(['rev-parse', 'HEAD'], { cwd: workspace, ...local });
-      const { home, reference } = jobFolders(this.options.workDir, target.jobId);
-      for (const folder of [home, reference]) {
+      const { home, reference, plugins } = jobFolders(this.options.workDir, target.jobId);
+      for (const folder of [home, reference, plugins]) {
         await fs.rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         await fs.mkdir(folder, { recursive: true });
       }
-      return { path: workspace, commit, baseBranch, defaultBranch, branch, resumed, clone, home, reference };
+      return { path: workspace, commit, baseBranch, defaultBranch, branch, resumed, clone, home, reference, plugins };
     });
   }
 
@@ -556,12 +562,12 @@ export class WorkspaceManager {
     }
   }
 
-  /** Deletes a job's workspace, its home folder and its reference folder. Safe to call when they do not exist. */
+  /** Deletes a job's workspace, its home folder, its reference folder and its plugins folder. Safe to call when they do not exist. */
   async remove(target: WorkspaceTarget): Promise<void> {
     const clone = this.clonePath(target.project, target.repo);
     await this.exclusive(clone, undefined, () => this.discard(clone, this.workspacePath(target.jobId)));
-    const { home, reference } = jobFolders(this.options.workDir, target.jobId);
-    for (const folder of [home, reference]) {
+    const { home, reference, plugins } = jobFolders(this.options.workDir, target.jobId);
+    for (const folder of [home, reference, plugins]) {
       await fs.rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
   }
@@ -739,11 +745,15 @@ export const jobHomesDir = (workDir: string) => path.join(workDir, WORK_FOLDERS.
 /** The folder under the work folder that holds each job's reference folder, named after the job. */
 export const jobReferencesDir = (workDir: string) => path.join(workDir, WORK_FOLDERS.references);
 
-/** A job's own folders under the work folder: its workspace, its home folder and its reference folder. */
+/** The folder under the work folder that holds each job's plugins folder, named after the job. */
+export const jobPluginsDir = (workDir: string) => path.join(workDir, WORK_FOLDERS.plugins);
+
+/** A job's own folders under the work folder: its workspace, its home folder, its reference folder and its plugins folder. */
 export const jobFolders = (workDir: string, jobId: string) => ({
   workspace: path.join(jobWorkspacesDir(workDir), safeName(jobId)),
   home: path.join(jobHomesDir(workDir), safeName(jobId)),
   reference: path.join(jobReferencesDir(workDir), safeName(jobId)),
+  plugins: path.join(jobPluginsDir(workDir), safeName(jobId)),
 });
 
 /** The clone URL of a repo in Azure DevOps. */

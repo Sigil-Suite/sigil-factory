@@ -1,6 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import type { JobWaitingFor } from '../db/schema.js';
+import { documentsWritten, sourceCheckNote } from '../discovery/source-check.js';
 import type { StageOutcome } from '../orchestrator/ports.js';
 import { AUTOMATIC_REVIEW_HEADING } from './definitions.js';
 import { findingComment, parseReview, type Finding } from './findings.js';
@@ -62,7 +63,7 @@ export async function checkOutForReview(
   run: StageRun,
   workspace: Pick<Workspace, 'commit'>,
   gathered: Pick<Gathered, 'reviewedBefore'>,
-): Promise<CheckedOut & { watched: WatchedHit[]; dependencies: DependencyReport; reviewScope: ReviewScope }> {
+): Promise<CheckedOut & { watched: WatchedHit[]; dependencies: DependencyReport; documents: string[]; reviewScope: ReviewScope }> {
   const scope = await scopeOfReview(deps, run, workspace.commit, gathered.reviewedBefore);
   return { ...(await changeUnderReview(deps, run)), reviewScope: scope };
 }
@@ -89,20 +90,21 @@ async function scopeOfReview(deps: FactoryStageRunnerDependencies, { target, con
   return scope;
 }
 
-async function changeUnderReview(deps: FactoryStageRunnerDependencies, { target, settings, pullRequest, log }: StageRun): Promise<{ watched: WatchedHit[]; dependencies: DependencyReport }> {
+async function changeUnderReview(deps: FactoryStageRunnerDependencies, { target, settings, pullRequest, log }: StageRun): Promise<{ watched: WatchedHit[]; dependencies: DependencyReport; documents: string[] }> {
   try {
     const base = await deps.workspaces.mergeBase(target, pullRequest!.targetBranch);
-    const { watched, dependencies } = await checkChange(deps.workspaces, target, base, { protectedPaths: [], watchedPaths: settings.values.watchedPaths, dependencyFiles: settings.values.dependencyFiles });
+    const { changes, watched, dependencies } = await checkChange(deps.workspaces, target, base, { protectedPaths: [], watchedPaths: settings.values.watchedPaths, dependencyFiles: settings.values.dependencyFiles });
     if (watched.length > 0) {
       log.info({ files: watched.map((hit) => hit.path) }, 'the change under review touches watched paths; the review is told');
     }
     if (hasDependencyChanges(dependencies)) {
       log.info({ files: [...dependencies.files, ...dependencies.unread].map((file) => file.path) }, "the change under review touches the repo's dependencies; the review is told");
     }
-    return { watched, dependencies };
+    // The documents it writes decide whether the review checks them against the plan's sources (story 899).
+    return { watched, dependencies, documents: documentsWritten(changes) };
   } catch (error) {
     log.warn({ err: error }, 'could not list the files the pull request changes; the review runs without the watched files and the dependencies');
-    return { watched: [], dependencies: NO_DEPENDENCY_CHANGES };
+    return { watched: [], dependencies: NO_DEPENDENCY_CHANGES, documents: [] };
   }
 }
 
@@ -188,7 +190,7 @@ export async function pipelineAfterReview(deps: FactoryStageRunnerDependencies, 
  * finding of the factory's own, and says on the work item what reached it and what the pipeline
  * said. A job cancelled while it waits posts nothing.
  */
-export async function finishReview(deps: FactoryStageRunnerDependencies, run: StageRun, { workspace, gathered, checkedOut, written, footer, credit, ran }: Answered): Promise<StageOutcome> {
+export async function finishReview(deps: FactoryStageRunnerDependencies, run: StageRun, { workspace, gathered, checkedOut, written, footer, credit, ran, sourceCheck }: Answered): Promise<StageOutcome> {
   const pullRequest = run.pullRequest!;
   const location = { project: run.job.project, repo: run.job.repo, pullRequestId: pullRequest.id };
   const pipeline = await pipelineAfterReview(deps, run, workspace.commit, gathered.reviewStartedAt);
@@ -218,7 +220,8 @@ export async function finishReview(deps: FactoryStageRunnerDependencies, run: St
   const posted = await postReview(deps, run, pullRequest, criteria ? criteria.rest : written, credit, own, gathered.earlierFindings);
   // Which kind of check ran (bug 739): after a round, a check of the changes since the last review; said wherever the review's summary goes.
   const scopeNote = reviewScopeNote(checkedOut.reviewScope ?? FULL_REVIEW);
-  const summary = [scopeNote, posted.summary].filter(Boolean).join('\n\n');
+  // Whether the documents the change writes were checked against the plan's sources, and on which (story 899): said after the review's own summary.
+  const summary = [scopeNote, posted.summary, sourceCheckNote(sourceCheck ?? null)].filter(Boolean).join('\n\n');
   if (run.context.featureRun?.role === 'pull-request') {
     // The review of a whole Feature: its summary goes on the Feature's pull request as well as on the Feature, closed, so that no address job takes it for a comment to answer.
     await deps.pullRequests

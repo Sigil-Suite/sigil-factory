@@ -7,6 +7,11 @@ import { refusedHostsNote, sandboxPlan, sandboxRuns, type ServiceFolders } from 
 import { jobPlaces } from '../agent/environment.js';
 import type { JobSettings } from '../db/job-settings.js';
 import type { JobRow } from '../db/schema.js';
+import { offersDiscovery, withDiscovery } from '../discovery/rules.js';
+import { sourceCheck, withSourceCheck, type SourceCheck } from '../discovery/source-check.js';
+import type { PlanSources } from '../discovery/source-fetch.js';
+import { beyondSourcesNote, capSkipped, defuseSources, parseSources, pinnedFromPlan, planSourcesRecord, recordedOnly, sourcesSectionOf, readsBeyond, sourceLine, sourcesSection, type DiscoveryCall, type GivenSourcesRecord, type PinnedSource, type PlanSourcesRecord, type SourcesManifest } from '../discovery/sources.js';
+import type { DiscoveryTools } from '../discovery/tools.js';
 import { messageOf } from '../errors.js';
 import type { Logger } from '../logger.js';
 import { blockedFeatureBranchMessage, featureBranchNote, missingFeatureBranchMessage, type FeatureBranches } from '../orchestrator/feature-branch.js';
@@ -32,6 +37,8 @@ import type {
 } from '../orchestrator/ports.js';
 import { childKind } from '../orchestrator/feature-runs.js';
 import { markStarted } from '../orchestrator/work-item-states.js';
+import type { JobPlugins, PluginFetcher } from '../plugins/fetcher.js';
+import { pluginsLogLine, pluginsWarn, type PluginsRecord } from '../plugins/record.js';
 import type { HoldoutFiles } from '../workspace/holdout-files.js';
 import { BranchInTheWayError, cacheBranches, featurePullRequestBranch, MissingTargetBranchError, worksFromTargetBranch } from '../workspace/target-branch.js';
 import type { Workspace, WorkspaceManager } from '../workspace/workspaces.js';
@@ -61,13 +68,14 @@ import { withRefineChanged } from '../orchestrator/feature-auto.js';
 import { featurePlanTypeMissingError, readBuildOrder } from '../orchestrator/feature-plan.js';
 import { addUsage, buildOrderCorrection, buildOrderFailedError, buildOrderInput } from './feature-planning.js';
 import { withFactorySection } from './prompt-sections.js';
-import { loadFeaturePlan, loadFeatureRefine, loadFeatureReview, loadFeatureStory, loadFeatureStoryStep, loadFixConflicts, loadStoryPlanCheck, loadIndependentTest, loadSafetyImpact, loadStagePrompt, loadWarmCache, renderTask, type StagePrompt } from './prompts.js';
+import { loadFeaturePlan, loadFeatureRefine, loadFeatureReview, loadFeatureStory, loadFeatureStoryStep, loadDiscovery, loadFixConflicts, loadSourceCheck, loadStoryPlanCheck, loadIndependentTest, loadSafetyImpact, loadStagePrompt, loadWarmCache, renderTask, type StagePrompt } from './prompts.js';
 import { postBar, withReviewBar } from './review.js';
 import { NO_RESULT_ERROR } from './publish.js';
 import { commandSandboxOutcome, runCommands } from './publishing.js';
 import { checkoutError, missingPullRequestError, modelNotExactRefusal, noSandboxError, notFactoryPullRequestError, setupFailedError, verificationRequiredRefusal } from './refusals.js';
 import { hasSafetyImpactSection, SAFETY_IMPACT_MISSING, safetyImpactMissingError, withSafetyImpact } from './safety-impact.js';
 import type { ReferenceFetcher } from './reference-fetch.js';
+import type { ReferenceManifest } from './reference-files.js';
 import { planCheckRefusal } from './story-build.js';
 import { taskMessage } from './task.js';
 import { describeFailure, type CommandRunner } from './verify.js';
@@ -83,6 +91,14 @@ export interface FactoryStageRunnerDependencies {
    * job's reference folder before the agent starts (`reference-fetch.ts`). Without it, none are.
    */
   references?: ReferenceFetcher;
+  /**
+   * Gives the job the plugins its repo's `.claude/settings.json` turns on, once its checkout is
+   * there, copied into its plugins folder for the agent to load (`plugins/fetcher.ts`, story 848).
+   * Without it, no job is given any.
+   */
+  plugins?: Pick<PluginFetcher, 'forJob'>;
+  /** Told what the job was given of its repo's plugins, and what not and why, kept with the job's record. Its failure is logged and ignored. */
+  recordPlugins?: (job: JobRow, record: PluginsRecord) => Promise<void> | void;
   workspaces: Pick<WorkspaceManager, 'prepare' | 'ensureBranch' | 'remove' | 'commitAll' | 'push' | 'changedFiles' | 'fileAt' | 'mergeBase' | 'holdsCommit' | 'mergeTarget' | 'stageAll' | 'unmergedPaths' | 'unstagedChanges' | 'workingText'>;
   /** A stage opens, reads and comments on pull requests. It publishes and completes none: that is the Feature run's, once a story clears the bar. */
   pullRequests: Omit<PullRequestGateway, 'complete' | 'publish' | 'updateDescription'>;
@@ -131,6 +147,43 @@ export interface FactoryStageRunnerDependencies {
    * stage prompts (`loadWarmCache`).
    */
   warmCache?: (stage: Stage) => string | null;
+  /**
+   * The discovery tools (`discovery/tools.ts`, story 897): read-only searches and reads of other
+   * repos and work items, made by the factory as the reader identity. Plan, implement and review
+   * are given them when the job's setting turns discovery on (`offersDiscovery`) and a reader
+   * credential is stored, which `forJob` answers null without. Without it, no job is given them.
+   */
+  discovery?: Pick<DiscoveryTools, 'forJob'>;
+  /**
+   * Where the factory's instructions for the discovery tools come from, given to a job that has
+   * them; null for a stage that has none. Defaults to the file beside the stage prompts (`loadDiscovery`).
+   */
+  discoveryPrompt?: (stage: Stage) => string | null;
+  /**
+   * Where a review's instructions for checking the documents its change writes against the plan's
+   * sources come from, given when that check runs (story 899). Defaults to the file beside the
+   * stage prompts (`loadSourceCheck`).
+   */
+  sourceCheckPrompt?: () => string;
+  /**
+   * The plan's sources (`discovery/source-fetch.ts`, story 898), read as the reader identity: a
+   * plan job given the discovery tools pins the sources its `sources` block names, and implement
+   * and review, while the setting is on, are given copies of the pinned sources in their reference
+   * folder. Without it, a plan is written as its agent wrote it, and no job is given any.
+   */
+  sources?: Pick<PlanSources, 'pin' | 'fetch'>;
+  /** Told what a job pinned or was given of the plan's sources, kept with the job's record (its `sources` event). Its failure is logged and ignored. */
+  recordSources?: (job: JobRow, record: PlanSourcesRecord | GivenSourcesRecord) => Promise<void> | void;
+  /** For a review: the sources the work item's last implement job was given, so that the review reads the same pinned copy; null for none, and `unrecorded` when the factory has no record of what that job was given. */
+  pinnedSources?: (job: JobRow) => Promise<PinnedSource[] | 'unrecorded' | null> | PinnedSource[] | 'unrecorded' | null;
+  /**
+   * For implement: the lines recorded as pinned by the plan job that wrote the plan implement builds
+   * from, `plan` (`sourcesOfLastPlan`), which the approved plan's block is held to; null for no
+   * record, and then implement is given none of them.
+   */
+  plannedSources?: (job: JobRow, plan: { id: number; rev: number }) => Promise<string[] | null> | string[] | null;
+  /** The job's calls of the discovery tools, as its `discovery` events record them: what implement read beyond the plan's sources is named on its pull request. */
+  discoveryCalls?: (job: JobRow) => Promise<DiscoveryCall[]> | DiscoveryCall[];
   /**
    * The factory's records of the jobs on the job's work item in its repo, oldest first: each
    * one's stage, status, model, pull request, and whether a push by it is on record. A review
@@ -323,6 +376,8 @@ export class FactoryStageRunner implements StageRunner {
   private readonly independentTest: (stage: Stage) => string | null;
   private readonly fixConflicts: (stage: Stage) => string | null;
   private readonly warmCache: (stage: Stage) => string | null;
+  private readonly discoveryPrompt: (stage: Stage) => string | null;
+  private readonly sourceCheckPrompt: () => string;
   private readonly kinds: Record<StageKind, KindHandler>;
 
   constructor(private readonly deps: FactoryStageRunnerDependencies) {
@@ -331,6 +386,8 @@ export class FactoryStageRunner implements StageRunner {
     this.independentTest = deps.independentTest ?? ((stage) => loadIndependentTest(stage));
     this.fixConflicts = deps.fixConflicts ?? ((stage) => loadFixConflicts(stage));
     this.warmCache = deps.warmCache ?? ((stage) => loadWarmCache(stage));
+    this.discoveryPrompt = deps.discoveryPrompt ?? ((stage) => loadDiscovery(stage));
+    this.sourceCheckPrompt = deps.sourceCheckPrompt ?? (() => loadSourceCheck());
     this.kinds = kindHandlers(deps);
   }
 
@@ -381,12 +438,24 @@ export class FactoryStageRunner implements StageRunner {
     const safetyText = settings.values.safetyCritical ? this.safetyImpact(stage) : null;
     const independent = settings.values.independentChecking;
     const independentText = independent ? this.independentTest(stage) : null;
-    const promptWith = (conflicts: boolean, warm: boolean) =>
+    // Plan, implement and review are given the discovery tools while the setting is on and a reader credential is stored, and are told of them last.
+    const discovery = offersDiscovery(stage, settings.values.discovery) && this.deps.discovery ? await this.deps.discovery.forJob({ jobId: job.id, project: job.project, logLines: settings.values.discoveryLogLines }, signal) : null;
+    const discoveryText = discovery ? this.discoveryPrompt(stage) : null;
+    // A review whose change writes documents is told, after the tools, to check them against the plan's sources when it was given copies of them (story 899).
+    const promptWith = (conflicts: boolean, warm: boolean, check: SourceCheck | null = null) =>
       withGuidance(
-        withWarmCache(
-          withFixConflicts(withIndependentTest(withSafetyImpact(basePrompt, settings.values.safetyCritical, safetyText), independent, independentText), conflicts, conflicts ? this.fixConflicts(stage) : null),
-          warm,
-          warm ? this.warmCache(stage) : null,
+        withSourceCheck(
+          withDiscovery(
+            withWarmCache(
+              withFixConflicts(withIndependentTest(withSafetyImpact(basePrompt, settings.values.safetyCritical, safetyText), independent, independentText), conflicts, conflicts ? this.fixConflicts(stage) : null),
+              warm,
+              warm ? this.warmCache(stage) : null,
+            ),
+            discovery !== null,
+            discoveryText,
+          ),
+          check,
+          check?.ran ? this.sourceCheckPrompt() : null,
         ),
         settings.guidance,
       );
@@ -561,6 +630,12 @@ export class FactoryStageRunner implements StageRunner {
       if (feature && worksFromTargetBranch(workspace.baseBranch, workspace.defaultBranch)) {
         started.targetNote = await this.recordTarget(job, { branch: workspace.baseBranch, defaultBranch: workspace.defaultBranch, featureId: feature.featureId, ...(created ? { created: true as const } : {}) }, log);
       }
+      // A fix merges the target branch in before the cache is chosen: the merge can change a key file, such as the lock file, and the
+      // cache is matched to the tree the job builds, not to the branch before the merge (bug 838).
+      const merged = await handler.merge(run, workspace, gathered);
+      if (isOutcome(merged)) {
+        return merged;
+      }
       const given = await this.giveCache(job, workItem, settings, workspace, rules.changesCode, log);
       workspace = { ...workspace, cache: given.cache };
       if (given.coldNote) {
@@ -573,7 +648,7 @@ export class FactoryStageRunner implements StageRunner {
         provenance.promptVersion = prompt.version;
       }
 
-      const checkedOut = await handler.checkedOut(run, workspace, gathered);
+      const checkedOut = await handler.checkedOut(run, workspace, gathered, merged);
       if (isOutcome(checkedOut)) {
         return checkedOut;
       }
@@ -602,8 +677,20 @@ export class FactoryStageRunner implements StageRunner {
         this.deps.references && context.references && context.references.length > 0
           ? await this.deps.references.fetch({ project: job.project, jobId: job.id, links: context.references, folder: workspace.reference, signal, log })
           : null;
+      // The plan's sources, pinned when it was written, copied for implement and review beside the reference files and within their limits.
+      const sourcesGiven = await this.giveSources(job, settings, plan, workspace.reference, references, signal, log);
+      // A review with the tools and sources from the plan, whose change writes documents, checks them against the sources, and its summary says so, or that
+      // none could be copied; any other review, one with no reader credential among them, is as it was.
+      const checked = stage === 'review' ? sourceCheck(discovery !== null, checkedOut.documents ?? [], sourcesGiven) : null;
+      if (checked?.ran) {
+        prompt = promptWith(conflicted, warm, checked);
+        provenance.promptVersion = prompt.version;
+        log.info({ sources: checked.checked.length, notCopied: checked.uncopied.length }, "the change writes documents; the review checks them against the plan's sources");
+      }
+      // The plugins the repo's settings turn on, fetched by the factory; one that cannot be is a warning on the job, which runs without it.
+      const plugins = await this.givePlugins(job, workspace, signal, log);
       const task = taskMessage({
-        base: renderTask(stage, context, name, references),
+        base: renderTask(stage, context, name, references, sourcesGiven && sourcesSection(sourcesGiven.manifest, workspace.reference)),
         kind,
         branch: run.branch,
         resumed: workspace.resumed,
@@ -637,6 +724,8 @@ export class FactoryStageRunner implements StageRunner {
           maxTurns: turnLimitOf(settings.values, stage),
           environment: { lines: settings.jobEnvironment, places: jobPlaces(workspace) },
           cacheReads: workspace.cache?.reads ?? [],
+          ...(plugins.length > 0 ? { plugins: { folder: workspace.plugins, paths: plugins } } : {}),
+          ...(discovery ? { discovery } : {}),
         };
       let result = await this.deps.agent.run(request, signal);
       let usage = result.usage;
@@ -678,6 +767,17 @@ export class FactoryStageRunner implements StageRunner {
         // Under factory:auto, the Plan says what refine changed of the stories with nobody looking; its parser does not read the section.
         written = withRefineChanged(written, part.refineChanged);
       }
+      // A plan that used the discovery tools ends with its sources: each is pinned, and the plan is written with them as pinned.
+      // Any other `sources` block, and every one of a plan without the tools, is defused: implement reads only the factory's own.
+      // The section with the pinned sources is added by the handler, as the last thing done to the plan's text.
+      let planSources: string | null = null;
+      let pinnedRecord: PlanSourcesRecord | null = null;
+      if (stage === 'plan') {
+        const pinnedPlan = discovery && this.deps.sources ? await this.pinSources(job, written, signal, log) : { text: defuseSources(written), section: null, record: null };
+        written = pinnedPlan.text;
+        planSources = pinnedPlan.section;
+        pinnedRecord = pinnedPlan.record;
+      }
       // An answer that was asked for a Safety impact section and has none fails before anything of it is posted.
       if (safetyText && !hasSafetyImpactSection(written)) {
         log.warn('the answer has no Safety impact section and the repo is safety-critical; nothing is posted');
@@ -686,7 +786,12 @@ export class FactoryStageRunner implements StageRunner {
       const footer = stageFooter(stage, prompt.version, workspace.commit, name);
       // The comment names the model that wrote or checked the change: the one the agent said it ran on, or the one it was asked for.
       const credit = modelsLine(stage, result.model ?? stageModel, authors);
-      const outcome = await handler.finish(run, { workspace, gathered, checkedOut, written, footer, credit, ran });
+      // What implement read with the discovery tools beyond the plan's sources is named on its pull request.
+      const sourcesNote = discovery && stage === 'implement' ? await this.beyondSources(job, sourcesGiven?.pinned ?? [], log) : '';
+      const outcome = await handler.finish(run, { workspace, gathered, checkedOut, written, footer, credit, ran, ...(sourcesNote ? { sourcesNote } : {}), ...(planSources ? { planSources } : {}), ...(checked ? { sourceCheck: checked } : {}) });
+      if (pinnedRecord) {
+        await this.recordPlanSources(job, pinnedRecord, outcome, log);
+      }
       return refused ? withNote(outcome, refused) : outcome;
     } finally {
       if (workspace) {
@@ -710,7 +815,8 @@ export class FactoryStageRunner implements StageRunner {
    * A stage that changes code is given the warm-up's build output too (story 653). Such a stage on a
    * work item that allows new dependencies is given neither, and starts cold (story 667): no cache is looked
    * for or held, and the note its comment ends with comes back with it. So does the note of a job
-   * whose branch's key files match no cache the repo has (bug 701).
+   * whose branch's key files match no cache the repo has (bug 701). It is called once a fix has
+   * merged the target branch in, so the key files are those of the tree the job builds (bug 838).
    */
   private async giveCache(job: JobRow, workItem: WorkItemSnapshot, settings: JobSettings, workspace: Workspace, changesCode: boolean, log: Logger): Promise<{ cache: JobCache | null; coldNote?: string }> {
     if (!this.deps.jobCaches) {
@@ -744,6 +850,170 @@ export class FactoryStageRunner implements StageRunner {
     }
     // A job whose branch's key files match no cache says so in its comment too (bug 701).
     return given.record.keyFiles ? { cache: null, coldNote: keyFilesColdNote(given.record.keyFiles) } : { cache: given.cache };
+  }
+
+  /**
+   * The folders of the plugins the job's repo turns on, as the factory copied them for it, with
+   * what it was given and what not recorded with the job and logged: as a warning when a declared
+   * plugin could not be given, as the job then runs without it. Nothing for a repo that declares
+   * none. A failure the fetcher did not account for is recorded the same way, and the job runs
+   * with no plugins.
+   */
+  private async givePlugins(job: JobRow, workspace: Workspace, signal: AbortSignal, log: Logger): Promise<string[]> {
+    if (!this.deps.plugins) {
+      return [];
+    }
+    let given: JobPlugins;
+    try {
+      given = await this.deps.plugins.forJob({ workspace: workspace.path, folder: workspace.plugins, signal });
+    } catch (error) {
+      given = { record: { loaded: [], notLoaded: [], problem: `the plugins could not be given: ${messageOf(error)}` }, paths: [] };
+    }
+    const record = given.record;
+    if (record === null) {
+      return [];
+    }
+    if (pluginsWarn(record)) {
+      log.warn({ plugins: record }, pluginsLogLine(record));
+    } else {
+      log.info({ plugins: record }, pluginsLogLine(record));
+    }
+    await Promise.resolve()
+      .then(() => this.deps.recordPlugins?.(job, record))
+      .catch((error: unknown) => log.warn({ err: error }, "could not record the job's plugins with it"));
+    return record.problem === undefined ? given.paths : [];
+  }
+
+  /**
+   * Pins the sources a plan's `sources` block names (`PlanSources.pin`) and gives back the plan
+   * without the block, defused, and the factory's Sources section with them as pinned, and those
+   * that could not be, with why. The handler adds the section last, after anything else it does to
+   * the plan's text (`withSourcesSection`): that is what is written into the plan's work item, so
+   * that approving it approves them. The record of what was pinned is given back to be kept with
+   * the job once the plan is written, naming the plan's work item and the revision written
+   * (`recordPlanSources`). A plan with no block has no section, and a record that pins nothing, so
+   * that implement does not take the sources of an earlier plan job that wrote the same Plan
+   * (`sourcesOfLastPlan`); a failure to pin is said of every line, and the plan is written.
+   */
+  private async pinSources(job: JobRow, written: string, signal: AbortSignal, log: Logger): Promise<{ text: string; section: string | null; record: PlanSourcesRecord | null }> {
+    const read = parseSources(written);
+    if (!this.deps.sources) {
+      return { text: defuseSources(written), section: null, record: null };
+    }
+    // A plan that names no sources is recorded too, as pinning none: the newest plan job that wrote a Plan is the one implement holds it to.
+    if (!read.found) {
+      return { text: defuseSources(written), section: null, record: planSourcesRecord([], []) };
+    }
+    let pinned: Awaited<ReturnType<PlanSources['pin']>>;
+    try {
+      pinned = await this.deps.sources.pin(job.project, read.requests, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      log.warn({ err: error }, "could not pin the plan's sources; the plan is written with none pinned");
+      pinned = { pinned: [], unpinned: read.requests.map(({ line }) => ({ line, why: `it could not be pinned: ${messageOf(error).slice(0, 200)}` })) };
+    }
+    const notPinned = [...read.problems, ...pinned.unpinned];
+    const record = planSourcesRecord(pinned.pinned, notPinned);
+    if (notPinned.length > 0) {
+      log.warn({ sources: record }, "some of the plan's sources could not be pinned; the plan says which");
+    } else {
+      log.info({ sources: record }, "the plan's sources are pinned");
+    }
+    return { text: defuseSources(read.text), section: sourcesSectionOf(pinned.pinned, notPinned), record };
+  }
+
+  /**
+   * Keeps with the plan job what it pinned, once its plan is written: with the plan's work item
+   * and the revision written, when it was written into one, which is what implement finds the
+   * record by (`sourcesOfLastPlan`). Its failure is logged.
+   */
+  private async recordPlanSources(job: JobRow, record: PlanSourcesRecord, outcome: StageOutcome, log: Logger): Promise<void> {
+    const plan = outcome.status === 'succeeded' && outcome.plan ? { id: outcome.plan.id, rev: outcome.plan.rev } : null;
+    await Promise.resolve()
+      .then(() => this.deps.recordSources?.(job, plan ? { ...record, plan } : record))
+      .catch((error: unknown) => log.warn({ err: error }, "could not record the plan's sources with the job"));
+  }
+
+  /**
+   * The plan's sources a job is given, copied into its reference folder: for implement, those of
+   * the plan as approved; for review, those its work item's last implement job was given. Only
+   * while the setting gives the stage the discovery tools. Null for a job that has none; a copy
+   * that cannot be made is listed in its task, never fatal. Kept with the job's record.
+   */
+  private async giveSources(
+    job: JobRow,
+    settings: JobSettings,
+    plan: PlanRun | null,
+    folder: string,
+    references: ReferenceManifest | null,
+    signal: AbortSignal,
+    log: Logger,
+  ): Promise<{ pinned: PinnedSource[]; manifest: SourcesManifest } | null> {
+    const stage = job.stage;
+    if (!this.deps.sources || !(stage === 'implement' || stage === 'review') || !offersDiscovery(stage, settings.values.discovery)) {
+      return null;
+    }
+    let pinned: PinnedSource[];
+    let notPinned: SourcesManifest['skipped'] = [];
+    if (stage === 'implement') {
+      const built = plan?.built ?? null;
+      const fromPlan = built ? pinnedFromPlan(built.text, job.project) : { pinned: [], unpinned: [] };
+      // The factory's record of what the plan job that wrote the plan pinned is the authority: the plan's text can name no source beyond it.
+      let recorded: string[] | null = null;
+      if (built && fromPlan.pinned.length > 0) {
+        try {
+          recorded = (await this.deps.plannedSources?.(job, { id: built.id, rev: built.rev })) ?? null;
+        } catch (error) {
+          log.warn({ err: error }, "could not read what the plan job pinned; implement is given none of the plan's sources");
+        }
+      }
+      const held = recordedOnly(fromPlan.pinned, recorded, job.project);
+      pinned = held.pinned;
+      notPinned = [...fromPlan.unpinned.map((each) => ({ source: each.line, reason: 'not-pinned' as const, detail: each.why })), ...held.skipped];
+    } else {
+      try {
+        const given = (await this.deps.pinnedSources?.(job)) ?? [];
+        // No record of what implement was given, though its task shows it was given some: the review is told, not left to think there were none.
+        pinned = given === 'unrecorded' ? [] : given;
+        notPinned = given === 'unrecorded' ? [{ source: 'the copies of the plan’s sources implement was given', reason: 'unrecorded' }] : [];
+      } catch (error) {
+        log.warn({ err: error }, 'could not read the sources implement was given; the review runs without them');
+        pinned = [];
+      }
+    }
+    if (pinned.length === 0 && notPinned.length === 0) {
+      return null;
+    }
+    const tally = { files: references?.files.length ?? 0, bytes: (references?.files ?? []).reduce((sum, file) => sum + file.size, 0) };
+    let fetched: SourcesManifest;
+    try {
+      fetched = pinned.length > 0 ? await this.deps.sources.fetch({ project: job.project, sources: pinned, folder, tally, signal, log }) : { files: [], skipped: [] };
+    } catch (error) {
+      signal.throwIfAborted();
+      log.warn({ err: error }, "could not copy the plan's sources; the job runs without them");
+      fetched = { files: [], skipped: pinned.map((source) => ({ source: sourceLine(source), reason: 'failed' as const, detail: messageOf(error).slice(0, 200) })) };
+    }
+    const manifest: SourcesManifest = { files: fetched.files, skipped: capSkipped([...notPinned, ...fetched.skipped]) };
+    const record: GivenSourcesRecord = { stage, pinned: pinned.map(sourceLine), ...manifest };
+    if (manifest.skipped.length > 0) {
+      log.warn({ files: manifest.files.length, skipped: manifest.skipped }, "some of the plan's sources could not be copied for the job; its task says which");
+    } else {
+      log.info({ files: manifest.files.length }, "the plan's sources are copied for the job");
+    }
+    await Promise.resolve()
+      .then(() => this.deps.recordSources?.(job, record))
+      .catch((error: unknown) => log.warn({ err: error }, "could not record the job's sources with it"));
+    return { pinned, manifest };
+  }
+
+  /** What the job read with the discovery tools beyond its sources, as the pull request says it; nothing when its calls cannot be read, which is logged. */
+  private async beyondSources(job: JobRow, pinned: PinnedSource[], log: Logger): Promise<string> {
+    try {
+      return beyondSourcesNote(readsBeyond((await this.deps.discoveryCalls?.(job)) ?? [], pinned, job.project), pinned.length > 0);
+    } catch (error) {
+      log.warn({ err: error }, "could not read the job's discovery calls; the pull request does not say what it read beyond the plan's sources");
+      return '';
+    }
   }
 
   /**

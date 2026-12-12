@@ -1,13 +1,14 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { CREDENTIAL_NAMES, type CredentialsView, type CredentialTestResult, type CredentialView } from '@sigil-factory/shared';
+import { CREDENTIAL_NAMES, type CredentialsView, type CredentialTestResult, type CredentialView, type ReaderAccessView, type ServicePrincipalView } from '@sigil-factory/shared';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { credentialLabel, expiry, when } from '../format.js';
 import { Pill, useAction, type Tone } from '../ui.js';
 
 /**
  * The card of each credential on the Credentials screen: a secret value (a token or a key),
- * or the service principal. Both are the one shell, CredentialShell, with what differs given.
+ * the service principal, or the reader. All are the one shell, CredentialShell, with what
+ * differs given.
  */
 
 /**
@@ -223,13 +224,7 @@ function CredentialShell({
  */
 export function ServicePrincipalCard({ credential, view, onChange }: { credential: CredentialView; view: CredentialsView; onChange: (view: CredentialsView) => void }) {
   const principal = view.servicePrincipal;
-  const [tenantId, setTenantId] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [method, setMethod] = useState<'secret' | 'certificate'>('secret');
-  const [secret, setSecret] = useState('');
-  const [secretExpiresOn, setSecretExpiresOn] = useState('');
-  const [certificate, setCertificate] = useState('');
-  const pemHelp = useId();
+  const form = useServicePrincipalForm('service-principal-method');
   const inUse = view.azureDevOpsInUse === SERVICE_PRINCIPAL;
 
   return (
@@ -244,83 +239,12 @@ export function ServicePrincipalCard({ credential, view, onChange }: { credentia
         credential.stored &&
         principal && (
           <dl className="kv">
-            <dt>Tenant ID</dt>
-            <dd className="mono">{principal.tenantId}</dd>
-            <dt>Client ID</dt>
-            <dd className="mono">{principal.clientId}</dd>
-            <dt>Proves itself with</dt>
-            <dd>{principal.method === 'secret' ? `A client secret${credential.hint ? ` ending in …${credential.hint}` : ''}` : 'A certificate'}</dd>
-            {principal.method === 'certificate' && (
-              <>
-                <dt>Thumbprint</dt>
-                <dd className="mono">{principal.thumbprint}</dd>
-                <dt>Subject</dt>
-                <dd>{principal.subject}</dd>
-              </>
-            )}
-            <dt>Last changed</dt>
-            <dd>{when(credential.updatedAt)}</dd>
-            <dt>{principal.method === 'certificate' ? 'Certificate expires' : 'Client secret expires'}</dt>
-            <dd>{expiryText(credential.expiresAt)}</dd>
+            <PrincipalRows principal={principal} credential={credential} />
           </dl>
         )
       }
-      fields={
-        <>
-          <label className="field">
-            Directory (tenant) ID
-            <input autoComplete="off" spellCheck={false} required value={tenantId} onChange={(event) => setTenantId(event.target.value)} className="full" />
-          </label>
-          <label className="field">
-            Application (client) ID
-            <input autoComplete="off" spellCheck={false} required value={clientId} onChange={(event) => setClientId(event.target.value)} className="full" />
-          </label>
-          <fieldset className="field" style={{ border: 'none', padding: 0, margin: 0 }}>
-            <legend>The app proves who it is with</legend>
-            <div className="row gap-16">
-              <label>
-                <input type="radio" name="service-principal-method" checked={method === 'secret'} onChange={() => setMethod('secret')} /> A client secret
-              </label>
-              <label>
-                <input type="radio" name="service-principal-method" checked={method === 'certificate'} onChange={() => setMethod('certificate')} /> A certificate
-              </label>
-            </div>
-          </fieldset>
-          {method === 'secret' ? (
-            <>
-              <label className="field">
-                Client secret (its value, not its ID)
-                <input type="password" autoComplete="off" spellCheck={false} required value={secret} onChange={(event) => setSecret(event.target.value)} className="full" />
-              </label>
-              <label className="field">
-                Day the client secret expires (optional, for a warning before it does)
-                <input type="date" value={secretExpiresOn} onChange={(event) => setSecretExpiresOn(event.target.value)} className="full" />
-              </label>
-            </>
-          ) : (
-            <>
-              <label className="field">
-                Certificate and private key (PEM)
-                <textarea
-                  aria-describedby={pemHelp}
-                  autoComplete="off"
-                  spellCheck={false}
-                  required
-                  rows={8}
-                  className="mono full"
-                  placeholder={'-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
-                  value={certificate}
-                  onChange={(event) => setCertificate(event.target.value)}
-                />
-              </label>
-              <p id={pemHelp} className="muted">
-                Paste both, each with its BEGIN and END lines; a key with a passphrase is refused. The key is sealed in the credential store and never shown again. The thumbprint and the expiry date are read from the certificate.
-              </p>
-            </>
-          )}
-        </>
-      }
-      body={() => (method === 'secret' ? { tenantId, clientId, method, secret, secretExpiresOn: secretExpiresOn || null } : { tenantId, clientId, method, certificate })}
+      fields={form.fields}
+      body={form.body}
       replaceNote="The stored service principal is replaced as a whole, at once. Jobs already running keep going; the next request uses the new one."
       deleteText={
         <>
@@ -328,16 +252,230 @@ export function ServicePrincipalCard({ credential, view, onChange }: { credentia
         </>
       }
       formWidth={620}
+      onOpen={() => form.fill(principal)}
+      onClose={form.clear}
+      onChange={onChange}
+    />
+  );
+}
+
+/** What is known of a stored service principal, as rows of a list: its IDs, how it proves itself, when it changed and when it expires. */
+function PrincipalRows({ principal, credential }: { principal: ServicePrincipalView; credential: CredentialView }) {
+  return (
+    <>
+      <dt>Tenant ID</dt>
+      <dd className="mono">{principal.tenantId}</dd>
+      <dt>Client ID</dt>
+      <dd className="mono">{principal.clientId}</dd>
+      <dt>Proves itself with</dt>
+      <dd>{principal.method === 'secret' ? `A client secret${credential.hint ? ` ending in …${credential.hint}` : ''}` : 'A certificate'}</dd>
+      {principal.method === 'certificate' && (
+        <>
+          <dt>Thumbprint</dt>
+          <dd className="mono">{principal.thumbprint}</dd>
+          <dt>Subject</dt>
+          <dd>{principal.subject}</dd>
+        </>
+      )}
+      <dt>Last changed</dt>
+      <dd>{when(credential.updatedAt)}</dd>
+      <dt>{principal.method === 'certificate' ? 'Certificate expires' : 'Client secret expires'}</dt>
+      <dd>{expiryText(credential.expiresAt)}</dd>
+    </>
+  );
+}
+
+/**
+ * The boxes of a service principal, for the factory's own and for the reader: its IDs, and a
+ * client secret or a certificate. `radioName` keeps each card's choice of the two apart.
+ */
+function useServicePrincipalForm(radioName: string) {
+  const [tenantId, setTenantId] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [method, setMethod] = useState<'secret' | 'certificate'>('secret');
+  const [secret, setSecret] = useState('');
+  const [secretExpiresOn, setSecretExpiresOn] = useState('');
+  const [certificate, setCertificate] = useState('');
+  const pemHelp = useId();
+
+  const fields = (
+    <>
+      <label className="field">
+        Directory (tenant) ID
+        <input autoComplete="off" spellCheck={false} required value={tenantId} onChange={(event) => setTenantId(event.target.value)} className="full" />
+      </label>
+      <label className="field">
+        Application (client) ID
+        <input autoComplete="off" spellCheck={false} required value={clientId} onChange={(event) => setClientId(event.target.value)} className="full" />
+      </label>
+      <fieldset className="field" style={{ border: 'none', padding: 0, margin: 0 }}>
+        <legend>The app proves who it is with</legend>
+        <div className="row gap-16">
+          <label>
+            <input type="radio" name={radioName} checked={method === 'secret'} onChange={() => setMethod('secret')} /> A client secret
+          </label>
+          <label>
+            <input type="radio" name={radioName} checked={method === 'certificate'} onChange={() => setMethod('certificate')} /> A certificate
+          </label>
+        </div>
+      </fieldset>
+      {method === 'secret' ? (
+        <>
+          <label className="field">
+            Client secret (its value, not its ID)
+            <input type="password" autoComplete="off" spellCheck={false} required value={secret} onChange={(event) => setSecret(event.target.value)} className="full" />
+          </label>
+          <label className="field">
+            Day the client secret expires (optional, for a warning before it does)
+            <input type="date" value={secretExpiresOn} onChange={(event) => setSecretExpiresOn(event.target.value)} className="full" />
+          </label>
+        </>
+      ) : (
+        <>
+          <label className="field">
+            Certificate and private key (PEM)
+            <textarea
+              aria-describedby={pemHelp}
+              autoComplete="off"
+              spellCheck={false}
+              required
+              rows={8}
+              className="mono full"
+              placeholder={'-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
+              value={certificate}
+              onChange={(event) => setCertificate(event.target.value)}
+            />
+          </label>
+          <p id={pemHelp} className="muted">
+            Paste both, each with its BEGIN and END lines; a key with a passphrase is refused. The key is sealed in the credential store and never shown again. The thumbprint and the expiry date are read from the certificate.
+          </p>
+        </>
+      )}
+    </>
+  );
+  return {
+    fields,
+    body: (): Record<string, unknown> => (method === 'secret' ? { tenantId, clientId, method, secret, secretExpiresOn: secretExpiresOn || null } : { tenantId, clientId, method, certificate }),
+    /** The IDs are not secret, so a replacement starts from the ones stored; the secret and the key never come back. */
+    fill: (principal: ServicePrincipalView | null) => {
+      setTenantId(principal?.tenantId ?? '');
+      setClientId(principal?.clientId ?? '');
+      setMethod(principal?.method ?? 'secret');
+    },
+    clear: () => {
+      setSecret('');
+      setSecretExpiresOn('');
+      setCertificate('');
+    },
+  };
+}
+
+const READER = CREDENTIAL_NAMES.azureDevOpsReader;
+
+/** The pill of what the check of the reader's access found. */
+const ACCESS_PILLS: Record<ReaderAccessView['state'], { tone: Tone; text: string }> = {
+  'read-only': { tone: 'ok', text: 'No write access found' },
+  'can-write': { tone: 'bad', text: 'Can write' },
+  checking: { tone: 'wait', text: 'Checking access' },
+  unknown: { tone: 'wait', text: 'Access not known' },
+};
+
+/**
+ * The reader: the second Azure DevOps identity discovery reads other repos and work items
+ * with, a personal access token or a service principal, stored and replaced as one. What the
+ * factory found it can do is shown with it, with a warning when it can write; it is used
+ * all the same.
+ */
+export function ReaderCard({ credential, view, onChange }: { credential: CredentialView; view: CredentialsView; onChange: (view: CredentialsView) => void }) {
+  const reader = view.reader;
+  const [kind, setKind] = useState<'pat' | 'service-principal'>('pat');
+  const [token, setToken] = useState('');
+  const [expiresOn, setExpiresOn] = useState('');
+  const form = useServicePrincipalForm('reader-method');
+  const access = reader?.access ?? null;
+  const pill = access ? ACCESS_PILLS[access.state] : null;
+
+  return (
+    <CredentialShell
+      credential={credential}
+      view={view}
+      label={credentialLabel(READER)}
+      noun="reader credential"
+      about="A second identity, used only by discovery to read other repos, work items, wikis and pipeline runs, and never given to an agent: a personal access token with only Code (Read), Work Items (Read), Wiki (Read) and Build (Read), or a service principal in the Readers group of the projects it may read."
+      pills={credential.stored && pill && <Pill tone={pill.tone}>{pill.text}</Pill>}
+      details={
+        credential.stored &&
+        reader && (
+          <>
+            <dl className="kv">
+              <dt>Kind</dt>
+              <dd>{reader.kind === 'pat' ? 'Personal access token' : 'Service principal'}</dd>
+              <dt>Owner</dt>
+              <dd>{reader.access.owner ?? 'Not known yet'}</dd>
+              {reader.servicePrincipal ? (
+                <PrincipalRows principal={reader.servicePrincipal} credential={credential} />
+              ) : (
+                <>
+                  <dt>Ends in</dt>
+                  <dd className="mono">{credential.hint ? `…${credential.hint}` : 'Too short to show'}</dd>
+                  <dt>Last changed</dt>
+                  <dd>{when(credential.updatedAt)}</dd>
+                  <dt>Expires</dt>
+                  <dd>{expiryText(credential.expiresAt)}</dd>
+                </>
+              )}
+            </dl>
+            {reader.access.state === 'can-write' ? (
+              <p role="alert" className="alert">
+                {reader.access.message}
+              </p>
+            ) : (
+              <p className="muted">{reader.access.message}</p>
+            )}
+          </>
+        )
+      }
+      fields={
+        <>
+          <fieldset className="field" style={{ border: 'none', padding: 0, margin: 0 }}>
+            <legend>The reader is</legend>
+            <div className="row gap-16">
+              <label>
+                <input type="radio" name="reader-kind" checked={kind === 'pat'} onChange={() => setKind('pat')} /> A personal access token
+              </label>
+              <label>
+                <input type="radio" name="reader-kind" checked={kind === 'service-principal'} onChange={() => setKind('service-principal')} /> A service principal
+              </label>
+            </div>
+          </fieldset>
+          {kind === 'pat' ? (
+            <>
+              <label className="field">
+                Personal access token
+                <input type="password" autoComplete="off" spellCheck={false} required value={token} onChange={(event) => setToken(event.target.value)} className="full" />
+              </label>
+              <label className="field">
+                Expiry date, if it has one (optional)
+                <input type="date" value={expiresOn} onChange={(event) => setExpiresOn(event.target.value)} className="full" />
+              </label>
+            </>
+          ) : (
+            form.fields
+          )}
+        </>
+      }
+      body={() => (kind === 'pat' ? { kind, value: token, expiresOn: expiresOn || null } : { kind, ...form.body() })}
+      replaceNote="The stored reader is replaced as a whole, at once, a token by a service principal too, and its access is checked again."
+      deleteText={<>Delete the reader credential? Discovery has nothing to read with until another is stored. This cannot be undone.</>}
+      formWidth={620}
       onOpen={() => {
-        // The IDs are not secret, so a replacement starts from the ones stored; the secret and the key never come back.
-        setTenantId(principal?.tenantId ?? '');
-        setClientId(principal?.clientId ?? '');
-        setMethod(principal?.method ?? 'secret');
+        setKind(reader?.kind ?? 'pat');
+        form.fill(reader?.servicePrincipal ?? null);
       }}
       onClose={() => {
-        setSecret('');
-        setSecretExpiresOn('');
-        setCertificate('');
+        setToken('');
+        setExpiresOn('');
+        form.clear();
       }}
       onChange={onChange}
     />

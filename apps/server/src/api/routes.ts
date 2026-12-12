@@ -22,6 +22,7 @@ import { registerAuditRoutes } from './audit.js';
 import { registerBrandingRoutes } from './branding.js';
 import { registerClaudeModelRoutes } from './claude-models.js';
 import { registerCredentialRoutes } from './credentials.js';
+import type { ReaderAccessMonitor } from '../credentials/reader-check.js';
 import { registerFeatureRunRoutes } from './feature-runs.js';
 import { registerJobRoutes } from './jobs.js';
 import { registerNotificationRoutes } from './notifications.js';
@@ -70,6 +71,8 @@ export interface ApiDependencies {
   folders?: HoldoutHost;
   /** Runs the reference suite from the Validation screen. Without one, the API makes its own, which the app stops when it closes. */
   referenceSuite?: ReferenceSuiteRunner;
+  /** The check of the reader credential's access. The service shares the one that checks at start-up; without one, the credential routes make their own. */
+  reader?: ReaderAccessMonitor;
 }
 
 /**
@@ -125,7 +128,7 @@ export function registerApi(app: FastifyInstance, deps: ApiDependencies): void {
   registerWorkItemRoutes(app, api);
   registerRecordRoutes(app, api);
   registerSettingsRoutes(app, api);
-  registerCredentialRoutes(app, { credentials: deps.credentials, accounts, settings, host, fetch: deps.fetch, query: deps.query, audit, models: api.models, slackChanged });
+  registerCredentialRoutes(app, { credentials: deps.credentials, accounts, settings, host, fetch: deps.fetch, query: deps.query, audit, models: api.models, slackChanged, reader: deps.reader });
   registerNotificationRoutes(app, { credentials: deps.credentials, accounts, settings, state, slack: new SlackStore(deps.db, now), audit, logger: app.log as unknown as Logger, fetch: deps.fetch, slackChanged });
   registerUserRoutes(app, { accounts, audit });
   registerBrandingRoutes(app, { settings, audit, settingsView: api.settingsView });

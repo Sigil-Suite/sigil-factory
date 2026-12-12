@@ -26,6 +26,8 @@ export interface AdoClientOptions {
    * as timed out. Each retry has its own. Defaults to `DEFAULT_REQUEST_TIMEOUT_MS`.
    */
   timeoutMs?: number;
+  /** A signal for every request the client makes, such as a check's deadline: when it aborts, the request, or the wait to retry it, is abandoned. */
+  signal?: AbortSignal;
 }
 
 export interface AdoRequestOptions {
@@ -179,8 +181,11 @@ export class AdoClient {
     options: AdoRequestOptions,
     read: (response: Response, credential: AdoCredential, signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
+    // The caller's signal and the client's own, either of which abandons the request.
+    const given = [options.signal, this.options.signal].filter((one): one is AbortSignal => one !== undefined);
+    const caller = given.length > 1 ? AbortSignal.any(given) : given[0];
     for (let attempt = 0; ; attempt += 1) {
-      options.signal?.throwIfAborted();
+      caller?.throwIfAborted();
       const credential = await this.options.credential();
       const headers: Record<string, string> = {
         accept,
@@ -192,7 +197,7 @@ export class AdoClient {
       // Each attempt has its own time limit, which covers reading the answer too.
       const timeout = new AbortController();
       const timer = setTimeout(() => timeout.abort(), this.timeoutMs);
-      const signal = options.signal ? AbortSignal.any([timeout.signal, options.signal]) : timeout.signal;
+      const signal = caller ? AbortSignal.any([timeout.signal, caller]) : timeout.signal;
       let retryDelay: number;
       try {
         const response = await whileNotAborted(
@@ -218,15 +223,15 @@ export class AdoClient {
         }
       } catch (error) {
         // Our own time limit, not the caller's cancel: said plainly, so the log and the job say what happened.
-        if (timeout.signal.aborted && !options.signal?.aborted) {
+        if (timeout.signal.aborted && !caller?.aborted) {
           throw new AdoTimeoutError(method, path, this.timeoutMs);
         }
         throw error;
       } finally {
         clearTimeout(timer);
       }
-      // Throttled or unavailable: wait as the answer asked, then try again.
-      await this.sleep(retryDelay);
+      // Throttled or unavailable: wait as the answer asked, then try again, unless the caller gives up first.
+      await (caller ? whileNotAborted(this.sleep(retryDelay), caller) : this.sleep(retryDelay));
     }
   }
 

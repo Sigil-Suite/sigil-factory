@@ -90,11 +90,13 @@ describe('WorkspaceManager', () => {
       clone: clonePath(workDir, 'Contoso Labs', 'Contoso Web'),
       home: path.join(workDir, 'homes', 'job-1'),
       reference: path.join(workDir, 'references', 'job-1'),
+      plugins: path.join(workDir, 'plugins', 'job-1'),
     });
     expect(fs.readFileSync(path.join(workspace.path, 'README.md'), 'utf8')).toBe('# Sandbox');
-    // The job's home folder and its reference folder are made empty, outside the workspace, so nothing in them is committed.
+    // The job's home, reference and plugins folders are made empty, outside the workspace, so nothing in them is committed.
     expect(fs.readdirSync(workspace.home)).toEqual([]);
     expect(fs.readdirSync(workspace.reference)).toEqual([]);
+    expect(fs.readdirSync(workspace.plugins)).toEqual([]);
     // The workspace is a worktree of the clone: git there reads the clone, and the worktree's own folder in it.
     const gitDir = await runGit(['rev-parse', '--absolute-git-dir'], { cwd: workspace.path });
     expect(path.resolve(gitDir)).toBe(path.join(workspace.clone, 'worktrees', 'job-1'));
@@ -165,18 +167,21 @@ describe('WorkspaceManager', () => {
 
     fs.writeFileSync(path.join(workDir, 'homes', 'job-1', 'leftover.txt'), 'from the first run');
     fs.writeFileSync(path.join(workDir, 'references', 'job-1', 'leftover.png'), 'from the first run');
+    fs.mkdirSync(path.join(workDir, 'plugins', 'job-1', 'leftover'));
     const again = await manager.prepare(target('job-1'));
 
     expect(fs.existsSync(path.join(again.path, 'leftover.txt'))).toBe(false);
     expect(fs.readdirSync(again.home)).toEqual([]);
     expect(fs.readdirSync(again.reference)).toEqual([]);
+    expect(fs.readdirSync(again.plugins)).toEqual([]);
     expect(fs.readFileSync(path.join(again.path, 'README.md'), 'utf8')).toBe('# Sandbox');
   });
 
-  it('removes a workspace, its home folder and its reference folder, and tolerates removing them twice', async () => {
+  it('removes a workspace, its home folder, its reference folder and its plugins folder, and tolerates removing them twice', async () => {
     const workspace = await manager.prepare(target('job-1'));
     fs.mkdirSync(path.join(workspace.home, '.npm'));
     fs.mkdirSync(path.join(workspace.reference, 'item-1'));
+    fs.mkdirSync(path.join(workspace.plugins, 'core'));
 
     await manager.remove(target('job-1'));
     await manager.remove(target('job-1'));
@@ -184,6 +189,7 @@ describe('WorkspaceManager', () => {
     expect(fs.existsSync(workspace.path)).toBe(false);
     expect(fs.existsSync(workspace.home)).toBe(false);
     expect(fs.existsSync(workspace.reference)).toBe(false);
+    expect(fs.existsSync(workspace.plugins)).toBe(false);
     expect(await runGit(['worktree', 'list'], { cwd: clonePath(workDir, 'Contoso Labs', 'Contoso Web') })).not.toContain('job-1');
   });
 
@@ -613,7 +619,7 @@ describe('WorkspaceManager', () => {
       expect(changes).toEqual(
         expect.arrayContaining([
           { status: 'deleted', path: '.gitignore' },
-          { status: 'renamed', path: 'LICENSE.txt', from: 'LICENSE' },
+          { status: 'renamed', path: 'LICENSE.txt', from: 'LICENSE', similarity: 100 },
           { status: 'modified', path: 'README.md' },
           { status: 'added', path: "dir with space/new 'file'.md" },
         ]),

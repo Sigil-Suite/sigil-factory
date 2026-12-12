@@ -82,10 +82,11 @@ export class AdoBuilds implements BuildGateway {
    * one does when its pipeline is not valid, is answered with no body at all (seen live on 27
    * November 2026, build 321). Then why it stopped is in the run's `validationResults`.
    */
-  private async timeline(project: string, buildId: number): Promise<RawTimelineRecord[] | null> {
+  private async timeline(project: string, buildId: number, signal?: AbortSignal): Promise<RawTimelineRecord[] | null> {
     const timeline = await this.client.get<{ records?: RawTimelineRecord[] } | undefined>(`build/builds/${buildId}/timeline`, {
       project,
       query: { 'api-version': API_VERSION },
+      ...(signal ? { signal } : {}),
     });
     return timeline?.records ?? null;
   }
@@ -143,10 +144,11 @@ export class AdoBuilds implements BuildGateway {
    * The failed steps of a run, for review and address (story 712): the failed tasks of its
    * timeline, each with the name of the job record it sits under (`parentId`), the errors
    * recorded on it, the command its log shows it ran (`stepCommand`, bug 738), and the end of
-   * its log. Logs are read only for the steps passed on.
+   * its log. Logs are read only for the steps passed on, and not at all when no line is asked for
+   * (the discovery tools' setting `discoveryLogLines` at 0, story 994). `signal` gives up every request.
    */
-  async failedSteps(project: string, buildId: number, limits: { steps: number; lines: number }): Promise<FailedSteps> {
-    const timeline = await this.timeline(project, buildId);
+  async failedSteps(project: string, buildId: number, limits: { steps: number; lines: number }, signal?: AbortSignal): Promise<FailedSteps> {
+    const timeline = await this.timeline(project, buildId, signal);
     if (timeline === null) {
       return { steps: [], total: 0 };
     }
@@ -155,7 +157,7 @@ export class AdoBuilds implements BuildGateway {
     const steps: FailedBuildStep[] = [];
     for (const record of failed.slice(0, limits.steps)) {
       const parent = record.parentId ? byId.get(record.parentId) : undefined;
-      const lines = record.log?.id === undefined ? [] : await this.logLines(project, buildId, record.log.id);
+      const lines = record.log?.id === undefined || limits.lines <= 0 ? [] : await this.logLines(project, buildId, record.log.id, signal);
       steps.push({
         step: record.name ?? 'unnamed',
         job: parent?.type === 'Job' && parent.name ? parent.name : null,
@@ -169,8 +171,8 @@ export class AdoBuilds implements BuildGateway {
   }
 
   /** The lines of one of a run's logs. */
-  private async logLines(project: string, buildId: number, logId: number): Promise<string[]> {
-    const log = await this.client.get<{ value?: string[] }>(`build/builds/${buildId}/logs/${logId}`, { project, query: { 'api-version': API_VERSION } });
+  private async logLines(project: string, buildId: number, logId: number, signal?: AbortSignal): Promise<string[]> {
+    const log = await this.client.get<{ value?: string[] }>(`build/builds/${buildId}/logs/${logId}`, { project, query: { 'api-version': API_VERSION }, ...(signal ? { signal } : {}) });
     return log.value ?? [];
   }
 

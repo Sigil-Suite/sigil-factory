@@ -813,6 +813,18 @@ describe('JobDetail', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Implement: Add login' })).toBeTruthy();
   });
 
+  it('still says the transcript was removed when the job shows the sources retention keeps with it (story 900)', async () => {
+    const removedAt = 1_790_000_000_000;
+    fakeApi({ [ROUTE]: detail({ transcriptRemovedAt: removedAt }) });
+    render(<JobDetail id={ID} />);
+    await screen.findByRole('heading', { level: 1 });
+
+    say('event', { seq: 9, type: 'sources', payload: { stage: 'implement', pinned: ['work item 7@3'], files: [{ path: 'sources/work-items/7-rev3.md', size: 40, source: 'work item #7 at revision 3' }], skipped: [] }, createdAt: 9 });
+
+    expect(lines()).toHaveLength(1);
+    expect(screen.getByRole('note').textContent).toBe(`This job’s transcript was removed under the retention policy on ${when(removedAt)}. The job’s record, its cost, its outcome and what it pinned or was given of its plan’s sources are kept.`);
+  });
+
   it('adds each message to the transcript as it arrives', async () => {
     fakeApi({ [ROUTE]: running() });
     render(<JobDetail id={ID} />);
@@ -853,6 +865,69 @@ describe('JobDetail', () => {
     expect(screen.getByText("The agent's shell commands ran unconfined, as the service's account, with its network access: no sandbox runs on this machine.")).toBeTruthy();
     // Marked beside the job's status too, where it is seen without reading the transcript.
     expect(screen.getAllByText('Ran without a sandbox')).toHaveLength(2);
+  });
+
+  it("warns on the job when a plugin its repo's settings turn on was not given to it, and says which and why in the transcript (story 848)", async () => {
+    fakeApi({ [ROUTE]: running() });
+    render(<JobDetail id={ID} />);
+    await screen.findByRole('heading', { level: 1 });
+
+    say('event', { seq: 1, type: 'plugins', payload: { loaded: [{ plugin: 'lint@tools', from: 'https://github.com/contoso/tools.git', commit: 'a'.repeat(40) }], notLoaded: [] }, createdAt: 1 });
+    expect(lines()[0]!.textContent).toContain('SystemPlugins');
+    expect(screen.getByText('Given lint@tools, from https://github.com/contoso/tools.git at aaaaaaaaaaaa.')).toBeTruthy();
+    // Every plugin was given: nothing to warn of.
+    expect(screen.queryByText('Plugins not loaded')).toBeNull();
+
+    say('event', { seq: 2, type: 'plugins', payload: { loaded: [], notLoaded: [{ plugin: 'deploy@inhouse', code: 'source-not-allowed', reason: 'it is in an Azure DevOps organization other than the factory’s own, so it was not fetched' }] }, createdAt: 2 });
+    expect(lines()[1]!.textContent).toContain('SystemPlugins not loaded');
+    expect(screen.getByText('Not given deploy@inhouse: it is in an Azure DevOps organization other than the factory’s own, so it was not fetched.')).toBeTruthy();
+    // Marked beside the job's status too, where it is seen without reading the transcript.
+    expect(screen.getAllByText('Plugins not loaded')).toHaveLength(2);
+  });
+
+  it("shows the sources a plan pinned and those it could not, and the copies of them a later job was given (story 898)", async () => {
+    fakeApi({ [ROUTE]: running() });
+    render(<JobDetail id={ID} />);
+    await screen.findByRole('heading', { level: 1 });
+    const line = `Contoso Labs/Contoso Docs@${'c'.repeat(40)} /docs/format.md`;
+
+    say('event', { seq: 1, type: 'sources', payload: { stage: 'plan', pinned: [line], notPinned: [{ line: 'Contoso Docs@main /docs/gone.md', why: 'there is no /docs/gone.md at that commit' }] }, createdAt: 1 });
+    expect(lines()[0]!.textContent).toContain('SystemSources not all pinned');
+    expect(screen.getByText(`Pinned ${line}\nNot pinned: Contoso Docs@main /docs/gone.md: there is no /docs/gone.md at that commit.`, { normalizer: (text) => text })).toBeTruthy();
+
+    say('event', { seq: 2, type: 'sources', payload: { stage: 'implement', pinned: [line, 'work item 7@3'], files: [{ path: 'sources/Contoso Labs/Contoso Docs-cccccccccccc/docs/format.md', size: 26, source: '/docs/format.md of "Contoso Docs"' }], skipped: [{ source: 'work item #7 at revision 3', reason: 'no-permission' }, { source: '/x.md', reason: 'failed', detail: 'timed out' }] }, createdAt: 2 });
+    expect(lines()[1]!.textContent).toContain('SystemSources not all copied');
+    expect(screen.getByText('Not copied: work item #7 at revision 3: the reader identity may not read it.\nNot copied: /x.md: it could not be read (timed out).\nCopied sources/Contoso Labs/Contoso Docs-cccccccccccc/docs/format.md, /docs/format.md of "Contoso Docs".', { normalizer: (text) => text })).toBeTruthy();
+
+    say('event', { seq: 3, type: 'sources', payload: { stage: 'review', pinned: [line], files: [{ path: 'sources/a.md', size: 1, source: '/a.md' }], skipped: [] }, createdAt: 3 });
+    expect(lines()[2]!.textContent).toContain("SystemThe plan's sources");
+  });
+
+  it('warns on the job when Claude Code could not load a plugin it was given, and names it where the job started (story 848)', async () => {
+    fakeApi({ [ROUTE]: running() });
+    render(<JobDetail id={ID} />);
+    await screen.findByRole('heading', { level: 1 });
+
+    say('event', { seq: 1, type: 'init', payload: { model: 'claude-opus-5-5', tools: ['Read', 'Skill'], plugins: [{ name: 'lint', path: '/w/lint' }] }, createdAt: 1 });
+    expect(screen.queryByText('Plugins not loaded')).toBeNull();
+
+    say('event', { seq: 2, type: 'init', payload: { model: 'claude-opus-5-5', tools: ['Read', 'Skill'], plugins: [], pluginErrors: [{ plugin: 'lint', type: 'manifest-validation-error', message: 'bad manifest' }] }, createdAt: 2 });
+    expect(screen.getByText('Model claude-opus-5-5. Tools: Read, Skill. Plugins Claude Code could not load: lint (bad manifest).')).toBeTruthy();
+    expect(screen.getByText('Plugins not loaded')).toBeTruthy();
+  });
+
+  it('shows each call the agent made of the discovery tools in the transcript, with what became of it (story 897)', async () => {
+    fakeApi({ [ROUTE]: running() });
+    render(<JobDetail id={ID} />);
+    await screen.findByRole('heading', { level: 1 });
+
+    say('event', { seq: 1, type: 'discovery', payload: { tool: 'read_file', arguments: { repo: 'Contoso Docs', path: 'docs/a.md' }, outcome: 'answered', characters: 16000, cut: true }, createdAt: 1 });
+    say('event', { seq: 2, type: 'discovery', payload: { tool: 'get_work_item', arguments: { id: 7 }, outcome: 'timed-out', characters: 0, cut: false }, createdAt: 2 });
+
+    expect(lines()[0]!.textContent).toContain('SystemDiscovery: read_file');
+    expect(screen.getByText('Answered: 16,000 characters given, cut to the limits. Arguments: repo "Contoso Docs", path "docs/a.md".')).toBeTruthy();
+    expect(lines()[1]!.textContent).toContain('SystemDiscovery: get_work_item');
+    expect(screen.getByText('Given up, as Azure DevOps took too long: 0 characters given. Arguments: id 7.')).toBeTruthy();
   });
 
   it('says only that a job ran without a sandbox when its event gives no reason or no hosts', async () => {

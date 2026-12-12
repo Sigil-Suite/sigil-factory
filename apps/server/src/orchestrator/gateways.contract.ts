@@ -2,7 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { isGone } from './pull-request-watch.js';
-import { RevisionConflictError, type BuildGateway, type ChildWorkItemSource, type PlanItemGateway, type PullRequestGateway, type PullRequestLocation, type PullRequestState, type StoryTextGateway, type TagAdder, type WorkItemContextSource, type WorkItemGateway, type WorkItemStateGateway } from './ports.js';
+import {
+  RevisionConflictError,
+  type AccessGateway,
+  type BuildGateway,
+  type ChildWorkItemSource,
+  type CodeSearchAnswer,
+  type DiscoveryGateway,
+  type PlanItemGateway,
+  type PullRequestGateway,
+  type PullRequestLocation,
+  type PullRequestState,
+  type StoryTextGateway,
+  type TagAdder,
+  type WorkItemContextSource,
+  type WorkItemGateway,
+  type WorkItemStateGateway,
+} from './ports.js';
 
 /**
  * What the factory assumes of Azure DevOps, written once and run against every stand-in for
@@ -17,6 +33,8 @@ import { RevisionConflictError, type BuildGateway, type ChildWorkItemSource, typ
 
 export const CONTRACT_PROJECT = 'Contoso Labs';
 export const CONTRACT_REPO = 'Contoso Web';
+/** The project's own wiki, named for the project as it was called when the wiki was made: a project renamed since keeps it (seen live). */
+export const CONTRACT_WIKI = { name: 'Contoso-Old.wiki', type: 'projectWiki' } as const;
 
 /** A work item of any type, as `ContractWorld.addTyped` creates it. */
 export interface ContractTyped {
@@ -28,7 +46,7 @@ export interface ContractTyped {
 
 /** A stand-in for Azure DevOps: the gateways the factory uses, and what people do there. */
 export interface ContractWorld {
-  workItems: Pick<WorkItemGateway, 'getWorkItem' | 'setTags' | 'whoAddedTag'> & Pick<WorkItemContextSource, 'getContext' | 'textAsOf'> & PlanItemGateway & WorkItemStateGateway & ChildWorkItemSource & StoryTextGateway;
+  workItems: Pick<WorkItemGateway, 'getWorkItem' | 'setTags' | 'whoAddedTag' | 'addComment'> & Pick<WorkItemContextSource, 'getContext' | 'textAsOf'> & PlanItemGateway & WorkItemStateGateway & ChildWorkItemSource & StoryTextGateway;
   pullRequests: Pick<PullRequestGateway, 'ensureOpen' | 'getState' | 'complete' | 'publish' | 'updateDescription' | 'addThread' | 'replyToThread' | 'setThreadStatus' | 'listOpenThreads' | 'listConflicts' | 'restartMerge' | 'branchHead'>;
   /** Who the gateways act as: a tag they add is recorded as added by this identity. */
   actingAs: TagAdder;
@@ -104,12 +122,53 @@ export interface ContractWorld {
    * new one (bug 793).
    */
   sourcePushed(location: PullRequestLocation, head: string): void;
+  /**
+   * The reader credential's check (`AccessGateway`): as the identity the gateways act as, which
+   * can write, and as a reader that may only read, each signing in as `kind` does (a personal
+   * access token, or a service principal's Entra token).
+   */
+  access: { writer: AccessGateway; reader: AccessGateway; kind: 'pat' | 'service-principal' };
   builds: Pick<BuildGateway, 'failedSteps'>;
   /**
    * A pipeline run finishes with these jobs, each with its steps in order. A step's log is given
    * as its lines, without the timestamp Azure DevOps starts each with. Returns the run's ID.
    */
-  addRun(jobs: ContractRunJob[]): number;
+  addRun(jobs: ContractRunJob[], about?: ContractRunAbout): number;
+  /** What the discovery tools read, as the reader identity (story 897). */
+  discovery: DiscoveryGateway;
+  /**
+   * A person pushes a commit to a branch of a repo of the project, holding exactly these files,
+   * text by path from the root; a repo the project does not have is made. Returns the commit's ID.
+   */
+  commitFiles(repo: string, branch: string, files: Record<string, string>): string;
+  /** A person tags a commit of a repo of the project. */
+  tagCommit(repo: string, tag: string, commit: string): void;
+  /** An administrator gives the reader identity no membership that lets it read this repo of the project, as one denied it in a project it may read. */
+  hideFromReader(repo: string): void;
+  /** A person writes a page of a wiki of the project, by its page path: the project's own wiki (`CONTRACT_WIKI`) unless another is named. The wiki is made if it is not there. */
+  writeWikiPage(path: string, content: string, wiki?: { name: string; type: 'projectWiki' | 'codeWiki' }): void;
+  /** A person opens a pull request in a repo of the project, and people write threads on it. Returns its ID. */
+  publishPullRequest(repo: string, pull: ContractPullRequest): number;
+  /** A person comments on a work item, in Markdown. */
+  commentOn(id: number, author: string, markdown: string): void;
+}
+
+/** What a run is of, as `addRun` takes it: its pipeline, and the full ref it ran on. Left out, a pipeline of the project's, and no branch. */
+export interface ContractRunAbout {
+  pipeline?: { id: number; name: string };
+  branch?: string;
+}
+
+/** A pull request as `publishPullRequest` opens it, with the threads people write on it, each comment after the first answering the one before. */
+export interface ContractPullRequest {
+  title: string;
+  description: string;
+  status: 'active' | 'completed' | 'abandoned';
+  author: string;
+  /** Its branch, and the branch it goes into (main when left out), without `refs/heads/`. */
+  source: string;
+  target?: string;
+  threads?: { status: string; filePath?: string; line?: number; comments: { author: string; text: string }[] }[];
 }
 
 /** A job of a pipeline run as `addRun` takes it: its name, such as a platform of a matrix, and its steps. */
@@ -903,6 +962,16 @@ export function gatewayContract(name: string, makeWorld: () => ContractWorld): v
       expect(await world.builds.failedSteps(CONTRACT_PROJECT, world.addRun([{ name: 'Build', steps: [{ name: 'Test', result: 'succeeded', log: ['ok'] }] }]), { steps: 5, lines: 150 })).toEqual({ total: 0, steps: [] });
     });
 
+    it('reads no log of a failed step when no line is asked for, giving its errors alone (story 994)', async () => {
+      const world = makeWorld();
+      const run = world.addRun([{ name: 'Build', steps: [{ name: 'Unit tests', result: 'failed', errors: ['Bash exited with code 101.'], log: ['npm test', 'test saves ... FAILED'] }] }]);
+
+      expect(await world.builds.failedSteps(CONTRACT_PROJECT, run, { steps: 5, lines: 0 })).toEqual({
+        total: 1,
+        steps: [{ step: 'Unit tests', job: 'Build', errors: ['Bash exited with code 101.'], logTail: [], logLines: 0, command: null }],
+      });
+    });
+
     it("gives the command a failed step's log shows it ran, and none where the log shows only a generated script (bug 738)", async () => {
       // As the logs of build 551 (a `script:` step) and build 614 (a `bash:` step) read on 8 December 2026.
       const world = makeWorld();
@@ -930,6 +999,350 @@ export function gatewayContract(name: string, makeWorld: () => ContractWorld): v
         ['Browser tests', 'npm run test:browser', ['1 failed']],
         ['Smoke tests', null, ['test failed']],
       ]);
+    });
+
+    it("finds that the identity the gateways act as can write: its probes go past the scope, and it may write in the project, its repo and its work items (story 896, seen live 11 December 2026)", async () => {
+      const { access, actingAs } = makeWorld();
+
+      expect((await access.writer.whoAmI())?.id).toBe(actingAs.id);
+      // An Entra token has no scopes, so an app's probes go past the scope as a full token's do: why an app is judged by its permissions.
+      expect(await access.writer.writeScopes()).toEqual({ workItems: 'granted', code: 'granted', pullRequestThreads: 'granted', wiki: 'granted', builds: 'granted' });
+      const permissions = await access.writer.writePermissions();
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: null, area: null, permission: 'Contribute' });
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: CONTRACT_REPO, area: null, permission: 'Contribute to pull requests' });
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: CONTRACT_REPO, area: null, permission: 'Force push (rewrite history, delete branches and tags)' });
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: null, area: null, permission: 'Edit work items in this node' });
+      // A child area's work items count as the root's do.
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: null, area: 'Team', permission: 'Edit work items in this node' });
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: null, area: 'Team', permission: 'Edit work item comments in this node' });
+      // And the project's own permissions.
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: null, area: null, permission: 'Delete and restore work items' });
+      expect(permissions).toContainEqual({ project: CONTRACT_PROJECT, repo: null, area: null, permission: 'Start a build' });
+    });
+
+    it("finds that a reader may only read: no write permission anywhere, and a reader token's probes refused for want of a scope (not yet seen live)", async () => {
+      const { access, actingAs } = makeWorld();
+
+      const reader = await access.reader.whoAmI();
+      expect(reader).not.toBeNull();
+      expect(reader!.id).not.toBe(actingAs.id);
+      expect(await access.reader.writePermissions()).toEqual([]);
+      // An Entra token has no scopes: a reader app's probes go past the scope as any app's do (seen with the factory's own app), and only its permissions tell.
+      const answer = access.kind === 'pat' ? 'refused' : 'granted';
+      expect(await access.reader.writeScopes()).toEqual({ workItems: answer, code: answer, pullRequestThreads: answer, wiki: answer, builds: answer });
+    });
+
+    describe('what the discovery tools read (story 897)', () => {
+      const DOCS = 'Contoso Docs';
+
+      it("lists the project's repos, and every project's, each with its default branch", async () => {
+        const world = makeWorld();
+        world.commitFiles(DOCS, 'main', { 'README.md': 'Docs\n' });
+        world.commitFiles(CONTRACT_REPO, 'main', { 'README.md': 'Web\n' });
+
+        const inProject = await world.discovery.listRepos(CONTRACT_PROJECT);
+
+        expect(inProject).toEqual([
+          { project: CONTRACT_PROJECT, name: DOCS, defaultBranch: 'main' },
+          { project: CONTRACT_PROJECT, name: CONTRACT_REPO, defaultBranch: 'main' },
+        ]);
+        expect(await world.discovery.listRepos(null)).toEqual(inProject);
+      });
+
+      it('reads a file at the default branch, a branch, a tag and a commit, and names the commit it read', async () => {
+        const world = makeWorld();
+        const first = world.commitFiles(DOCS, 'main', { 'docs/format.md': 'Version one\n' });
+        const second = world.commitFiles(DOCS, 'main', { 'docs/format.md': 'Version two\nwith a second line\n' });
+        const release = world.commitFiles(DOCS, 'release', { 'docs/format.md': 'Release\n' });
+        world.tagCommit(DOCS, 'v1.0', first);
+        const read = (ref: string | null) => world.discovery.readFile({ project: CONTRACT_PROJECT, repo: DOCS, path: 'docs/format.md', ref, maxBytes: 1_000 });
+        const at = (kind: 'branch' | 'tag' | 'commit', name: string, commit: string) => ({ project: CONTRACT_PROJECT, repo: DOCS, path: '/docs/format.md', ref: { kind, name, commit } });
+
+        expect(await read(null)).toEqual({ ...at('branch', 'main', second), kind: 'file', bytes: 31, text: 'Version two\nwith a second line\n' });
+        expect(await read('release')).toEqual({ ...at('branch', 'release', release), kind: 'file', bytes: 8, text: 'Release\n' });
+        expect(await read('refs/heads/release')).toMatchObject({ kind: 'file', ref: { kind: 'branch', name: 'release', commit: release } });
+        expect(await read('v1.0')).toEqual({ ...at('tag', 'v1.0', first), kind: 'file', bytes: 12, text: 'Version one\n' });
+        expect(await read(first)).toEqual({ ...at('commit', first, first), kind: 'file', bytes: 12, text: 'Version one\n' });
+      });
+
+      it('tells a path that is not there, a folder, a file too large and a ref that is none apart, and refuses a repo that is not there (404)', async () => {
+        const world = makeWorld();
+        const head = world.commitFiles(DOCS, 'main', { 'docs/format.md': 'Version one\n' });
+        const read = (path: string, ref: string | null, maxBytes = 1_000) => world.discovery.readFile({ project: CONTRACT_PROJECT, repo: DOCS, path, ref, maxBytes });
+        const main = { kind: 'branch', name: 'main', commit: head };
+
+        expect(await read('docs/missing.md', null)).toEqual({ project: CONTRACT_PROJECT, repo: DOCS, path: '/docs/missing.md', ref: main, kind: 'missing' });
+        expect(await read('docs', null)).toEqual({ project: CONTRACT_PROJECT, repo: DOCS, path: '/docs', ref: main, kind: 'folder' });
+        expect(await read('docs/format.md', null, 4)).toEqual({ project: CONTRACT_PROJECT, repo: DOCS, path: '/docs/format.md', ref: main, kind: 'too-large', maxBytes: 4 });
+        expect(await read('docs/format.md', 'no-such-branch')).toEqual({ kind: 'no-ref', project: CONTRACT_PROJECT, repo: DOCS, ref: 'no-such-branch' });
+        // A commit ID the repo does not have is no ref of it either, for a file and a folder alike.
+        expect(await read('docs/format.md', 'f'.repeat(40))).toEqual({ kind: 'no-ref', project: CONTRACT_PROJECT, repo: DOCS, ref: 'f'.repeat(40) });
+        expect(await world.discovery.listFolder({ project: CONTRACT_PROJECT, repo: DOCS, path: '/', ref: 'f'.repeat(40) })).toEqual({ kind: 'no-ref', project: CONTRACT_PROJECT, repo: DOCS, ref: 'f'.repeat(40) });
+        expect(isGone(await failure(world.discovery.readFile({ project: CONTRACT_PROJECT, repo: 'No Such Repo', path: 'README.md', ref: null, maxBytes: 1_000 })))).toBe(true);
+        expect(isGone(await failure(world.discovery.listFolder({ project: CONTRACT_PROJECT, repo: 'No Such Repo', path: '/', ref: 'main' })))).toBe(true);
+        expect(isGone(await failure(world.discovery.readFile({ project: CONTRACT_PROJECT, repo: 'No Such Repo', path: 'README.md', ref: head, maxBytes: 1_000 })))).toBe(true);
+      });
+
+      it('refuses a project that is not there, read and listed at a commit, which is read as given and not looked up first (404, seen live 11 December 2026)', async () => {
+        const world = makeWorld();
+        const head = world.commitFiles(DOCS, 'main', { 'README.md': 'Docs\n' });
+        const elsewhere = { project: 'No Such Project', repo: DOCS, ref: head };
+
+        // Never taken for a path or a commit that is not there: the agent is told it was refused, as the project's refusal.
+        for (const refused of [await failure(world.discovery.readFile({ ...elsewhere, path: 'README.md', maxBytes: 1_000 })), await failure(world.discovery.listFolder({ ...elsewhere, path: '/' }))]) {
+          expect(isGone(refused)).toBe(true);
+          expect(refused).toMatchObject({ typeKey: 'ProjectDoesNotExistWithNameException', message: expect.stringContaining('TF200016') });
+        }
+      });
+
+      it('neither lists nor reads nor finds a repo the reader identity has no membership that lets it read: it is refused as one that is not there (404) (not yet seen live)', async () => {
+        const world = makeWorld();
+        const head = world.commitFiles('Contoso Private', 'main', { 'secret.md': 'A private widget\n' });
+        world.commitFiles(DOCS, 'main', { 'README.md': 'A public widget\n' });
+        world.hideFromReader('Contoso Private');
+        const names = async (project: string | null) => (await world.discovery.listRepos(project)).map((repo) => repo.name);
+
+        expect(await names(CONTRACT_PROJECT)).toContain(DOCS);
+        expect(await names(CONTRACT_PROJECT)).not.toContain('Contoso Private');
+        expect(await names(null)).not.toContain('Contoso Private');
+        for (const ref of [null, 'main', head]) {
+          expect(isGone(await failure(world.discovery.readFile({ project: CONTRACT_PROJECT, repo: 'Contoso Private', path: 'secret.md', ref, maxBytes: 1_000 }))), String(ref)).toBe(true);
+          expect(isGone(await failure(world.discovery.listFolder({ project: CONTRACT_PROJECT, repo: 'Contoso Private', path: '/', ref }))), String(ref)).toBe(true);
+        }
+        expect((await world.discovery.searchCode({ text: 'widget', top: 10 })).hits.map((hit) => hit.repo)).toEqual([DOCS]);
+      });
+
+      it('lists a folder one level down at a commit, folders first, and tells a file and a path that is not there apart', async () => {
+        const world = makeWorld();
+        const head = world.commitFiles(DOCS, 'main', { 'README.md': 'Docs\n', 'docs/format.md': 'Format\n', 'docs/api/v1.md': 'API\n' });
+        const list = (path: string) => world.discovery.listFolder({ project: CONTRACT_PROJECT, repo: DOCS, path, ref: head });
+        const at = (path: string) => ({ project: CONTRACT_PROJECT, repo: DOCS, path, ref: { kind: 'commit', name: head, commit: head } });
+
+        expect(await list('/')).toEqual({
+          ...at('/'),
+          kind: 'folder',
+          entries: [
+            { path: '/docs', folder: true },
+            { path: '/README.md', folder: false },
+          ],
+        });
+        expect(await list('docs')).toEqual({
+          ...at('/docs'),
+          kind: 'folder',
+          entries: [
+            { path: '/docs/api', folder: true },
+            { path: '/docs/format.md', folder: false },
+          ],
+        });
+        expect(await list('README.md')).toEqual({ ...at('/README.md'), kind: 'file' });
+        expect(await list('nowhere')).toEqual({ ...at('/nowhere'), kind: 'missing' });
+      });
+
+      it("searches the code on the repos' default branches, in a repo or the whole project, with each file's branch, commit and matches", async () => {
+        const world = makeWorld();
+        const docs = world.commitFiles(DOCS, 'main', { 'docs/widgets.md': 'A Widget is a widget.\n', 'docs/other.md': 'Nothing here.\n' });
+        const web = world.commitFiles(CONTRACT_REPO, 'main', { 'src/widget.ts': 'export const widget = 1;\n' });
+        const byPath = (answer: CodeSearchAnswer) => ({ ...answer, hits: [...answer.hits].sort((a, b) => a.path.localeCompare(b.path)) });
+
+        expect(await world.discovery.searchCode({ text: 'widget', project: CONTRACT_PROJECT, repo: DOCS, top: 10 })).toEqual({
+          total: 1,
+          infoCode: 0,
+          hits: [{ project: CONTRACT_PROJECT, repo: DOCS, path: '/docs/widgets.md', branch: 'main', commit: docs, matches: 2 }],
+        });
+        expect(byPath(await world.discovery.searchCode({ text: 'widget', project: CONTRACT_PROJECT, top: 10 }))).toEqual({
+          total: 2,
+          infoCode: 0,
+          hits: [
+            { project: CONTRACT_PROJECT, repo: DOCS, path: '/docs/widgets.md', branch: 'main', commit: docs, matches: 2 },
+            { project: CONTRACT_PROJECT, repo: CONTRACT_REPO, path: '/src/widget.ts', branch: 'main', commit: web, matches: 1 },
+          ],
+        });
+        expect(await world.discovery.searchCode({ text: 'gadget', project: CONTRACT_PROJECT, top: 10 })).toEqual({ total: 0, infoCode: 0, hits: [] });
+      });
+
+      it('searches work items by their title and description, giving each one found with the passages that matched, without the highlighting', async () => {
+        const world = makeWorld();
+        const found = world.addTyped({ type: 'Feature', state: 'New', title: 'Gizmo export', fields: { 'System.Description': '<div>Export every gizmo as CSV</div>' } });
+        world.addTyped({ type: 'Bug', state: 'New', title: 'Unrelated', fields: { 'System.Description': '<div>Nothing to see</div>' } });
+
+        const answer = await world.discovery.searchWorkItems({ text: 'gizmo', project: CONTRACT_PROJECT, top: 10 });
+
+        expect(answer).toMatchObject({ total: 1, infoCode: 0, hits: [{ id: found, project: CONTRACT_PROJECT, type: 'Feature', state: 'New', title: 'Gizmo export' }] });
+        expect(answer.hits[0]!.highlights).toContain('Gizmo export');
+        expect(answer.hits[0]!.highlights.join(' ')).not.toMatch(/highlighthit/);
+      });
+
+      it('reads a work item whole by its ID alone, as a related item is read, with its links and what they lead to, and refuses one that is not there (404)', async () => {
+        const world = makeWorld();
+        const spec = world.addTyped({
+          type: 'Requirement',
+          state: 'Agreed',
+          title: 'Export format',
+          fields: { 'System.Description': '<div>Rows are comma separated</div>', 'Microsoft.VSTS.Common.AcceptanceCriteria': '<div>A header row</div>', 'Custom.RequirementID': '4.2' },
+        });
+        const other = world.addTyped({ type: 'User Story', state: 'Active', title: 'Write the exporter', fields: {} });
+        world.link(spec, other);
+
+        const read = await world.discovery.readWorkItem(spec);
+
+        expect(read).toMatchObject({
+          id: spec,
+          project: CONTRACT_PROJECT,
+          type: 'Requirement',
+          state: 'Agreed',
+          stateCategory: 'InProgress',
+          title: 'Export format',
+          attributes: [{ name: 'Requirement ID', value: '4.2' }],
+          fields: [
+            { name: 'Description', text: 'Rows are comma separated' },
+            { name: 'Acceptance Criteria', text: 'A header row' },
+          ],
+          links: [{ relation: 'Related', id: other, title: 'Write the exporter', type: 'User Story', state: 'Active' }],
+        });
+        expect(read.links[0]!.url).toMatch(new RegExp(`/_apis/wit/workItems/${other}$`, 'i'));
+        expect(read.rev).toBeGreaterThan(0);
+        world.deleteWorkItem(other);
+        expect(isGone(await failure(world.discovery.readWorkItem(other)))).toBe(true);
+      });
+
+      it("searches the wikis' pages, each by the page path a page is read by, and reads the project's own wiki found by its type, a page with the pages under it, and a code wiki's page (story 994, seen live 12 December 2026)", async () => {
+        const world = makeWorld();
+        world.writeWikiPage('/Design', '# Design\nEach Feature has a page.');
+        world.writeWikiPage('/Design/Export format - v2', 'Rows are tab separated.\nA gizmo per row.');
+        world.writeWikiPage('/Design/Import', 'Rows are read as they are.');
+        world.writeWikiPage('/Contributing', 'Run the tests.');
+        world.writeWikiPage('/API/Gizmos', 'A gizmo has an ID.', { name: 'Contoso Web API', type: 'codeWiki' });
+
+        const found = await world.discovery.searchWiki({ text: 'gizmo', project: CONTRACT_PROJECT, top: 10 });
+        const byPath = [...found.hits].sort((a, b) => a.path.localeCompare(b.path));
+
+        expect(found).toMatchObject({ total: 2, infoCode: 0 });
+        expect(byPath.map((hit) => [hit.project, hit.wiki, hit.path])).toEqual([
+          [CONTRACT_PROJECT, 'Contoso Web API', '/API/Gizmos'],
+          [CONTRACT_PROJECT, CONTRACT_WIKI.name, '/Design/Export format - v2'],
+        ]);
+        expect(byPath[1]!.highlights.join(' ')).toContain('A gizmo per row.');
+        expect(byPath.flatMap((hit) => hit.highlights).join(' ')).not.toMatch(/highlighthit/);
+        // A page is read by the path search gave it, in the project's own wiki when none is named.
+        expect(await world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: null, path: byPath[1]!.path })).toEqual({ kind: 'page', project: CONTRACT_PROJECT, wiki: CONTRACT_WIKI.name, path: '/Design/Export format - v2', content: 'Rows are tab separated.\nA gizmo per row.', subPages: [] });
+        expect(await world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: null, path: 'Design' })).toEqual({ kind: 'page', project: CONTRACT_PROJECT, wiki: CONTRACT_WIKI.name, path: '/Design', content: '# Design\nEach Feature has a page.', subPages: ['/Design/Export format - v2', '/Design/Import'] });
+        // The root is no page of its own: it lists the top pages.
+        expect(await world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: null, path: '/' })).toMatchObject({ kind: 'page', path: '/', content: '', subPages: ['/Design', '/Contributing'] });
+        expect(await world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: 'Contoso Web API', path: '/API/Gizmos' })).toMatchObject({ kind: 'page', wiki: 'Contoso Web API', content: 'A gizmo has an ID.' });
+      });
+
+      it('tells a wiki page that is not there and a project with no wiki of its own apart, and refuses a wiki that is not there (404) (story 994, seen live 12 December 2026)', async () => {
+        const world = makeWorld();
+        world.writeWikiPage('/API/Gizmos', 'A gizmo has an ID.', { name: 'Contoso Web API', type: 'codeWiki' });
+
+        expect(await world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: null, path: '/Design' })).toEqual({ kind: 'no-wiki', project: CONTRACT_PROJECT, wikis: ['Contoso Web API'] });
+        expect(await world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: 'Contoso Web API', path: '/Nowhere' })).toEqual({ kind: 'missing', project: CONTRACT_PROJECT, wiki: 'Contoso Web API', path: '/Nowhere' });
+        const refused = await failure(world.discovery.readWikiPage({ project: CONTRACT_PROJECT, wiki: 'No Such Wiki', path: '/' }));
+        expect(isGone(refused)).toBe(true);
+        expect(refused).toMatchObject({ typeKey: 'WikiNotFoundException' });
+      });
+
+      it("lists the project's pipeline runs newest first, of a pipeline, on a branch and of a result, and reads one with its failed steps, and refuses one that is not there (404) (story 994, seen live 12 December 2026)", async () => {
+        const world = makeWorld();
+        const web = { id: 1, name: 'Contoso Web CI' };
+        const docs = { id: 3, name: 'Contoso Docs CI' };
+        const passed = world.addRun([{ name: 'Build', steps: [{ name: 'Test', result: 'succeeded', log: ['ok'] }] }], { pipeline: web, branch: 'refs/heads/main' });
+        const failed = world.addRun([{ name: 'Build', steps: [{ name: 'Test', result: 'failed', errors: ['Bash exited with code 1.'], log: ['npm test', '1 failed'] }] }], { pipeline: web, branch: 'refs/heads/main' });
+        const other = world.addRun([{ name: 'Build', steps: [{ name: 'Lint', result: 'succeeded' }] }], { pipeline: docs, branch: 'refs/pull/7/merge' });
+        const ids = async (query: { pipeline?: number; branch?: string; result?: string }) =>
+          (await world.discovery.listPipelineRuns({ project: CONTRACT_PROJECT, pipeline: query.pipeline ?? null, branch: query.branch ?? null, result: query.result ?? null, top: 10 })).map((run) => run.id);
+
+        expect(await ids({})).toEqual([other, failed, passed]);
+        expect(await ids({ pipeline: web.id })).toEqual([failed, passed]);
+        expect(await ids({ branch: 'refs/pull/7/merge' })).toEqual([other]);
+        expect(await ids({ result: 'failed' })).toEqual([failed]);
+        const [listed] = await world.discovery.listPipelineRuns({ project: CONTRACT_PROJECT, pipeline: web.id, branch: null, result: 'failed', top: 10 });
+        expect(listed).toMatchObject({ id: failed, pipeline: web, status: 'completed', result: 'failed', branch: 'refs/heads/main' });
+        expect(listed!.number).not.toBe('');
+        expect(Date.parse(listed!.queued ?? '')).toBeLessThanOrEqual(Date.parse(listed!.finished ?? ''));
+
+        expect(await world.discovery.readPipelineRun({ project: CONTRACT_PROJECT, run: failed, steps: 5, lines: 1 })).toEqual({
+          ...listed,
+          failed: { total: 1, steps: [{ step: 'Test', job: 'Build', errors: ['Bash exited with code 1.'], logTail: ['1 failed'], logLines: 2, command: null }] },
+          refused: [],
+        });
+        expect((await world.discovery.readPipelineRun({ project: CONTRACT_PROJECT, run: passed, steps: 5, lines: 1 })).failed).toEqual({ total: 0, steps: [] });
+        const refused = await failure(world.discovery.readPipelineRun({ project: CONTRACT_PROJECT, run: 999_999, steps: 5, lines: 1 }));
+        expect(isGone(refused)).toBe(true);
+        expect(refused).toMatchObject({ typeKey: 'BuildNotFoundException' });
+      });
+
+      it("lists a repo's pull requests newest first, of a status and with any of some words in the title, and reads one with its whole description and the threads people wrote, and refuses one that is not there (404) (story 994, seen live 12 December 2026)", async () => {
+        const world = makeWorld();
+        // Longer than the 400 characters a list gives of a description.
+        const description = `Exports rows as CSV. ${'Each row is one gizmo. '.repeat(30)}`;
+        const done = world.publishPullRequest(CONTRACT_REPO, {
+          title: 'Export gizmos as CSV',
+          description,
+          status: 'completed',
+          author: 'Ana Author',
+          source: 'feature/export',
+          threads: [
+            { status: 'fixed', filePath: 'src/export.ts', line: 12, comments: [{ author: 'Ben Reviewer', text: 'Quote the fields.' }, { author: 'Ana Author', text: 'Done.' }] },
+            { status: 'closed', comments: [{ author: 'Ben Reviewer', text: 'Tab separated next time?' }] },
+          ],
+        });
+        const open = world.publishPullRequest(CONTRACT_REPO, { title: 'Import gizmos', description: 'Reads CSV.', status: 'active', author: 'Ana Author', source: 'feature/import' });
+        const ids = async (status: 'active' | 'completed' | 'abandoned' | 'all', title: string | null = null) => (await world.discovery.listPullRequests({ project: CONTRACT_PROJECT, repo: CONTRACT_REPO, status, title, top: 10 })).map((pull) => pull.id);
+
+        expect(await ids('all')).toEqual([open, done]);
+        expect(await ids('active')).toEqual([open]);
+        expect(await ids('completed')).toEqual([done]);
+        // Any one of the words, whole, in any case and order: a part of a word finds nothing.
+        expect(await ids('all', 'EXPORT')).toEqual([done]);
+        expect(await ids('all', 'csv gizmos')).toEqual([open, done]);
+        expect(await ids('all', 'nothing export')).toEqual([done]);
+        expect(await ids('all', 'expo')).toEqual([]);
+        expect(await ids('all', 'nothing like it')).toEqual([]);
+
+        const read = await world.discovery.readPullRequest({ project: CONTRACT_PROJECT, repo: CONTRACT_REPO, id: done });
+        expect(read).toMatchObject({ id: done, project: CONTRACT_PROJECT, repo: CONTRACT_REPO, title: 'Export gizmos as CSV', status: 'completed', isDraft: false, author: 'Ana Author', source: 'feature/export', target: 'main', description });
+        expect(read.closed).not.toBeNull();
+        expect(read.threads.map(({ id: _id, ...thread }) => thread)).toEqual([
+          { status: 'fixed', filePath: '/src/export.ts', line: 12, comments: [{ author: 'Ben Reviewer', text: 'Quote the fields.' }, { author: 'Ana Author', text: 'Done.' }] },
+          { status: 'closed', filePath: null, line: null, comments: [{ author: 'Ben Reviewer', text: 'Tab separated next time?' }] },
+        ]);
+        const refused = await failure(world.discovery.readPullRequest({ project: CONTRACT_PROJECT, repo: CONTRACT_REPO, id: 999 }));
+        expect(isGone(refused)).toBe(true);
+      });
+
+      it("reads a work item's comments by its ID alone, newest first, the factory's and people's, as many as asked, with how many it has (story 994, seen live 12 December 2026)", async () => {
+        const world = makeWorld();
+        const item = world.addWorkItem([], 'owner@example.com');
+        world.commentOn(item, 'Ana Author', 'Rows are **comma** separated.');
+        world.commentOn(item, 'Ben Reviewer', 'Decided: tab separated.');
+        await world.workItems.addComment(CONTRACT_PROJECT, item, 'The plan is ready.');
+
+        const read = await world.discovery.readWorkItemComments(item, 2);
+
+        expect(read).toMatchObject({ id: item, project: CONTRACT_PROJECT, total: 3 });
+        expect(read.comments.map((comment) => comment.author)).toEqual(['Sigil Factory', 'Ben Reviewer']);
+        expect(read.comments[0]!.text).toContain('The plan is ready.');
+        expect(read.comments[1]!.text).toBe('Decided: tab separated.');
+        expect((await world.discovery.readWorkItemComments(item, 10)).comments.at(-1)!.text).toBe('Rows are **comma** separated.');
+        world.deleteWorkItem(item);
+        expect(isGone(await failure(world.discovery.readWorkItemComments(item, 10)))).toBe(true);
+      });
+
+      it('reads a work item as it was at an earlier revision and at its latest, and refuses a revision it never had (404) (story 898)', async () => {
+        const world = makeWorld();
+        const spec = world.addWorkItem([], 'owner@example.com');
+        world.editStory(spec, { description: ['Rows are comma separated'] }, 'ana@example.com');
+        const first = await world.discovery.readWorkItem(spec);
+        world.editStory(spec, { description: ['Rows are tab separated'] }, 'ana@example.com');
+        world.moveTo(spec, 'Active', 'ana@example.com');
+        const now = await world.discovery.readWorkItem(spec);
+
+        expect(now.rev).toBeGreaterThan(first.rev);
+        expect(await world.discovery.readWorkItemAt(spec, first.rev)).toMatchObject({ id: spec, rev: first.rev, project: CONTRACT_PROJECT, title: first.title, state: 'New', fields: [{ name: 'Description', text: 'Rows are comma separated' }] });
+        expect(await world.discovery.readWorkItemAt(spec, now.rev)).toMatchObject({ id: spec, rev: now.rev, state: 'Active', fields: [{ name: 'Description', text: 'Rows are tab separated' }] });
+        expect(isGone(await failure(world.discovery.readWorkItemAt(spec, now.rev + 1)))).toBe(true);
+      });
     });
   });
 }
