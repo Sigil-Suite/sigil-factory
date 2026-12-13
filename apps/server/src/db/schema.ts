@@ -16,6 +16,22 @@ export interface JobWaitingFor {
   until: number;
 }
 
+/**
+ * The plan's work item a job wrote or built from (`jobs.plan`): a plan job's own result, with the approved plan it
+ * superseded when it wrote a new one beside it; an implement job's source, the plan and revision it built from.
+ */
+export type JobPlan =
+  | {
+      role: 'wrote' | 'built';
+      id: number;
+      type: string;
+      rev: number;
+      state: string;
+      superseded?: { id: number; type: string } | null;
+    }
+  /** A plan job that succeeded and kept its plan only in the work item's comment: no plan work item was written. */
+  | { role: 'comment' };
+
 /** One agent run for one stage of one work item. Timestamps are Unix milliseconds. */
 export const jobs = sqliteTable(
   'jobs',
@@ -142,6 +158,8 @@ export const jobs = sqliteTable(
      * for Jobs at once divides the job's CPU time by (`usageFiguresSince`).
      */
     waitedMs: integer('waited_ms').notNull().default(0),
+    /** The plan's work item the job wrote (a plan job) or built from (implement), for its page. Null for any other job, and for one from before this was kept. */
+    plan: text('plan', { mode: 'json' }).$type<JobPlan>(),
   },
   (table) => [
     index('jobs_status_created_idx').on(table.status, table.createdAt),

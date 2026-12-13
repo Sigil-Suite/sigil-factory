@@ -13,6 +13,7 @@ import {
   type DrainState,
   type HealthView,
   type JobDetailView,
+  type JobPlanView,
   type JobEventView,
   type JobFeatureRun,
   type JobStatus,
@@ -43,7 +44,7 @@ import {
 import { BEARER_REFUSED } from '../ado/client.js';
 import { ADO_CREDENTIAL_NAMES } from '../credentials/choices.js';
 import type { ReaderAccess } from '../credentials/reader-access.js';
-import type { AuditRow, JobEventRow, JobRow } from '../db/schema.js';
+import type { AuditRow, JobEventRow, JobPlan, JobRow } from '../db/schema.js';
 import { retentionNotes } from '../retention/policy.js';
 import { agentToldView } from '../records/record.js';
 import { isStage } from '../stages/definitions.js';
@@ -120,6 +121,25 @@ export const workItemUrl = (organizationUrl: string | null, project: string, wor
 export const pullRequestUrl = (organizationUrl: string | null, project: string, repo: string, pullRequestId: number | null) =>
   organizationUrl && pullRequestId ? `${organizationUrl}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${pullRequestId}` : null;
 
+/** The plan's work item a job wrote or built from, with the pages of the work items in Azure DevOps; null for a job that kept none. */
+export function jobPlanView(plan: JobPlan | null, project: string, organizationUrl: string | null): JobPlanView | null {
+  if (!plan) {
+    return null;
+  }
+  if (plan.role === 'comment') {
+    return { role: 'comment' };
+  }
+  return {
+    role: plan.role,
+    id: plan.id,
+    type: plan.type,
+    rev: plan.rev,
+    state: plan.state,
+    url: workItemUrl(organizationUrl, project, plan.id),
+    superseded: plan.superseded ? { ...plan.superseded, url: workItemUrl(organizationUrl, project, plan.superseded.id) } : null,
+  };
+}
+
 /**
  * One job with its limits and its links into Azure DevOps, and what its agent was told, from
  * the stored texts the job refers to (`texts`). For a rerun with feedback, the earlier job is
@@ -139,6 +159,7 @@ export function jobDetailView(
     maxCostUsd,
     workItemUrl: workItemUrl(organizationUrl, job.project, job.workItemId),
     pullRequestUrl: pullRequestUrl(organizationUrl, job.project, job.repo, job.pullRequestId),
+    plan: jobPlanView(job.plan, job.project, organizationUrl),
     transcriptRemovedAt: job.transcriptRemovedAt,
     rerun: job.feedbackComments === null ? null : { feedbackComments: job.feedbackComments, previousJobId: previousJobKept ? job.previousJobId : null },
     told: agentToldView(job, texts),

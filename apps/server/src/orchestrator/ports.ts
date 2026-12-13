@@ -881,7 +881,7 @@ export type StageOutcome =
        */
       mergedTarget?: boolean;
       /** For a plan written into a work item of its own: which, its revision once written and its page, and whether it is approved by its state or by the tag. */
-      plan?: { id: number; type: string; rev: number; url: string; approval: 'state' | 'tag' };
+      plan?: { id: number; type: string; rev: number; url: string; approval: 'state' | 'tag'; state?: string; superseded?: { id: number; type: string } | null };
       /**
        * For a story's refine job in a Feature run: what the job has for the story. `comment` is
        * false when it found the story ready as it is, and `summary` is then not posted;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { memoryWords, roleRefusal, STAGES, type AgentTold, type JobDetailView, type JobEventView, type JobHoldoutView, type JobView, type Stage, workItemInSentence, workItemLabel } from '@sigil-factory/shared';
 import { useEffect, useMemo, useState } from 'react';
-import { count, duration, errorParts, jobStatusLabel, jobStatusTone, money, plural, shortId, STAGE_LABELS, stageLabel, startedBy, waitingText, when } from '../format.js';
+import { count, duration, errorParts, jobStatusLabel, jobStatusTone, money, planRows, plural, shortId, STAGE_LABELS, stageLabel, startedBy, waitingText, when, type PlanRow } from '../format.js';
 import { Markdown } from '../markdown-view.js';
 import { SavedRecord, useRecordExports } from '../records.js';
 import { useResource } from '../resource.js';
@@ -95,6 +95,16 @@ export function JobDetail({ id }: { id: string }) {
 
   // The reload after a cancel has landed, with the job or with the reason it could not be read.
   useEffect(() => setCancelSent(false), [detail.data, detail.error]);
+
+  // What a job wrote or built from, such as its plan, is known once it has finished, and only the full read carries it: read it again then.
+  const endedLive = update?.id === id && update.status !== 'queued' && update.status !== 'running';
+  const loadedActive = detail.data?.status === 'queued' || detail.data?.status === 'running';
+  const { reload } = detail;
+  useEffect(() => {
+    if (endedLive && loadedActive) {
+      reload();
+    }
+  }, [endedLive, loadedActive, reload]);
 
   if (!detail.data) {
     return (
@@ -398,13 +408,34 @@ export function JobDetail({ id }: { id: string }) {
                   `#${job.pullRequestId}`
                 )}
               </dd>
+              {planRows(job).map((row) => (
+                <PlanRowView key={row.label} row={row} />
+              ))}
               <dt>Work item</dt>
-              <dd>{job.status === 'succeeded' ? 'Comment posted' : '–'}</dd>
+              <dd>{job.status !== 'succeeded' ? '–' : job.workItemUrl ? <a href={job.workItemUrl} target="_blank" rel="noreferrer">Comment posted</a> : 'Comment posted'}</dd>
             </dl>
           </section>
         </aside>
       </div>
     </main>
+  );
+}
+
+/** One row of the Outputs card naming a plan's work item, linked to it when its page is known. */
+function PlanRowView({ row }: { row: PlanRow }) {
+  return (
+    <>
+      <dt>{row.label}</dt>
+      <dd>
+        {row.url ? (
+          <a href={row.url} target="_blank" rel="noreferrer">
+            {row.text}
+          </a>
+        ) : (
+          row.text
+        )}
+      </dd>
+    </>
   );
 }
 

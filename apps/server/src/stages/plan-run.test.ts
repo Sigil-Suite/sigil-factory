@@ -167,7 +167,7 @@ describe("writing a plan job's result into its work item", () => {
 
     const [plan] = await gateway.childrenOfType(PROJECT, 42, 'Plan');
     expect(plan).toMatchObject({ title: 'Plan: Add export', state: 'Draft', description: '1. Add it.', tags: ['factory:plan-item'] });
-    expect(written).toEqual({ note: expect.stringContaining(`[Plan #${plan!.id}]`), plan: { id: plan!.id, type: 'Plan', rev: plan!.rev, url: plan!.url, approval: 'state' } });
+    expect(written).toEqual({ note: expect.stringContaining(`[Plan #${plan!.id}]`), plan: { id: plan!.id, type: 'Plan', rev: plan!.rev, url: plan!.url, approval: 'state', state: 'Draft', superseded: null } });
   });
 
   it("assigns a new plan to the work item's owner, and to nobody for a work item assigned to nobody", async () => {
@@ -210,7 +210,7 @@ describe("writing a plan job's result into its work item", () => {
       [true, 'Superseded', 'Approved text.'],
       [false, 'Draft', 'Revised text.'],
     ]);
-    expect(written).toMatchObject({ note: expect.stringContaining('was approved, so it was left as it was and moved to Superseded') });
+    expect(written).toMatchObject({ note: expect.stringContaining('was approved, so it was left as it was and moved to Superseded'), plan: { state: 'Draft', superseded: { id: approved.id, type: 'Plan' } } });
     expect(gateway.comments.find((comment) => comment.id === approved.id)?.markdown).toContain('so this plan was left as it was and moved to Superseded');
   });
 

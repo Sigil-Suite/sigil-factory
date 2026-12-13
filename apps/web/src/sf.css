@@ -28,6 +28,7 @@ html{scroll-padding-top:calc(var(--top-h,57px) + 8px)}
 .sf .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .sf .card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 14px 12px}
 .sf .muted{color:var(--muted)}
+.sf .version{margin:0;padding:3px 24px 0;font-size:11.5px}
 .sf .mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:12px}
 .sf .pill{display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:4px;font-size:11.5px;font-weight:600;line-height:20px;white-space:nowrap;background:var(--idle-soft);color:var(--idle)}
 .sf .pill i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}

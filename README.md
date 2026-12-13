@@ -6,7 +6,8 @@ address review comments, add tests, release notes), writes the results back as c
 and provides a dashboard for jobs, costs, transcripts and settings.
 
 This page is for developers working on the factory. To install and run it, start with
-[docs/installing.md](docs/installing.md). To have Claude Code help you write work items for
+[docs/installing.md](docs/installing.md). 
+
 it, install the [plugin](docs/claude-plugin.md):
 `/plugin marketplace add Sigil-Suite/sigil-plugins`, then
 `/plugin install sigil-factory@sigil-suite`.
@@ -112,7 +113,7 @@ in `deploy/` are for Version 2 and not supported yet. For working on the code:
 | `npm run dev:server`, `npm run dev:web` | Run the server and the dashboard for development |
 | `npm run test:coverage` | Runs every tier with coverage and prints what each covers by folder; reports are written to `coverage/`. `npm run coverage:docs` then writes that table into [docs/testing.md](docs/testing.md#figures) |
 | `npm run settings:docs` | Writes the list of settings in [docs/settings.md](docs/settings.md) from the settings registry; `npm run lint` fails when it is out of date |
-| `npm run skill:docs` | Writes the reference files of the [work item skill](docs/work-item-skill.md) in `skills/` from the docs; `npm run lint` fails when they are out of date |
+| `npm run skill:docs` | Writes the reference files of the [plugin's skills](docs/claude-plugin.md) in `skills/` from the docs; `npm run lint` fails when they are out of date |
 | `npm run docs:screenshots` | After `npm run build`, takes the dashboard's screenshots in `docs/images`, light and dark, with a fake Azure DevOps; see [docs/publishing.md](docs/publishing.md#screenshots) |
 | `npm run wiki -- --out <folder> --deny <deny list>` | Makes the GitHub wiki from `docs/`; `npm run lint` fails when a guide links to something missing or a screenshot is shown nowhere. See [docs/publishing.md](docs/publishing.md#the-wiki) |
 | `npm run package -- --out <folder>` | After `npm run build`, makes the install package the installers copy; see [docs/installing.md](docs/installing.md#the-package) |
@@ -172,7 +173,7 @@ GitHub; to change the factory for yourself, fork it under its licence. See
 | [docs/playbooks/plans.md](docs/playbooks/plans.md) | Plans as work items: adding the Plan type to a process, approving a plan, the Task fallback |
 | [docs/using-the-factory.md](docs/using-the-factory.md) | Tags, stages, plan approval, limits and the other rules for what runs |
 | [docs/work-item-skill.md](docs/work-item-skill.md) | The Claude skill that writes and checks work items for the factory and explains its tags: installing it, using it, keeping it in step with the docs |
-| [docs/claude-plugin.md](docs/claude-plugin.md) | The Claude Code plugin that carries the skill, and its marketplace: installing and updating it, where it is, publishing it at a release |
+| [docs/claude-plugin.md](docs/claude-plugin.md) | The Claude Code plugin that carries the skills (work items, setting up an installed factory, its admin command), and its marketplace: installing and updating it, where it is, publishing it at a release |
 | [docs/settings.md](docs/settings.md) | Every setting a project or repo can set differently: what it takes, where it is changed, what it records |
 | [docs/dashboard.md](docs/dashboard.md) | The screens, users and roles, sensitive changes, the audit log |
 | [docs/integrations.md](docs/integrations.md) | Slack and Teams notifications, Azure DevOps webhooks |

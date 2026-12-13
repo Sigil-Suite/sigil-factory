@@ -25,6 +25,7 @@ import { JobActions } from '../orchestrator/actions.js';
 import { StartError } from '../orchestrator/intake.js';
 import { FakeWorkItemGateway } from '../orchestrator/fakes.js';
 import { PlanTypes } from '../orchestrator/plan-types.js';
+import { readFactoryVersion } from '../records/export.js';
 import { ReferenceRuns } from '../reference/store.js';
 
 const PROJECT = 'Contoso Labs';
@@ -174,10 +175,18 @@ describe('dashboard API', () => {
   });
 
   it('is closed to anyone who is not signed in', async () => {
-    for (const url of ['/api/overview', '/api/jobs', '/api/health', '/api/settings', '/api/analytics']) {
+    for (const url of ['/api/overview', '/api/jobs', '/api/health', '/api/settings', '/api/analytics', '/api/version']) {
       expect((await app.inject({ method: 'GET', url })).statusCode, url).toBe(401);
     }
     expect((await app.inject({ method: 'POST', url: '/api/settings/refresh', headers: { [CSRF_HEADER]: '1' } })).statusCode).toBe(401);
+  });
+
+  it("gives the version and commit the installed package says, the same the record export names", async () => {
+    const answer = await get('/api/version');
+
+    expect(answer.statusCode).toBe(200);
+    expect(answer.json()).toEqual(readFactoryVersion());
+    expect(answer.json().version).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   describe('jobs', () => {
@@ -487,7 +496,22 @@ describe('dashboard API', () => {
         pullRequestUrl: 'https://dev.azure.com/example/Contoso%20Labs/_git/Contoso%20Web/pullrequest/16',
       });
       expect(detail.rerun).toBeNull();
+      expect(detail.plan).toBeNull();
       expect((await get('/api/jobs/unknown')).statusCode).toBe(404);
+    });
+
+    it('shows the plan a job wrote or built from, linked, and the one a plan superseded', async () => {
+      const wrote = await jobs.create(newJob({ stage: 'plan' }));
+      await jobs.claimNext();
+      await jobs.finish(wrote.id, { status: 'succeeded', plan: { role: 'wrote', id: 77, type: 'Plan', rev: 1, state: 'Draft', superseded: { id: 70, type: 'Plan' } } });
+      const built = await jobs.create(newJob({ stage: 'implement' }));
+      await jobs.claimNext();
+      await jobs.recordPlan(built.id, { role: 'built', id: 77, type: 'Plan', rev: 3, state: 'Approved' });
+      await jobs.finish(built.id, { status: 'succeeded' });
+      const page = (id: number) => `https://dev.azure.com/example/Contoso%20Labs/_workitems/edit/${id}`;
+
+      expect((await get(`/api/jobs/${wrote.id}`)).json().plan).toEqual({ role: 'wrote', id: 77, type: 'Plan', rev: 1, state: 'Draft', url: page(77), superseded: { id: 70, type: 'Plan', url: page(70) } });
+      expect((await get(`/api/jobs/${built.id}`)).json().plan).toEqual({ role: 'built', id: 77, type: 'Plan', rev: 3, state: 'Approved', url: page(77), superseded: null });
     });
 
     it("shows a job's turn limit: its repo's in force while it waits, then the one it started with", async () => {

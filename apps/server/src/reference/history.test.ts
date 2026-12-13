@@ -61,6 +61,7 @@ const job = (over: Partial<JobRow> = {}): JobRow => ({
   waitingSince: null,
   waitingFor: null,
   waitedMs: 0,
+  plan: null,
   ...over,
 });
 

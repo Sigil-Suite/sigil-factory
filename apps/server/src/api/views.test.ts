@@ -17,6 +17,7 @@ import {
   jobEventView,
   jobExportEvents,
   jobExportRows,
+  jobPlanView,
   jobStreamState,
   jobWaitView,
   jobView,
@@ -88,6 +89,7 @@ const job = (overrides: Partial<JobRow> = {}): JobRow => ({
   waitingSince: null,
   waitingFor: null,
   waitedMs: 0,
+  plan: null,
   ...overrides,
 });
 
@@ -137,6 +139,29 @@ describe('jobs', () => {
     }
     expect(jobWaitView({ status: 'running', waitingSince: null, waitingFor })).toBeNull();
     expect(jobWaitView({ status: 'running', waitingSince: T0, waitingFor: null })).toBeNull();
+  });
+
+  it("gives the plan a plan job wrote, with its page and the plan it superseded", () => {
+    const wrote = { role: 'wrote' as const, id: 1053, type: 'Plan', rev: 2, state: 'Draft', superseded: null };
+    expect(jobPlanView(wrote, 'Contoso Labs', ORG)).toEqual({ ...wrote, url: `${ORG}/Contoso%20Labs/_workitems/edit/1053`, superseded: null });
+    expect(jobPlanView({ ...wrote, superseded: { id: 1050, type: 'Plan' } }, 'Contoso Labs', ORG)).toMatchObject({ superseded: { id: 1050, type: 'Plan', url: `${ORG}/Contoso%20Labs/_workitems/edit/1050` } });
+    // A record kept before the superseded plan was named has none.
+    expect(jobPlanView({ role: 'wrote', id: 1053, type: 'Plan', rev: 2, state: 'Draft' }, 'Contoso Labs', ORG)).toMatchObject({ superseded: null });
+  });
+
+  it('gives the plan an implement job built from, and no link while the organization is not known', () => {
+    const built = { role: 'built' as const, id: 1053, type: 'Plan', rev: 3, state: 'Approved' };
+    expect(jobPlanView(built, 'Contoso Labs', null)).toEqual({ ...built, url: null, superseded: null });
+  });
+
+  it("gives a plan job's record that its plan is only in the comment", () => {
+    expect(jobPlanView({ role: 'comment' }, 'Contoso Labs', ORG)).toEqual({ role: 'comment' });
+  });
+
+  it('gives no plan to a job that kept none, and carries a kept one in the job detail', () => {
+    expect(jobPlanView(null, 'Contoso Labs', ORG)).toBeNull();
+    expect(jobDetailView(job(), ORG, 5).plan).toBeNull();
+    expect(jobDetailView(job({ stage: 'plan', plan: { role: 'wrote', id: 1053, type: 'Plan', rev: 1, state: 'Draft' } }), ORG, 5).plan).toMatchObject({ role: 'wrote', id: 1053, url: `${ORG}/Contoso%20Labs/_workitems/edit/1053` });
   });
 
   it('says whether the factory started the job by itself', () => {

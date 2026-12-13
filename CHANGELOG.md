@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.3.0
+
+A release with one feature and a bug fix.
+
+### Features
+
+- **The Claude Code plugin can set up and look after a factory.** Beside the work item skill,
+  the plugin has a setup skill, which walks a person through the first setup one step at a
+  time, and an admin skill for the server's everyday tasks. Both run the admin command for
+  the person, on the factory computer or over SSH. See
+  [The setup and admin skills](docs/claude-plugin.md#the-setup-and-admin-skills).
+
+### Bug Fixes
+
+- **The dashboard shows which version of the factory is running**, and a job's page links to
+  the plan it wrote or built from. Before, neither was shown anywhere.
+
+### Known Limitations
+
+- **The admin command on Windows, and over SSH to Windows, has not been tried** with the
+  setup and admin skills.
+- **A plugin from a private repo outside the factory's Azure DevOps organization is not
+  fetched**, nor one from an SSH address: the factory has no credentials to give them.
+- **What an agent reads through discovery is shown to everyone who can see the job**: its
+  transcript on the dashboard, the Plan work item and the pull request. Give the reader
+  identity only the projects those people may read.
+
 ## 1.2.0
 
 A release with two features and a bug fix.

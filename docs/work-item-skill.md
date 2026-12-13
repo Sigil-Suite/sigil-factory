@@ -102,6 +102,12 @@ say different things:
   the docs no longer have, or have twice, fails `npm run skill:docs` and lint, naming the
   heading and the file: put the heading back, or change the list. To add a topic, add an
   entry to the list and a link to its file in `SKILL.md`.
+- The plugin's other two skills, [setup and admin](claude-plugin.md#the-setup-and-admin-skills),
+  are written the same way from their own lists, `SETUP_REFERENCE` and `ADMIN_REFERENCE`;
+  `PLUGIN_SKILLS` in the same file names every skill and its list, and lint fails for a folder
+  of `skills` that is not on it. A section can be given a `title` of its own, for a heading
+  that several pages have, such as each playbook's "First sign-in": one file with the same
+  heading twice fails, since a link would lead only to the first.
 - A screenshot on a line of its own in those sections is left out of the reference: the
   skill holds no images, and the words beside each picture say what it shows.
 - A heading about Feature runs can be in the list before its section is written, named in
@@ -120,4 +126,8 @@ say different things:
   the repo in its Description and the bug template in its Repro Steps, as the factory's own
   reader of the repo line finds it, and the Feature template names none; that the templates
   write their placeholders in braces; and that every `factory:` tag the hand-written files
-  name is one the reference files name.
+  name is one the reference files name. The same holds for each skill of the plugin, the
+  templates aside, and so does one more check: every admin command a hand-written file runs
+  in its code (the word after `sigil-factory`) and every option it gives (`--deadline`) is in
+  the code of the skill's reference files, so a skill cannot teach a command or an option
+  the docs do not have.

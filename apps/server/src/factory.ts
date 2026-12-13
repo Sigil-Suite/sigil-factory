@@ -616,7 +616,10 @@ export async function startFactory(deps: FactoryDependencies): Promise<FactorySt
     slackApproval,
     isFactoryApprover,
     // What implement built from is kept with the job, for its record.
-    recordPlan: (job, built) => jobs.appendEvent(job.id, 'plan', { id: built.id, type: built.type, rev: built.rev, state: built.state, sha256: built.sha256, approval: built.approval }).then(() => undefined),
+    recordPlan: async (job, built) => {
+      await jobs.appendEvent(job.id, 'plan', { id: built.id, type: built.type, rev: built.rev, state: built.state, sha256: built.sha256, approval: built.approval });
+      await jobs.recordPlan(job.id, { role: 'built', id: built.id, type: built.type, rev: built.rev, state: built.state });
+    },
     platform,
     // The repo's setup and verification commands run in the sandbox runtime, kept from the same folders as the agent's.
     serviceFolders: deps.agentSandbox,

@@ -342,6 +342,23 @@ describe('JobRepository', () => {
   describe('what a job keeps for its record', () => {
     const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
+    it('keeps the plan a plan job wrote and the plan an implement job built from, and none for a job with neither', async () => {
+      const planned = await repo.create({ ...sample, stage: 'plan' });
+      const built = await repo.create({ ...sample, workItemId: 43 });
+      const other = await repo.create({ ...sample, workItemId: 44 });
+      await repo.claimNext();
+      await repo.claimNext();
+      await repo.claimNext();
+
+      await repo.finish(planned.id, { status: 'succeeded', plan: { role: 'wrote', id: 77, type: 'Plan', rev: 2, state: 'Draft', superseded: { id: 70, type: 'Plan' } } });
+      await repo.recordPlan(built.id, { role: 'built', id: 77, type: 'Plan', rev: 3, state: 'Approved' });
+      await repo.finish(other.id, { status: 'succeeded' });
+
+      expect((await repo.get(planned.id))?.plan).toEqual({ role: 'wrote', id: 77, type: 'Plan', rev: 2, state: 'Draft', superseded: { id: 70, type: 'Plan' } });
+      expect((await repo.get(built.id))?.plan).toEqual({ role: 'built', id: 77, type: 'Plan', rev: 3, state: 'Approved' });
+      expect((await repo.get(other.id))?.plan).toBeNull();
+    });
+
     it('stores what the agent was told, each text once by its SHA-256, and the job\u2019s reference to each', async () => {
       const first = await repo.create(sample);
       const second = await repo.create({ ...sample, workItemId: 43 });

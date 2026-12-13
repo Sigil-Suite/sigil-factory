@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import {
+  ADMIN_REFERENCE,
+  ADMIN_SKILL_NAME,
   anchorOf,
   docHeadings,
   fencedLines,
   findSection,
   linkTarget,
   NOT_WRITTEN_YET,
+  PLUGIN_SKILLS,
+  SETUP_REFERENCE,
+  SETUP_SKILL_NAME,
   SKILL_FOLDER,
   SKILL_NAME,
   SKILL_REFERENCE,
@@ -17,6 +22,7 @@ import {
   writeSkillReference,
   type FoundSection,
   type ReferenceFile,
+  type SectionPick,
 } from './skill-reference.js';
 
 const GUIDE = 'docs/guide.md';
@@ -303,6 +309,47 @@ describe('writing the reference', () => {
     expect(files['feature-runs.md']).toContain("**Not in the docs yet:** \"One\", \"Two\". The factory's docs do not cover these yet. Say so when asked about them, and do not guess.");
   });
 
+  it('gives a section the title it is given, in its heading, in the contents and in the links that lead to it', () => {
+    const linux = '# Linux\n\n## First sign-in\n\nPrint the code.\n\n## Day to day\n\nSee [the first sign-in](#first-sign-in).\n';
+    const macos = '# macOS\n\n## First sign-in\n\nPrint it here.\n';
+    const titled: ReferenceFile[] = [
+      {
+        file: 'sign-in.md',
+        title: 'Signing in',
+        about: 'Each platform.',
+        sections: [
+          { doc: 'docs/linux.md', heading: 'First sign-in', title: 'On Linux' },
+          { doc: 'docs/macos.md', heading: 'First sign-in', title: 'On macOS' },
+        ],
+      },
+      { file: 'daily.md', title: 'Daily', about: 'Day to day.', sections: [{ doc: 'docs/linux.md', heading: 'Day to day' }] },
+    ];
+    const { files, problems } = writeSkillReference({ 'docs/linux.md': linux, 'docs/macos.md': macos }, titled, []);
+    expect(problems).toEqual([]);
+    expect(files['sign-in.md']).toContain('- [On Linux](#on-linux)\n- [On macOS](#on-macos)\n');
+    expect(files['sign-in.md']).toContain('## On Linux\n\nPrint the code.\n\n## On macOS\n\nPrint it here.\n');
+    expect(files['sign-in.md']).not.toContain('First sign-in');
+    expect(files['daily.md']).toContain('See [the first sign-in](sign-in.md#on-linux).');
+  });
+
+  it('fails, naming the list, when one file would have the same heading twice', () => {
+    const pages = { 'docs/linux.md': '## First sign-in\n\nOne.\n', 'docs/macos.md': '## First sign-in\n\nTwo.\n' };
+    const linux: SectionPick = { doc: 'docs/linux.md', heading: 'First sign-in' };
+    const macos: SectionPick = { doc: 'docs/macos.md', heading: 'First sign-in' };
+    const twice = (sections: SectionPick[]): ReferenceFile[] => [{ file: 'sign-in.md', title: 'Signing in', about: 'Each platform.', sections }];
+    expect(writeSkillReference(pages, twice([linux, macos]), [], 'SETUP_REFERENCE').problems).toEqual([
+      'The skill\'s reference/sign-in.md would have the heading "First sign-in" twice, from docs/linux.md and docs/macos.md, and a link leads only to the first. Give one a title of its own in SETUP_REFERENCE in apps/server/src/skill/skill-reference.ts.',
+    ]);
+    expect(writeSkillReference(pages, twice([linux, { ...macos, title: 'On macOS' }]), []).problems).toEqual([]);
+  });
+
+  it('names the list a missing heading is wanted by', () => {
+    const { problems } = writeSkillReference(docs, [{ file: 'limits.md', title: 'Limits', about: 'The limits.', sections: [{ doc: GUIDE, heading: 'Limits' }] }], [], 'ADMIN_REFERENCE');
+    expect(problems).toEqual([
+      "docs/guide.md has no heading \"Limits\", which the skill's reference/limits.md is written from. Put the heading back, or change ADMIN_REFERENCE in apps/server/src/skill/skill-reference.ts.",
+    ]);
+  });
+
   it('takes in a section that was not written yet once the page has its heading', () => {
     const pending: ReferenceFile[] = [{ file: 'feature-runs.md', title: 'Feature runs', about: 'A whole Feature.', sections: [{ doc: GUIDE, heading: 'Approval' }, { doc: GUIDE, heading: 'Running a whole Feature' }] }];
     const { files, warnings } = writeSkillReference({ [GUIDE]: `${page}\n### Running a whole Feature\n\nFrom the first tag.\n` }, pending, ['Running a whole Feature']);
@@ -353,6 +400,48 @@ describe("the skill's own reference", () => {
     expect(writeSkillReference({ 'docs/using-the-factory.md': guide('Plan approval') }).problems).toEqual([
       "docs/using-the-factory.md has no heading \"Plan approval\", which the skill's reference/approvals.md is written from. Put the heading back, or change SKILL_REFERENCE in apps/server/src/skill/skill-reference.ts.",
     ]);
+  });
+});
+
+describe("the plugin's skills", () => {
+  it('are the work item skill first, then setup and admin, each under a name a skill may have', () => {
+    expect(PLUGIN_SKILLS.map((skill) => skill.name)).toEqual([SKILL_NAME, SETUP_SKILL_NAME, ADMIN_SKILL_NAME]);
+    expect(PLUGIN_SKILLS[0]!.reference).toBe(SKILL_REFERENCE);
+    for (const skill of PLUGIN_SKILLS) {
+      expect(skill.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+      expect(skill.name.length).toBeLessThanOrEqual(64);
+    }
+  });
+
+  it('have each a topic a file, under a name of its own, taking each section once', () => {
+    for (const reference of [SETUP_REFERENCE, ADMIN_REFERENCE]) {
+      const names = reference.map((entry) => entry.file);
+      expect(new Set(names).size).toBe(names.length);
+      for (const entry of reference) {
+        expect(entry.file).toMatch(/^[a-z][a-z-]*\.md$/);
+      }
+      const picks = reference.flatMap((entry) => entry.sections.map((pick) => `${pick.doc}#${pick.heading}`));
+      expect(new Set(picks).size).toBe(picks.length);
+    }
+  });
+
+  it('are written from the pages their lists name, and fail naming their own list when a heading is gone', () => {
+    for (const { reference, list } of PLUGIN_SKILLS.slice(1)) {
+      const pages = (without: string) => {
+        const docs: Record<string, string> = {};
+        for (const pick of reference.flatMap((entry) => entry.sections)) {
+          if (pick.heading !== without) {
+            docs[pick.doc] = `${docs[pick.doc] ?? ''}## ${pick.heading}\n\nText.\n\n`;
+          }
+        }
+        return docs;
+      };
+      const whole = writeSkillReference(pages(''), reference, [], list);
+      expect(whole.problems).toEqual([]);
+      expect(Object.keys(whole.files)).toEqual(reference.map((entry) => entry.file));
+      const gone = reference[0]!.sections[0]!;
+      expect(writeSkillReference(pages(gone.heading), reference, [], list).problems[0]).toContain(`change ${list} in`);
+    }
   });
 });
 

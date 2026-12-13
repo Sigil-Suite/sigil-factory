@@ -8,7 +8,7 @@ import { TERMINAL_JOB_STATUSES } from '../orchestrator/job-statuses.js';
 import { resultText, type PreviousRun } from '../stages/feedback.js';
 import type { Db } from './client.js';
 import type { JobSettings } from './job-settings.js';
-import { jobEvents, jobs, jobTexts, referenceRunItems, type JobEventRow, type JobRow, type JobWaitingFor } from './schema.js';
+import { jobEvents, jobs, jobTexts, referenceRunItems, type JobEventRow, type JobPlan, type JobRow, type JobWaitingFor } from './schema.js';
 
 /** How many work items one query of `listForWorkItems` names, which keeps its condition well inside what SQLite accepts. */
 const ITEMS_PER_QUERY = 100;
@@ -57,6 +57,8 @@ export interface JobResult {
   cpuSeconds?: number;
   /** For a change that failed its repo's holdout suite: the suite's whole output, for operators and administrators only. */
   holdoutOutput?: string;
+  /** For a plan job that wrote its plan into a work item of its own: which, as the job's record. */
+  plan?: JobPlan;
 }
 
 export interface JobFilter {
@@ -650,6 +652,11 @@ export class JobRepository {
   /** Stores the comment the factory posted on the work item as the job's result. */
   async recordResultComment(jobId: string, comment: string): Promise<void> {
     await this.db.update(jobs).set({ resultComment: comment }).where(eq(jobs.id, jobId));
+  }
+
+  /** Stores the plan's work item an implement job builds from, as its record. */
+  async recordPlan(jobId: string, plan: JobPlan): Promise<void> {
+    await this.db.update(jobs).set({ plan }).where(eq(jobs.id, jobId));
   }
 
   /** Appends a transcript event, numbering it after the job's last event in the same statement. */

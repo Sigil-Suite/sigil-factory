@@ -144,7 +144,7 @@ export async function writePlan(
   plan: PlanRun,
   body: string,
   revisedLead: string | null,
-): Promise<{ note: string; plan: { id: number; type: string; rev: number; url: string; approval: 'state' | 'tag' } } | { error: string }> {
+): Promise<{ note: string; plan: { id: number; type: string; rev: number; url: string; approval: 'state' | 'tag'; state: string; superseded: { id: number; type: string } | null } } | { error: string }> {
   const plans = deps.plans!;
   const { target } = plan;
   const write = decidePlanWrite(plan.current, target);
@@ -172,5 +172,5 @@ export async function writePlan(
     await comment(write.item.id, planSupersededComment(written));
   }
   log.info({ planId: written.id, action: write.action, rev: written.rev }, "the plan is written into its work item");
-  return { note: planNote(written, target, superseded), plan: { id: written.id, type: written.type, rev: written.rev, url: written.url, approval: target.kind === 'type' ? 'state' : 'tag' } };
+  return { note: planNote(written, target, superseded), plan: { id: written.id, type: written.type, rev: written.rev, url: written.url, approval: target.kind === 'type' ? 'state' : 'tag', state: written.state, superseded: superseded ? { id: superseded.id, type: superseded.type } : null } };
 }

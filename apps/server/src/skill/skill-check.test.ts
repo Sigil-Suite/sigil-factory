@@ -1,7 +1,7 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { checkSkill, frontMatter, linkedFiles, plainYamlBreak, tagsNamed, templateFields } from './skill-check.js';
+import { checkSkill, codeOf, commandsNamed, frontMatter, linkedFiles, optionsNamed, plainYamlBreak, tagsNamed, templateFields } from './skill-check.js';
 
 const skill = [
   '---',
@@ -170,5 +170,58 @@ describe('checking the skill', () => {
       'templates/story.md names `factory:build`, which the docs the skill is written from do not name. Use the tags the docs give.',
     ]);
     expect(checkSkill(withFile('reference/tags.md', '# Tags\n'))).toEqual(['SKILL.md names `factory:plan`, which the docs the skill is written from do not name. Use the tags the docs give.']);
+  });
+});
+
+describe('the admin commands and options a text names', () => {
+  it('are in its code: inline spans and fenced blocks, not prose', () => {
+    expect(codeOf('Run `status` or `help`, not status.\n\n```sh\nsudo -n sigil-factory drain --deadline 60\n```\n')).toEqual(['status', 'help', '```sh', 'sudo -n sigil-factory drain --deadline 60', '```']);
+  });
+
+  it('are the word after sigil-factory, its .cmd or its quoted path, each once', () => {
+    const text = [
+      'The sigil-factory service runs as sigil-factory status.',
+      '`sudo -n sigil-factory status`, `ssh -t host \'sudo sigil-factory set-credential azure-devops-pat\'`,',
+      '`& "C:\\Program Files\\Sigil Factory\\sigil-factory.cmd" enable-repo "A" "B"`, `sigil-factory.cmd status`,',
+      '`sudo journalctl -u sigil-factory --no-pager`, `/sigil-factory:sigil-factory-work-items`, `sigil-factory <command>`.',
+    ].join('\n');
+    expect(commandsNamed(text)).toEqual(['status', 'set-credential', 'enable-repo']);
+    expect(optionsNamed(text)).toEqual(['--no-pager']);
+    expect(optionsNamed('`drain --deadline 60 --reason "x"`, `npm run factory -- status`, `ssh -o BatchMode=yes`, `--key-file`')).toEqual(['--deadline', '--reason', '--key-file']);
+  });
+});
+
+describe('checking another skill of the plugin', () => {
+  const setup = [
+    '---',
+    'name: sigil-factory-setup',
+    'description: Sets up an installed factory. Use when someone has just installed it.',
+    '---',
+    '',
+    'Read [the admin command](reference/admin-command.md). Run `sudo -n sigil-factory status`, then give the person',
+    '`sudo sigil-factory set-reader pat --expires 2027-03-01`. The rules for changing the factory are in `CLAUDE.md`.',
+  ].join('\n');
+  const reference = '# The admin command\n\n```sh\nnpm run factory -- status\nnpm run factory -- set-reader pat --expires 2027-03-01\n```\n';
+  const files = { 'SKILL.md': setup, 'reference/admin-command.md': reference };
+
+  it('holds it to its own name, with no templates', () => {
+    expect(checkSkill(files, 'sigil-factory-setup')).toEqual([]);
+    expect(checkSkill(files)).toEqual(['SKILL.md must have `name: sigil-factory-work-items`, the name of its folder; it has `sigil-factory-setup`.', 'templates/feature.md is missing.', 'templates/story.md is missing.', 'templates/bug.md is missing.']);
+  });
+
+  it('wants only the admin commands and options the docs name', () => {
+    const invented = setup.replace('sigil-factory status', 'sigil-factory health').replace('--expires 2027-03-01', '--expires 2027-03-01 --test');
+    expect(checkSkill({ ...files, 'SKILL.md': invented }, 'sigil-factory-setup')).toEqual([
+      'SKILL.md runs the admin command `health`, which the docs the skill is written from do not name. Use the commands the docs give.',
+      'SKILL.md gives the option `--test`, which the docs the skill is written from do not name. Use the options the docs give.',
+    ]);
+  });
+
+  it('takes a command the docs name only in prose as not named', () => {
+    const prose = { ...files, 'reference/admin-command.md': '# The admin command\n\nRun status, or set-reader pat --expires 2027-03-01.\n' };
+    expect(checkSkill(prose, 'sigil-factory-setup')).toEqual([
+      'SKILL.md runs the admin command `status`, `set-reader`, which the docs the skill is written from do not name. Use the commands the docs give.',
+      'SKILL.md gives the option `--expires`, which the docs the skill is written from do not name. Use the options the docs give.',
+    ]);
   });
 });

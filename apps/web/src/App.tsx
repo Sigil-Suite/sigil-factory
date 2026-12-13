@@ -1,10 +1,10 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import type { Overview, SessionView } from '@sigil-factory/shared';
+import type { FactoryVersionView, Overview, SessionView } from '@sigil-factory/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, setSignedOutHandler } from './api.js';
 import { BrandingProvider, useBranding } from './branding.js';
-import { ago } from './format.js';
+import { ago, versionLine } from './format.js';
 import { useResource } from './resource.js';
 import { PLACES, placeFor, screenFor, type ScreenKey } from './routes.js';
 import { Analytics } from './screens/Analytics.js';
@@ -131,12 +131,20 @@ function Dashboard({ mode, setMode }: { mode: ThemeMode; setMode: (mode: ThemeMo
             Sign out
           </button>
         </header>
+        <FactoryVersion />
         <DrainBanner />
         <PasswordPrompt />
         {SCREENS[screen](params, route)}
       </div>
     </RoleContext.Provider>
   );
+}
+
+/** Under the main navigation of every screen: which release of the factory is running, and the commit it was built from. Shown once signed in, to every role. */
+function FactoryVersion() {
+  const { data } = useResource<FactoryVersionView>('/api/version', 3_600_000);
+  const line = data ? versionLine(data) : null;
+  return line ? <p className="version muted">{line}</p> : null;
 }
 
 /** The pill in the top bar: whether the factory is looking for work. */

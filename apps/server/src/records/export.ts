@@ -58,7 +58,7 @@ export function readFactoryVersion(root: string = ROOT): FactoryVersion {
 
 let running: FactoryVersion | null = null;
 /** The running factory's version and commit, read the first time they are asked for. */
-const factoryVersion = () => (running ??= readFactoryVersion());
+export const factoryVersion = () => (running ??= readFactoryVersion());
 
 /** Where a record reads Azure DevOps from: the work items plans are kept in, and the pull requests. */
 export interface RecordAzureDevOpsSource {

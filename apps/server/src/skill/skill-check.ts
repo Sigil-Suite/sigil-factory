@@ -2,15 +2,16 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Checks the hand-written files of the work item skill (`SKILL.md` and the templates) against
- * what the skill teaches: the shape a skill must have, links that lead somewhere, templates
- * that name the repo where the factory reads it and write their placeholders in braces, and
- * no tag the docs do not name. `npm run lint` runs it (`scripts/skill-reference.mjs --check`).
+ * Checks the hand-written files of each skill of the plugin (`SKILL.md`, and the work item
+ * skill's templates) against what the skill teaches: the shape a skill must have, links that
+ * lead somewhere, templates that name the repo where the factory reads it and write their
+ * placeholders in braces, and no tag, admin command or option the docs do not name. `npm run
+ * lint` runs it (`scripts/skill-reference.mjs --check`).
  *
  * Nothing here reads a file: the script gives the files' text.
  */
 import { findWorkItemRepo } from '../orchestrator/repo-reference.js';
-import { REFERENCE_FOLDER, SKILL_NAME } from './skill-reference.js';
+import { fencedLines, REFERENCE_FOLDER, SKILL_NAME } from './skill-reference.js';
 
 export const SKILL_FILE = 'SKILL.md';
 export const TEMPLATE_FOLDER = 'templates';
@@ -91,12 +92,30 @@ export function plainYamlBreak(value: string): string | null {
 /** Every `factory:` tag a text names. */
 export const tagsNamed = (text: string) => [...new Set([...text.matchAll(/\bfactory:[a-z]+(?:-[a-z]+)*/g)].map((match) => match[0]))];
 
+/** The code of a Markdown text: each inline code span, and each line of a fenced code block. */
+export function codeOf(text: string): string[] {
+  const lines = text.split('\n');
+  const fenced = fencedLines(lines);
+  return lines.flatMap((line, index) => (fenced[index] ? [line] : [...line.matchAll(/`([^`]+)`/g)].map((match) => match[1]!)));
+}
+
 /**
- * What is wrong with the skill's hand-written files, in words for whoever ran lint. Empty
- * when nothing is. `files` is every file of the skill by its path inside the skill's
- * folder, with `\n` line ends.
+ * Every admin command a text's code runs, once: the word after `sigil-factory` or
+ * `sigil-factory.cmd` (or its full path, in quotes), as in `sudo -n sigil-factory status`.
  */
-export function checkSkill(files: Readonly<Record<string, string>>): string[] {
+export const commandsNamed = (text: string) =>
+  [...new Set(codeOf(text).flatMap((code) => [...code.matchAll(/sigil-factory(?:\.cmd)?["']?[ \t]+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)/g)].map((match) => match[1]!)))];
+
+/** Every long option a text's code gives, once, as in `drain --deadline 60`. */
+export const optionsNamed = (text: string) => [...new Set(codeOf(text).flatMap((code) => [...code.matchAll(/(?<![\w-])--[a-z][a-z0-9]*(?:-[a-z0-9]+)*/g)].map((match) => match[0])))];
+
+/**
+ * What is wrong with a skill's hand-written files, in words for whoever ran lint. Empty
+ * when nothing is. `files` is every file of the skill by its path inside the skill's
+ * folder, with `\n` line ends, and `name` the skill's, which is its folder's. Only the work
+ * item skill has templates.
+ */
+export function checkSkill(files: Readonly<Record<string, string>>, name: string = SKILL_NAME): string[] {
   const problems: string[] = [];
   const skill = files[SKILL_FILE];
   if (skill === undefined) {
@@ -107,9 +126,9 @@ export function checkSkill(files: Readonly<Record<string, string>>): string[] {
   if (front === null) {
     problems.push(`${SKILL_FILE} must start with its front matter: a line \`---\`, \`name:\` and \`description:\`, and a line \`---\`.`);
   } else {
-    const { name, description } = front.fields;
-    if (name !== SKILL_NAME) {
-      problems.push(`${SKILL_FILE} must have \`name: ${SKILL_NAME}\`, the name of its folder${name === undefined ? '' : `; it has \`${name}\``}.`);
+    const { name: named, description } = front.fields;
+    if (named !== name) {
+      problems.push(`${SKILL_FILE} must have \`name: ${name}\`, the name of its folder${named === undefined ? '' : `; it has \`${named}\``}.`);
     }
     if (!description) {
       problems.push(`${SKILL_FILE} must have a \`description:\` on one line, saying what the skill does and when to use it: Claude chooses the skill by it.`);
@@ -144,7 +163,7 @@ export function checkSkill(files: Readonly<Record<string, string>>): string[] {
     problems.push(`${SKILL_FILE} must point to CLAUDE.md for the rules on changing the factory itself.`);
   }
 
-  for (const [template, repoIn] of Object.entries(TEMPLATES)) {
+  for (const [template, repoIn] of Object.entries(name === SKILL_NAME ? TEMPLATES : {})) {
     const path = `${TEMPLATE_FOLDER}/${template}`;
     const text = files[path];
     if (text === undefined) {
@@ -168,15 +187,32 @@ export function checkSkill(files: Readonly<Record<string, string>>): string[] {
     }
   }
 
-  // The hand-written files may name only the tags the generated reference explains.
-  const explained = new Set(Object.entries(files).flatMap(([file, text]) => (file.startsWith(`${REFERENCE_FOLDER}/`) ? tagsNamed(text) : [])));
+  // The hand-written files may name only the tags, admin commands and options the generated reference explains.
+  const reference = Object.entries(files)
+    .filter(([file]) => file.startsWith(`${REFERENCE_FOLDER}/`))
+    .map(([, text]) => text)
+    .join('\n');
+  const explained = new Set(tagsNamed(reference));
+  // A command or an option is in the docs' code: a command line, `help`'s list, or a name in backticks.
+  const code = codeOf(reference).join('\n');
+  const words = new Set(code.match(/[a-z][a-z0-9]*(?:-[a-z0-9]+)*/g) ?? []);
+  const options = new Set(optionsNamed(reference));
+  const listed = (names: readonly string[]) => names.map((named) => `\`${named}\``).join(', ');
   for (const [file, text] of Object.entries(files)) {
     if (file.startsWith(`${REFERENCE_FOLDER}/`)) {
       continue;
     }
     const unknown = tagsNamed(text).filter((tag) => !explained.has(tag));
     if (unknown.length > 0) {
-      problems.push(`${file} names ${unknown.map((tag) => `\`${tag}\``).join(', ')}, which the docs the skill is written from do not name. Use the tags the docs give.`);
+      problems.push(`${file} names ${listed(unknown)}, which the docs the skill is written from do not name. Use the tags the docs give.`);
+    }
+    const commands = commandsNamed(text).filter((command) => !words.has(command));
+    if (commands.length > 0) {
+      problems.push(`${file} runs the admin command ${listed(commands)}, which the docs the skill is written from do not name. Use the commands the docs give.`);
+    }
+    const unnamed = optionsNamed(text).filter((option) => !options.has(option));
+    if (unnamed.length > 0) {
+      problems.push(`${file} gives the option ${listed(unnamed)}, which the docs the skill is written from do not name. Use the options the docs give.`);
     }
   }
   return problems;

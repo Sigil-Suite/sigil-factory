@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import { AUDIT_ACTIONS } from '@sigil-factory/shared';
-import { ago, auditRunId, count, describeAudit, duration, errorParts, expiry, isAuditAction, jobStatusLabel, jobStatusTone, money, plural, shortId, stageLabel, startedBy, waitingJobsNote, waitingText, when } from './format.js';
+import { ago, auditRunId, count, describeAudit, duration, errorParts, expiry, isAuditAction, jobStatusLabel, jobStatusTone, money, plural, planRows, shortId, stageLabel, startedBy, versionLine, waitingJobsNote, waitingText, when } from './format.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { exitCodeOf, pluginsNotLoaded, toTranscript } from './transcript.js';
 
@@ -752,5 +752,40 @@ describe('describeAudit for tamper evidence', () => {
 
   it('says what the export folder was changed from and to', () => {
     expect(describeAudit({ action: 'settings.audit-export', target: null, detail: { from: 'off', to: '/mnt/audit' } })).toEqual({ what: 'Changed the audit export folder', jobId: null, detail: 'from off to /mnt/audit' });
+  });
+});
+
+describe('versionLine', () => {
+  it('gives the version and the short commit', () => {
+    expect(versionLine({ version: '1.2.0', commit: 'bb8b4256c0ffee' })).toBe('Sigil Factory 1.2.0 · bb8b425');
+  });
+
+  it('gives the version alone for a checkout with no commit, and nothing where no version is known', () => {
+    expect(versionLine({ version: '1.2.0', commit: null })).toBe('Sigil Factory 1.2.0');
+    expect(versionLine({ version: null, commit: 'bb8b425' })).toBeNull();
+  });
+});
+
+describe('the plan rows of a job', () => {
+  const plan = { id: 1053, type: 'Plan', rev: 3, state: 'Draft', url: 'https://ado.test/1053', superseded: null };
+
+  it('names the plan a plan job wrote, with its state, and the one it superseded', () => {
+    expect(planRows({ plan: { ...plan, role: 'wrote' } })).toEqual([{ label: 'Plan', text: 'Plan #1053 (Draft)', url: 'https://ado.test/1053' }]);
+    expect(planRows({ plan: { ...plan, role: 'wrote', superseded: { id: 1050, type: 'Plan', url: null } } })).toEqual([
+      { label: 'Plan', text: 'Plan #1053 (Draft)', url: 'https://ado.test/1053' },
+      { label: 'Superseded', text: 'Plan #1050', url: null },
+    ]);
+  });
+
+  it('names the plan and revision an implement job built from', () => {
+    expect(planRows({ plan: { ...plan, role: 'built', state: 'Approved' } })).toEqual([{ label: 'Built from', text: 'Plan #1053, revision 3, approved', url: 'https://ado.test/1053' }]);
+  });
+
+  it("says a plan kept only in the comment is in the work item's comment, as the job's record says", () => {
+    expect(planRows({ plan: { role: 'comment' } })).toEqual([{ label: 'Plan', text: "In the work item's comment", url: null }]);
+  });
+
+  it('has no row for a job with no record of a plan, such as a plan job from before it was kept', () => {
+    expect(planRows({ plan: null })).toEqual([]);
   });
 });

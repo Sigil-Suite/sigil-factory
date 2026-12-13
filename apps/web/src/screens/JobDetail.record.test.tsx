@@ -69,6 +69,7 @@ const detail = (changes: Partial<JobDetailView> = {}): JobDetailView => ({
   safetyCritical: false,
   reviewPostSeverity: 'high',
   holdoutOutputKept: false,
+  plan: null,
   ...changes,
 });
 

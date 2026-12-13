@@ -26,10 +26,12 @@ npm test
   migration it writes.
 - After changing `packages/shared/src/settings-registry.ts`, run `npm run settings:docs` and
   commit `docs/settings.md`. `npm run lint` fails when it does not match the registry.
-- After changing a section of `docs/` that the work item skill is written from (see
-  [docs/work-item-skill.md](docs/work-item-skill.md)), run `npm run skill:docs` and commit
-  `skills/sigil-factory-work-items/reference`. `npm run lint` fails when it does not match
-  the docs.
+- After changing a section of `docs/` that one of the plugin's skills is written from (see
+  [docs/work-item-skill.md](docs/work-item-skill.md) and [The setup and admin
+  skills](docs/claude-plugin.md#the-setup-and-admin-skills)), run `npm run skill:docs` and
+  commit the `reference` folders it changes under `skills/`. `npm run lint` fails when one
+  does not match the docs. A new skill folder under `skills/` must be added to
+  `PLUGIN_SKILLS` in `apps/server/src/skill/skill-reference.ts`, or `npm run lint` fails.
 - After changing a dashboard screen that a guide shows (see `docs/images`), run `npm run build`
   and `npm run docs:screenshots`, look at what changed, and commit `docs/images`. A guide links
   to a screenshot by its light picture; `npm run lint` fails when a link leads nowhere or a

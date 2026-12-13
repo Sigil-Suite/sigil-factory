@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import type { BrandingView, Overview, SessionView, UserRole } from '@sigil-factory/shared';
+import type { BrandingView, FactoryVersionView, Overview, SessionView, UserRole } from '@sigil-factory/shared';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from './App.js';
@@ -17,6 +17,7 @@ const open = async (role: UserRole, at = '#/', routes: Record<string, Answer> = 
     'GET /api/branding': { name: null, accent: null, logo: null, darkLogo: null },
     'GET /api/auth/session': session(role),
     'GET /api/overview': overview,
+    'GET /api/version': { version: '1.2.0', commit: 'bb8b4256c0ffee' } satisfies FactoryVersionView,
     'GET /api/jobs': { jobs: [], total: 0 },
     'GET /api/settings': settingsView(),
     'GET /api/setup/status': { organization: true, azureDevOpsToken: true, claudeCredential: true, allowedUser: true, repoEnabled: true, complete: true, factory: { running: true, reason: null } },
@@ -56,6 +57,29 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'Jobs', level: 1 })).toBeTruthy();
     expect(screen.getByTitle('Signed in as ana, operator').textContent).toBe('anaOperator');
     expect(await screen.findByText('Poller running')).toBeTruthy();
+  });
+
+  it("shows the factory's version and short commit on every screen, to a viewer too", async () => {
+    await open('viewer', '#/', { 'GET /api/credentials': refuse(500, 'The credentials could not be read.') });
+    expect(await screen.findByText('Sigil Factory 1.2.0 · bb8b425')).toBeTruthy();
+    expect(await screen.findByText('Poller running')).toBeTruthy();
+
+    await go('#/credentials');
+    expect(await screen.findByRole('heading', { name: 'Credentials', level: 1 })).toBeTruthy();
+    expect(screen.getByText('Sigil Factory 1.2.0 · bb8b425')).toBeTruthy();
+  });
+
+  it('shows the version alone when the factory has no commit, and nothing when it does not know its version', async () => {
+    await open('operator', '#/', { 'GET /api/version': { version: '1.2.0', commit: null } satisfies FactoryVersionView });
+    expect(await screen.findByText('Sigil Factory 1.2.0')).toBeTruthy();
+    expect(await screen.findByText('Poller running')).toBeTruthy();
+  });
+
+  it('shows no version when the factory does not say one', async () => {
+    const api = await open('operator', '#/', { 'GET /api/version': { version: null, commit: null } satisfies FactoryVersionView });
+    expect(await screen.findByText('Poller running')).toBeTruthy();
+    expect(api.sent('GET /api/version')).toHaveLength(1);
+    expect(screen.queryByText(/Sigil Factory \d/)).toBeNull();
   });
 
   it('shows the screen of each address, and marks its place in the bar', async () => {
@@ -146,11 +170,13 @@ describe('App', () => {
 
     it('is the logo of the theme on the sign-in page as well', async () => {
       systemScheme('dark');
-      fakeApi({ 'GET /api/branding': both, 'GET /api/auth/session': { username: null, role: null, available: true, setupNeeded: false } satisfies SessionView });
+      const api = fakeApi({ 'GET /api/branding': both, 'GET /api/auth/session': { username: null, role: null, available: true, setupNeeded: false } satisfies SessionView });
       render(<App />);
 
       const form = within((await screen.findByRole('heading', { name: 'Sign in' })).closest('form')!);
       expect(form.getByRole('img', { name: 'Acme Forge logo' }).getAttribute('src')).toBe(DARK_URL);
+      // Nothing about the factory is asked for, or shown, before sign-in.
+      expect(api.sent('GET /api/version')).toEqual([]);
     });
   });
 

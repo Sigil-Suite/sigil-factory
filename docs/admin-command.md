@@ -705,6 +705,8 @@ Setup
                                       then moved onto the process in the web UI
   jobs-at-once <1-32>                 How many jobs may run at once, across every project and repo, from 1 to 32
                                       (2 by default). A lower number stops no job that is running
+  warm-caches-gb <1-10000>            The most disk every repo's warm caches may use together, in GB, from 1 to
+                                      10000 (8 by default). A warm-up that would pass it fails
   turn-limit-triage <1-1000>          The most turns the agent of one triage job may take, from 1 to 1000
                                       (30 by default). A job that reaches it fails
   turn-limit-refine <1-1000>          The most turns the agent of one refine job may take, from 1 to 1000
@@ -741,6 +743,8 @@ Setup
   review-post-severity <high|medium|low>
                                       The lowest severity a review posts as a thread on the pull request, and that sends
                                       a pull request back for an address round in a Feature run (high by default)
+  pipeline-wait-minutes <0-120>       How long after a review starts it waits for the pull request's pipeline run
+                                      to finish, in minutes, from 0 to 120 (10 by default). 0 does not wait
   auto-address <on|off>               Whether a reviewer's "Waiting for author" vote on a pull request the factory
                                       opened starts an address job by itself (off by default)
   auto-fix-conflicts <on|off>         Whether a pull request the factory opened that conflicts with the branch it
@@ -753,6 +757,15 @@ Setup
                                       is skipped with the stories that depend on it (stop by default)
   safety-critical <on|off>            Whether plans and reviews must have a Safety impact section, and every review
                                       posts every finding (off by default)
+  related-work-items <0-25>           How many of a work item's related work items each stage is given whole, from 0
+                                      to 25 (10 by default). 0 gives each link one line only
+  requirement-types <type,type,...|none>
+                                      The work item types a related work item is a requirement of, by name or with *
+                                      for any characters, comma separated, or "none" (*requirement* by default)
+  discovery <on|off>                  Whether plan, implement and review may search and read other repos and work items
+                                      with the reader credential (off by default)
+  discovery-log-lines <0-150>         How many of the last lines of a failed step's log the discovery tools give, from 0
+                                      to 150 (30 by default). 0 gives the steps and their errors, and no log text
   protected-paths <pattern,pattern,...|none>
                                       Path patterns the factory never commits a change to, comma separated, or
                                       "none" (none by default). A change touching one fails the job
@@ -768,6 +781,12 @@ Setup
                                       work item is tagged factory:allow-dependencies (off by default)
   allowed-hosts <name,name,...|none>  The hosts the agent's sandboxed commands may reach, comma separated, or
                                       "none" for no network (the common package registries by default)
+  agent-command-minutes <2-240>       How long one of the agent's shell commands may run, in minutes, from 2 to 240
+                                      (30 by default). A command given no time of its own stops after 10
+  command-minutes <1-240>             How long one of the repo's setup, verification or holdout commands may run,
+                                      in minutes, from 1 to 240 (20 by default)
+  warm-cache-gb <1-1000>              The largest one of a repo's warm caches may be, in GB, from 1 to 1000
+                                      (4 by default). A warm-up whose cache is larger fails
   allow-unsandboxed-agents <on|off>   Run implement, fix, address and test without a sandbox on a machine that has
                                       none, such as native Windows (off by default). Their commands run unconfined
   retention-hold <on|off>             Hold every record of a job from the retention policy, while a change is under
@@ -784,16 +803,18 @@ Setup
                                       whole factory; a repo's value beats its project's, which beats the
                                       factory's. "- -" is the whole factory itself, which takes a value but
                                       not inherit. Settings: allow-anyone, allowed-users (comma separated),
-                                      jobs-at-once, max-cost-per-job, daily-cost-cap (dollars or none),
-                                      turn-limit-triage, turn-limit-refine, turn-limit-plan,
+                                      jobs-at-once, warm-caches-gb, max-cost-per-job, daily-cost-cap (dollars or
+                                      none), turn-limit-triage, turn-limit-refine, turn-limit-plan,
                                       turn-limit-implement, turn-limit-review, turn-limit-fix, turn-limit-address,
-                                      turn-limit-test, turn-limit-release-notes,
-                                      plan-approval-override, allow-factory-auto, plan-tasks, plan-work-item-type,
-                                      plan-fallback-to-task, pr-reviewer, pr-open-as, auto-review, review-post-severity, auto-address,
-                                      auto-fix-conflicts, fix-and-address-rounds, stuck-retries, stuck-action, safety-critical,
-                                      protected-paths, watched-paths,
-                                      require-verification, dependency-files, refuse-new-dependencies, allowed-hosts,
-                                      allow-unsandboxed-agents, retention-hold, require-exact-models,
+                                      turn-limit-test, turn-limit-release-notes, plan-approval-override,
+                                      allow-factory-auto, plan-tasks, plan-work-item-type, plan-fallback-to-task,
+                                      pr-reviewer, pr-open-as, auto-review, review-post-severity,
+                                      pipeline-wait-minutes, auto-address, auto-fix-conflicts,
+                                      fix-and-address-rounds, stuck-retries, stuck-action, safety-critical,
+                                      related-work-items, requirement-types, discovery, discovery-log-lines,
+                                      protected-paths, watched-paths, require-verification, dependency-files,
+                                      refuse-new-dependencies, allowed-hosts, agent-command-minutes, command-minutes,
+                                      warm-cache-gb, allow-unsandboxed-agents, retention-hold, require-exact-models,
                                       independent-checking, direct-message-owner, model:<stage>, notify:<event>
   overrides <project> [repo]          Show what a project or repo overrides, and what is in force there
   pause                               Hold the queue: tags are still queued, but no new job starts
@@ -920,5 +941,5 @@ The reference suite (a few work items with known good outcomes, run through the 
                                       --requirement-field and --bug-field set a field the process requires on the
                                       story or the bug it creates, by its reference name, once for each field
 
-Credential names: azure-devops-pat, azure-devops-service-principal, claude-subscription-token, claude-api-key, slack-bot-token, slack-app-token
+Credential names: azure-devops-pat, azure-devops-service-principal, azure-devops-reader, claude-subscription-token, claude-api-key, slack-bot-token, slack-app-token
 ```

@@ -65,7 +65,7 @@ What an installer copies into place is the package, and nothing else: a folder m
   was made for.
 
 It leaves out the sources, the tests, the live checks, the browser tests, the migrations
-tool, the [work item skill](work-item-skill.md) and the code that writes it, the build and
+tool, the [Claude Code plugin](claude-plugin.md)'s skills and the code that writes them, the build and
 test tools (Vitest, Playwright, ESLint, TypeScript, Vite, drizzle-kit),
 coverage reports and anything the checkout does not track, such as `.claude/` and `data/`.
 The script fails if a build or test tool ends up among the installed packages. What goes in

@@ -2,11 +2,11 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The reference files of the work item skill (`skills/sigil-factory-work-items/reference`),
- * written from sections of the docs so that the skill and the docs cannot say different
- * things. A section is found by its heading, whatever its level, and taken with its
- * subsections. `npm run skill:docs` writes the files (`scripts/skill-reference.mjs`) and
- * `npm run lint` fails when they are not what would be written. See docs/work-item-skill.md.
+ * The reference files of the plugin's skills (`skills/<skill>/reference`), written from
+ * sections of the docs so that the skills and the docs cannot say different things. A section
+ * is found by its heading, whatever its level, and taken with its subsections. `npm run
+ * skill:docs` writes the files (`scripts/skill-reference.mjs`) and `npm run lint` fails when
+ * they are not what would be written. See docs/work-item-skill.md and docs/claude-plugin.md.
  *
  * Nothing here reads a file: the script gives the docs' text and takes the files' text.
  */
@@ -20,6 +20,13 @@ export const REFERENCE_FOLDER = 'reference';
 const THIS_FILE = 'apps/server/src/skill/skill-reference.ts';
 
 const GUIDE = 'docs/using-the-factory.md';
+const ADMIN = 'docs/admin-command.md';
+const SETTING_UP = 'docs/playbooks/setting-up.md';
+const LINUX = 'docs/playbooks/linux.md';
+const MACOS = 'docs/playbooks/macos.md';
+const WINDOWS = 'docs/playbooks/windows.md';
+const DASHBOARD = 'docs/dashboard.md';
+const SETTINGS = 'docs/settings.md';
 
 /** One section of a docs page. */
 export interface SectionPick {
@@ -29,6 +36,12 @@ export interface SectionPick {
   heading: string;
   /** `opening` takes only what comes before the section's first subheading. Left out, the section is taken whole. */
   take?: 'opening';
+  /**
+   * The heading the section has in the skill's file, where it differs from the page's: for a
+   * heading that several pages have, such as each playbook's "First sign-in", so that the
+   * file does not have two headings of the same words.
+   */
+  title?: string;
 }
 
 /** One generated file: a topic, and the sections it is written from, in order. */
@@ -111,6 +124,166 @@ export const SKILL_REFERENCE: readonly ReferenceFile[] = [
     about: "The factory taking a whole Feature from tags on the Feature itself, from the first tag to the completed pull request: what each tag does on a Feature, the four points where a person decides, the Plan's Build order, the Feature branch, bugs and stuck stories during a run, a stopped run, `factory:auto`, States and owners, progress, cost, notifications and settings.",
     sections: [{ doc: GUIDE, heading: 'Running a whole Feature' }],
   },
+];
+
+/** The setup skill's name: it walks a person through the first setup of an installed factory. */
+export const SETUP_SKILL_NAME = 'sigil-factory-setup';
+
+/** What the setup skill's reference is written from: installing, the first sign-in, what to configure, and the admin command. */
+export const SETUP_REFERENCE: readonly ReferenceFile[] = [
+  {
+    file: 'install.md',
+    title: 'Installing the factory',
+    about: 'The ways to install the factory, which platform has which installer and how far each has been tried, and what to do once it is installed. Each platform has a playbook of its own: point to it rather than repeat it.',
+    sections: [
+      { doc: 'docs/installing.md', heading: 'Options', take: 'opening' },
+      { doc: 'docs/installing.md', heading: 'After installing' },
+    ],
+  },
+  {
+    file: 'first-sign-in.md',
+    title: 'The first sign-in',
+    about: 'What the setup needs, the one-time setup code and where each platform writes it, the first account on the dashboard, and the accounts the admin command manages.',
+    sections: [
+      { doc: SETTING_UP, heading: 'What you need' },
+      { doc: SETTING_UP, heading: 'First sign-in' },
+      { doc: LINUX, heading: 'First sign-in', title: 'The setup code on Linux and WSL2' },
+      { doc: MACOS, heading: 'First sign-in', title: 'The setup code on macOS' },
+      { doc: WINDOWS, heading: 'First sign-in', title: 'The setup code on Windows' },
+      { doc: DASHBOARD, heading: 'Dashboard accounts' },
+    ],
+  },
+  {
+    file: 'configure.md',
+    title: 'Configuring a new factory',
+    about: "What the factory needs before it starts jobs, in the order the dashboard's checklist gives it: the organization, the Azure DevOps credential (a token or a service principal), the Claude credential, who may start jobs, and the projects and repos it works in; then the reader that discovery uses.",
+    sections: [
+      { doc: SETTING_UP, heading: 'Configure' },
+      { doc: SETTING_UP, heading: 'Signing in as a service principal' },
+      { doc: GUIDE, heading: 'Setting up discovery' },
+    ],
+  },
+  {
+    file: 'admin-command.md',
+    title: 'The admin command',
+    about: "Configuring the factory from a terminal on the machine it runs on: the commands, what each credential command asks for, and what `status` shows; every command, as `help` prints it; and the settings, with each one's command.",
+    sections: [
+      { doc: ADMIN, heading: 'Configuring from the terminal' },
+      { doc: ADMIN, heading: 'Every command' },
+      { doc: SETTINGS, heading: 'The simple settings', take: 'opening' },
+    ],
+  },
+  {
+    file: 'troubleshoot.md',
+    title: 'When the setup does not work',
+    about: 'What a sign that something is wrong means, and what to do about it: a factory that does not run, a locked credential store, a refused sign-in, a tag that does nothing, Azure DevOps or Entra refusing the credential.',
+    sections: [{ doc: SETTING_UP, heading: 'Troubleshoot' }],
+  },
+];
+
+/** The admin skill's name: it runs the factory's admin command for common tasks. */
+export const ADMIN_SKILL_NAME = 'sigil-factory-admin';
+
+/** What the admin skill's reference is written from: the admin command's page, and the playbooks' day-to-day and upgrade sections. */
+export const ADMIN_REFERENCE: readonly ReferenceFile[] = [
+  {
+    file: 'configuring.md',
+    title: 'Configuring from the terminal',
+    about: "The admin command's settings and credentials: storing and replacing the Azure DevOps credential and the reader, what `status` shows on each line, the settings of the whole factory, and `override` and `overrides` for one project or repo.",
+    sections: [{ doc: ADMIN, heading: 'Configuring from the terminal' }],
+  },
+  {
+    file: 'every-command.md',
+    title: 'Every command',
+    about: 'Every command of the admin command and its options, as `help` prints it. Read it before building a command: an option that is not here does not exist.',
+    sections: [{ doc: ADMIN, heading: 'Every command' }],
+  },
+  {
+    file: 'settings.md',
+    title: 'The settings',
+    about: "Every setting a level can set, with its values, its default, its command in the admin command (for the whole factory, and through `override` for a project or a repo) and whether a project or a repo may set it. Each setting's whole description is in `docs/settings.md` in the factory's repo.",
+    sections: [{ doc: SETTINGS, heading: 'The simple settings', take: 'opening' }],
+  },
+  {
+    file: 'credentials.md',
+    title: 'The credentials',
+    about: 'What each credential is and what it needs, how a service principal is set up and renewed, and how the reader that discovery uses is made and stored.',
+    sections: [
+      { doc: SETTING_UP, heading: 'What you need' },
+      { doc: SETTING_UP, heading: 'Signing in as a service principal' },
+      { doc: GUIDE, heading: 'Setting up discovery' },
+    ],
+  },
+  {
+    file: 'drain-and-upgrade.md',
+    title: 'Draining, and upgrading',
+    about: "Draining the factory before a stop or an upgrade, and what each platform's upgrade does, the drain it makes by itself included.",
+    sections: [
+      { doc: ADMIN, heading: 'Draining before a stop' },
+      { doc: LINUX, heading: 'Upgrade', title: 'Upgrading on Linux and WSL2' },
+      { doc: MACOS, heading: 'Upgrade', title: 'Upgrading on macOS' },
+      { doc: WINDOWS, heading: 'Upgrade', title: 'Upgrading on Windows' },
+    ],
+  },
+  {
+    file: 'day-to-day.md',
+    title: 'Day to day',
+    about: "Each platform's commands for the service itself: whether it runs, its log, a restart, a stop, its health, and the admin command's `status` and `help`.",
+    sections: [
+      { doc: LINUX, heading: 'Day to day', title: 'Day to day on Linux and WSL2' },
+      { doc: MACOS, heading: 'Day to day', title: 'Day to day on macOS' },
+      { doc: WINDOWS, heading: 'Day to day', title: 'Day to day on Windows' },
+    ],
+  },
+  {
+    file: 'master-key.md',
+    title: 'Rotating the master key',
+    about: 'Making a new master key and sealing every stored credential with it: when, what the command checks, and what to do afterwards.',
+    sections: [{ doc: ADMIN, heading: 'Rotating the master key' }],
+  },
+  {
+    file: 'records.md',
+    title: 'Records: retention, backups, the audit log and the record of a change',
+    about: 'How long records are kept and purging them, backing up the database and giving disk space back, checking and exporting the audit log, and exporting the record of a work item or a pull request.',
+    sections: [
+      { doc: ADMIN, heading: 'Retention' },
+      { doc: ADMIN, heading: 'Backups and disk space' },
+      { doc: ADMIN, heading: 'Audit log tamper evidence' },
+      { doc: ADMIN, heading: 'The record of a change' },
+    ],
+  },
+  {
+    file: 'accounts.md',
+    title: 'Dashboard accounts and roles',
+    about: 'Who may sign in to the dashboard and what each role may do, and the commands that add, change and remove an account.',
+    sections: [
+      { doc: DASHBOARD, heading: 'Dashboard accounts' },
+      { doc: DASHBOARD, heading: 'Users and roles' },
+    ],
+  },
+  {
+    file: 'troubleshoot.md',
+    title: 'When something does not work',
+    about: 'What a sign that something is wrong means, and what to do about it: a factory that does not run, a locked credential store, a refused sign-in, a tag that does nothing, jobs that stay queued, Azure DevOps or Entra refusing the credential, a full disk.',
+    sections: [{ doc: SETTING_UP, heading: 'Troubleshoot' }],
+  },
+];
+
+/** A skill of the plugin whose reference is written from the docs. */
+export interface SkillSource {
+  /** The skill's name, which is its folder's under `skills`. */
+  name: string;
+  reference: readonly ReferenceFile[];
+  notWrittenYet: readonly string[];
+  /** The list's name in this module, for the messages. */
+  list: string;
+}
+
+/** Every skill whose reference is written from the docs, the work item skill first. */
+export const PLUGIN_SKILLS: readonly SkillSource[] = [
+  { name: SKILL_NAME, reference: SKILL_REFERENCE, notWrittenYet: NOT_WRITTEN_YET, list: 'SKILL_REFERENCE' },
+  { name: SETUP_SKILL_NAME, reference: SETUP_REFERENCE, notWrittenYet: [], list: 'SETUP_REFERENCE' },
+  { name: ADMIN_SKILL_NAME, reference: ADMIN_REFERENCE, notWrittenYet: [], list: 'ADMIN_REFERENCE' },
 ];
 
 /** A heading of a Markdown page. */
@@ -231,9 +404,10 @@ export function linkTarget(doc: string, target: string): { path: string; anchor:
  * is left out, with the blank line after it: the skill holds no images, and Claude reads the
  * words beside it.
  *
- * `placed` says which file has a section, by `page#anchor`.
+ * `placed` says which file has a section, by `page#anchor`, with the section's anchor there
+ * when its heading was given a title.
  */
-export function withSkillLinks(lines: readonly string[], doc: string, file: string, placed: ReadonlyMap<string, string>): string[] {
+export function withSkillLinks(lines: readonly string[], doc: string, file: string, placed: ReadonlyMap<string, SkillPlace>): string[] {
   const fenced = fencedLines(lines);
   const picture = /^\s*!\[[^\]]*\]\([^()\s]+\)\s*$/;
   const rewrite = (text: string) =>
@@ -244,7 +418,8 @@ export function withSkillLinks(lines: readonly string[], doc: string, file: stri
       }
       const inSkill = to.anchor === '' ? undefined : placed.get(`${to.path}#${to.anchor}`);
       if (inSkill !== undefined) {
-        return `[${words}](${inSkill === file ? '' : inSkill}#${to.anchor})`;
+        const there = typeof inSkill === 'string' ? { file: inSkill, anchor: to.anchor } : inSkill;
+        return `[${words}](${there.file === file ? '' : there.file}#${there.anchor})`;
       }
       return `${words} (\`${to.path}${to.anchor === '' ? '' : `#${to.anchor}`}\`)`;
     });
@@ -284,30 +459,39 @@ export function withSkillLinks(lines: readonly string[], doc: string, file: stri
 export interface WrittenReference {
   /** Each file's text, by its name in the reference folder. Not to be written when there are problems. */
   files: Record<string, string>;
-  /** Why the files cannot be written: a page or a heading that is not there, or is there twice. */
+  /** Why the files cannot be written: a page or a heading that is not there, or is there twice, or two headings of one file alike. */
   problems: string[];
   /** Feature-run sections that are not written yet, and so are left out. */
   warnings: string[];
 }
 
+/** The file of the skill a section is in: its name, or its name and the section's anchor there when the heading was given a title. */
+export type SkillPlace = string | { file: string; anchor: string };
+
 const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(', ');
 
 /**
- * The skill's reference files, written from the docs' text (`docs`, by path from the root
+ * A skill's reference files, written from the docs' text (`docs`, by path from the root
  * of the repo, with `\n` line ends). Every heading in `reference` must be on its page once;
- * one of `notWrittenYet` may be missing.
+ * one of `notWrittenYet` may be missing. `list` is the name of `reference` in this module,
+ * which the messages give.
  */
-export function writeSkillReference(docs: Readonly<Record<string, string>>, reference: readonly ReferenceFile[] = SKILL_REFERENCE, notWrittenYet: readonly string[] = NOT_WRITTEN_YET): WrittenReference {
+export function writeSkillReference(
+  docs: Readonly<Record<string, string>>,
+  reference: readonly ReferenceFile[] = SKILL_REFERENCE,
+  notWrittenYet: readonly string[] = NOT_WRITTEN_YET,
+  list = 'SKILL_REFERENCE',
+): WrittenReference {
   const problems: string[] = [];
   const warnings: string[] = [];
   const found = new Map<SectionPick, FoundSection>();
-  const placed = new Map<string, string>();
+  const placed = new Map<string, SkillPlace>();
   for (const entry of reference) {
     const written = `${REFERENCE_FOLDER}/${entry.file}`;
     for (const pick of entry.sections) {
       const page = docs[pick.doc];
       if (page === undefined) {
-        problems.push(`${pick.doc} is not there, and the skill's ${written} is written from it. Put the page back, or change SKILL_REFERENCE in ${THIS_FILE}.`);
+        problems.push(`${pick.doc} is not there, and the skill's ${written} is written from it. Put the page back, or change ${list} in ${THIS_FILE}.`);
         continue;
       }
       const section = findSection(page, pick);
@@ -315,7 +499,7 @@ export function writeSkillReference(docs: Readonly<Record<string, string>>, refe
         if (notWrittenYet.includes(pick.heading)) {
           warnings.push(`${pick.doc} has no heading "${pick.heading}" yet, so the skill's ${written} is written without it. It is on the list of Feature-run sections that are not written yet (NOT_WRITTEN_YET in ${THIS_FILE}).`);
         } else {
-          problems.push(`${pick.doc} has no heading "${pick.heading}", which the skill's ${written} is written from. Put the heading back, or change SKILL_REFERENCE in ${THIS_FILE}.`);
+          problems.push(`${pick.doc} has no heading "${pick.heading}", which the skill's ${written} is written from. Put the heading back, or change ${list} in ${THIS_FILE}.`);
         }
         continue;
       }
@@ -327,7 +511,7 @@ export function writeSkillReference(docs: Readonly<Record<string, string>>, refe
       for (const heading of section.headings) {
         const key = `${pick.doc}#${heading.anchor}`;
         if (!placed.has(key)) {
-          placed.set(key, entry.file);
+          placed.set(key, heading === section.headings[0] && pick.title !== undefined ? { file: entry.file, anchor: anchorOf(pick.title) } : entry.file);
         }
       }
     }
@@ -354,11 +538,26 @@ export function writeSkillReference(docs: Readonly<Record<string, string>>, refe
     if (missing.length > 0) {
       lines.push(`**Not in the docs yet:** ${quoted(missing)}. The factory's docs do not cover ${missing.length === 1 ? 'this' : 'these'} yet. Say so when asked about ${missing.length === 1 ? 'it' : 'them'}, and do not guess.`, '');
     }
+    const headingOf = (pick: SectionPick, section: FoundSection) => pick.title ?? section.heading.text;
     if (taken.length > 1) {
-      lines.push('Contents:', '', ...taken.map(({ section }) => `- [${section.heading.text}](#${section.heading.anchor})`), '');
+      lines.push('Contents:', '', ...taken.map(({ pick, section }) => `- [${headingOf(pick, section)}](#${anchorOf(headingOf(pick, section))})`), '');
+    }
+    // A link to a heading leads to the first heading of those words, so no two headings of one file may be alike.
+    const seen = new Map<string, string>();
+    for (const { pick, section } of taken) {
+      for (const heading of section.headings) {
+        const text = heading === section.headings[0] ? headingOf(pick, section) : heading.text;
+        const before = seen.get(anchorOf(text));
+        if (before !== undefined) {
+          problems.push(`The skill's ${REFERENCE_FOLDER}/${entry.file} would have the heading "${text}" twice, from ${before} and ${pick.doc}, and a link leads only to the first. Give one a title of its own in ${list} in ${THIS_FILE}.`);
+        }
+        seen.set(anchorOf(text), pick.doc);
+      }
     }
     for (const { pick, section } of taken) {
-      lines.push(...withSkillLinks(withTopLevel(section, 2), pick.doc, entry.file, placed), '');
+      const retitled = withTopLevel(section, 2);
+      retitled[0] = `## ${headingOf(pick, section)}`;
+      lines.push(...withSkillLinks(retitled, pick.doc, entry.file, placed), '');
     }
     files[entry.file] = `${lines.join('\n').trimEnd()}\n`;
   }

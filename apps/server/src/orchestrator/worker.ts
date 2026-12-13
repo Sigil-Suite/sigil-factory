@@ -532,6 +532,8 @@ export class Worker {
         ...provenance,
         branch: outcome.branch,
         pullRequestId: outcome.pullRequestId,
+        // A plan job's plan is in a work item of its own, or only in the comment it posted: the record says which.
+        ...(outcome.plan?.state ? { plan: { role: 'wrote', id: outcome.plan.id, type: outcome.plan.type, rev: outcome.plan.rev, state: outcome.plan.state, superseded: outcome.plan.superseded ?? null } } : stage === 'plan' ? { plan: { role: 'comment' } } : {}),
         ...usage,
       };
       await this.jobs.finish(job.id, result);

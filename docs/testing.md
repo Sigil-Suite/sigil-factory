@@ -201,7 +201,8 @@ network (`http`, `https`, `net`), a child process, the database (`@libsql/client
 (`workspace/git.js`, `workspace/workspaces.js`), saying to rename it; a pure module gets the
 same rule. Both are in `eslint.config.js`. It also fails when `THIRD-PARTY-NOTICES.md` does
 not match `package-lock.json`, or the list in `docs/settings.md` does not match the settings
-registry (`npm run settings:docs` writes it), or the reference files of the
+
+
 [work item skill](work-item-skill.md) do not match the docs they are written from
 (`npm run skill:docs` writes them) or its hand-written files break a rule they are held to,
 and when a source file or script the repo tracks

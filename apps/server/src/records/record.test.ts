@@ -86,6 +86,7 @@ const job = (overrides: Partial<JobRow> = {}): JobRow => ({
   waitingSince: null,
   waitingFor: null,
   waitedMs: 0,
+  plan: null,
   ...overrides,
 });
 

@@ -1,9 +1,10 @@
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { daysUpTo, isReferenceSuiteJob, newDrain, parseDrainRequest, startOfDay, zoneInEffect, type AnalyticsView, type HealthView, type Overview } from '@sigil-factory/shared';
+import { daysUpTo, isReferenceSuiteJob, newDrain, parseDrainRequest, startOfDay, zoneInEffect, type AnalyticsView, type FactoryVersionView, type HealthView, type Overview } from '@sigil-factory/shared';
 import type { FastifyInstance } from 'fastify';
 import { OperationalState } from '../db/operational-state.js';
 import { callOffDrain, startDrain } from '../drain/actions.js';
+import { factoryVersion } from '../records/export.js';
 import { credentialViews } from './credentials.js';
 import { qualityOf } from './quality.js';
 import { bad, type ApiContext } from './route-context.js';
@@ -25,6 +26,9 @@ export function registerOverviewRoutes(app: FastifyInstance, api: ApiContext): v
     const [running, waiting, queued, statistics, referenceSuite, hold] = await Promise.all([jobs.countByStatus('running'), jobs.countWaiting(), jobs.countByStatus('queued'), jobs.statistics(today), jobs.referenceSuiteSince(today), state.queueHold()]);
     return overviewView({ running, waiting, queued, today: statistics.totals, referenceSuiteToday: referenceSuite.costUsd, ...hold, factory: await api.snapshot(), timeZone });
   });
+
+  /** The version and the commit of the running factory, which the dashboard shows in its shell: the same the record export names. Open to every signed-in user. */
+  app.get('/api/version', (): FactoryVersionView => factoryVersion());
 
   /** Holds or releases the queue. Tagged work items are still queued while it is held. */
   app.post('/api/queue/pause', async (request, reply) => {

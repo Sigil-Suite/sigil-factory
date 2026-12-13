@@ -95,6 +95,7 @@ const detail = (changes: Partial<JobDetailView> = {}): JobDetailView => ({
   safetyCritical: false,
   reviewPostSeverity: 'high',
   holdoutOutputKept: false,
+  plan: null,
   ...changes,
 });
 
@@ -112,6 +113,7 @@ const asUpdate = (job: JobDetailView, changes: Partial<JobView>): JobView => {
   delete view.safetyCritical;
   delete view.reviewPostSeverity;
   delete view.holdoutOutputKept;
+  delete view.plan;
   return { ...(view as JobView), ...changes };
 };
 
@@ -486,6 +488,83 @@ describe('JobDetail', () => {
 
     expect(await screen.findByText('Succeeded')).toBeTruthy();
     expect(facts()['Work item']).toBe('Comment posted');
+  });
+
+  it('links the work item row to the work item once the job has succeeded', async () => {
+    fakeApi({ [ROUTE]: detail({ status: 'succeeded' }) });
+    render(<JobDetail id={ID} />);
+
+    const outputs = within(await screen.findByRole('region', { name: 'Outputs' }));
+    expect(outputs.getByRole('link', { name: 'Comment posted' }).getAttribute('href')).toBe('https://dev.azure.com/example/Sigil/_workitems/edit/42');
+  });
+
+  it('names the plan a plan job wrote, linked, with its state, and the plan it superseded', async () => {
+    fakeApi({
+      [ROUTE]: detail({
+        stage: 'plan',
+        status: 'succeeded',
+        plan: { role: 'wrote', id: 1053, type: 'Plan', rev: 2, state: 'Draft', url: 'https://dev.azure.com/example/Sigil/_workitems/edit/1053', superseded: { id: 1050, type: 'Plan', url: 'https://dev.azure.com/example/Sigil/_workitems/edit/1050' } },
+      }),
+    });
+    renderAs('viewer', <JobDetail id={ID} />);
+
+    const outputs = within(await screen.findByRole('region', { name: 'Outputs' }));
+    expect(outputs.getByRole('link', { name: 'Plan #1053 (Draft)' }).getAttribute('href')).toBe('https://dev.azure.com/example/Sigil/_workitems/edit/1053');
+    expect(outputs.getByRole('link', { name: 'Plan #1050' }).getAttribute('href')).toBe('https://dev.azure.com/example/Sigil/_workitems/edit/1050');
+    expect(facts()).toMatchObject({ Plan: 'Plan #1053 (Draft)', Superseded: 'Plan #1050' });
+  });
+
+  it('names the plan and revision an implement job built from, linked', async () => {
+    fakeApi({ [ROUTE]: detail({ status: 'succeeded', plan: { role: 'built', id: 1053, type: 'Plan', rev: 3, state: 'Approved', url: 'https://dev.azure.com/example/Sigil/_workitems/edit/1053', superseded: null } }) });
+    renderAs('operator', <JobDetail id={ID} />);
+
+    const outputs = within(await screen.findByRole('region', { name: 'Outputs' }));
+    expect(outputs.getByRole('link', { name: 'Plan #1053, revision 3, approved' }).getAttribute('href')).toBe('https://dev.azure.com/example/Sigil/_workitems/edit/1053');
+    expect(facts()['Built from']).toBe('Plan #1053, revision 3, approved');
+  });
+
+  it("shows the plan as text while the organization is not known", async () => {
+    fakeApi({ [ROUTE]: detail({ stage: 'plan', status: 'succeeded', plan: { role: 'wrote', id: 1053, type: 'Task', rev: 1, state: 'To Do', url: null, superseded: null } }) });
+    render(<JobDetail id={ID} />);
+    const outputs = within(await screen.findByRole('region', { name: 'Outputs' }));
+    expect(outputs.getByText('Task #1053 (To Do)')).toBeTruthy();
+    expect(outputs.queryByRole('link', { name: 'Task #1053 (To Do)' })).toBeNull();
+  });
+
+  it("says a plan job's plan is in the work item's comment when its record says it was kept only there", async () => {
+    fakeApi({ [ROUTE]: detail({ stage: 'plan', status: 'succeeded', plan: { role: 'comment' } }) });
+    render(<JobDetail id={ID} />);
+    expect(await screen.findByText("In the work item's comment")).toBeTruthy();
+    expect(facts().Plan).toBe("In the work item's comment");
+  });
+
+  it('shows no plan row for a plan job from before its plan was kept, which may have written a plan work item', async () => {
+    fakeApi({ [ROUTE]: detail({ stage: 'plan', status: 'succeeded', plan: null }) });
+    render(<JobDetail id={ID} />);
+    expect(await screen.findByText('Succeeded')).toBeTruthy();
+    expect(screen.queryByText("In the work item's comment")).toBeNull();
+    expect(Object.keys(facts())).not.toContain('Plan');
+  });
+
+  it('shows no plan row for an implement job that built from none', async () => {
+    fakeApi({ [ROUTE]: detail({ status: 'succeeded' }) });
+    render(<JobDetail id={ID} />);
+    expect(await screen.findByText('Succeeded')).toBeTruthy();
+    expect(Object.keys(facts())).not.toContain('Plan');
+    expect(Object.keys(facts())).not.toContain('Built from');
+  });
+
+  it('reads the job again when it finishes while it is watched, for the plan it wrote', async () => {
+    const running = detail({ stage: 'plan', status: 'running', finishedAt: null, durationMs: null });
+    const api = fakeApi({ [ROUTE]: running });
+    render(<JobDetail id={ID} />);
+    expect(await screen.findByText('Running')).toBeTruthy();
+
+    api.answer(ROUTE, detail({ stage: 'plan', status: 'succeeded', plan: { role: 'wrote', id: 1053, type: 'Plan', rev: 1, state: 'Draft', url: 'https://dev.azure.com/example/Sigil/_workitems/edit/1053', superseded: null } }));
+    say('job', asUpdate(running, { status: 'succeeded' }));
+
+    expect(await screen.findByRole('link', { name: 'Plan #1053 (Draft)' })).toBeTruthy();
+    expect(screen.queryByText("In the work item's comment")).toBeNull();
   });
 
   it('says nothing about a rerun for a job that is a first run', async () => {

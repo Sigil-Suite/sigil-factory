@@ -222,7 +222,27 @@ export interface WorkItemDetailView {
   jobs: JobView[];
 }
 
+/**
+ * The plan's work item a job wrote or built from, for the job's page. A plan job's is the plan it wrote or revised, with its state
+ * when written and the approved plan it superseded, if it did; an implement job's, the plan and revision it built from, and the
+ * state it was in. `url` is null while the organization is not known.
+ */
+export type JobPlanView =
+  | {
+      role: 'wrote' | 'built';
+      id: number;
+      type: string;
+      rev: number;
+      state: string;
+      url: string | null;
+      superseded: { id: number; type: string; url: string | null } | null;
+    }
+  /** A plan job that kept its plan only in the work item's comment. */
+  | { role: 'comment' };
+
 export interface JobDetailView extends JobView {
+  /** The plan's work item the job wrote or built from; null for a job with neither, and for one from before this was kept. */
+  plan: JobPlanView | null;
   /** The stage's turn limit. */
   maxTurns: number;
   /** The per-job cost cap in US dollars, or null when there is none. */
@@ -970,6 +990,12 @@ export interface UsersView {
   /** The signed-in administrator, who cannot remove themself. */
   you: string;
   users: UserView[];
+}
+
+/** The version and the commit of the factory that is running, as its install package says: the version alone in a checkout, and nothing where nothing says. */
+export interface FactoryVersionView {
+  version: string | null;
+  commit: string | null;
 }
 
 export interface SessionView {

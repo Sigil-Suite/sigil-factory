@@ -1,7 +1,7 @@
 // @coverage pure
 // Copyright 2026 Michael Liang
 // SPDX-License-Identifier: Apache-2.0
-import { AUDIT_ACTIONS, CREDENTIAL_NAMES, FACTORY_TRIGGER, retentionCountsText, retentionCountText, reviewPostsSentence, STAGE_LABELS, type AuditAction, type CredentialName, type JobStatus, type JobView, type JobWaitView, type ReviewSeverity, type Stage } from '@sigil-factory/shared';
+import { AUDIT_ACTIONS, CREDENTIAL_NAMES, FACTORY_TRIGGER, retentionCountsText, retentionCountText, reviewPostsSentence, STAGE_LABELS, type AuditAction, type CredentialName, type FactoryVersionView, type JobDetailView, type JobStatus, type JobView, type JobWaitView, type ReviewSeverity, type Stage } from '@sigil-factory/shared';
 
 // The stage names are shared with the server, which uses them in notifications.
 export { STAGE_LABELS };
@@ -447,4 +447,44 @@ export function errorParts(error: string): { opening: string; rest: string } {
     return { opening: lines.join('\n'), rest: '' };
   }
   return { opening: lines.slice(0, end).join('\n').trimEnd(), rest: lines.slice(end).join('\n').trim() };
+}
+
+/** The factory's version and short commit as the app shell shows them; the version alone for a checkout with no commit, and null where nothing is known. */
+export function versionLine({ version, commit }: FactoryVersionView): string | null {
+  if (!version) {
+    return null;
+  }
+  return commit ? `Sigil Factory ${version} · ${commit.slice(0, 7)}` : `Sigil Factory ${version}`;
+}
+
+/** A row of the Outputs card that names a plan's work item: what to call it, what it says, and where it is. */
+export interface PlanRow {
+  label: string;
+  text: string;
+  url: string | null;
+}
+
+/**
+ * The rows the Outputs card gives the plan of a job. A plan job names the plan it wrote or revised, with its state when
+ * written, and the approved plan it superseded; an implement job, the plan and revision it built from. A plan job that
+ * kept its plan only in the comment says so, as its record does. A job with no record has no such row, whatever its stage: a
+ * plan job from before the record was kept may well have written a plan work item.
+ */
+export function planRows(job: Pick<JobDetailView, 'plan'>): PlanRow[] {
+  const { plan } = job;
+  if (!plan) {
+    return [];
+  }
+  if (plan.role === 'comment') {
+    return [{ label: 'Plan', text: "In the work item's comment", url: null }];
+  }
+  const name = `${plan.type} #${plan.id}`;
+  if (plan.role === 'built') {
+    return [{ label: 'Built from', text: `${name}, revision ${plan.rev}, ${plan.state.toLowerCase()}`, url: plan.url }];
+  }
+  const rows: PlanRow[] = [{ label: 'Plan', text: `${name} (${plan.state})`, url: plan.url }];
+  if (plan.superseded) {
+    rows.push({ label: 'Superseded', text: `${plan.superseded.type} #${plan.superseded.id}`, url: plan.superseded.url });
+  }
+  return rows;
 }

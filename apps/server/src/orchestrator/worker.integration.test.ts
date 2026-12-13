@@ -151,6 +151,31 @@ describe('Worker', () => {
     ]);
   });
 
+  it("keeps the plan a plan job wrote with the job: which work item, its state, and the approved plan it superseded", async () => {
+    const plan = { id: 901, type: 'Plan', rev: 2, url: 'https://dev.azure.com/example/x/_workitems/edit/901', approval: 'state' as const, state: 'Draft', superseded: { id: 890, type: 'Plan' } };
+    const outcomes: StageOutcome[] = [{ status: 'succeeded', summary: 'Here is the plan.', plan }, { status: 'succeeded', summary: 'Refined.' }, { status: 'succeeded', summary: 'Here is a plan for the comment.' }, { status: 'failed', error: 'The plan failed.' }];
+    const w = new Worker(jobs, gateway, { run: async () => outcomes.shift()! }, createLogger('silent'), { concurrency: 1, pollIntervalMs: 60_000 });
+    const planned = await jobs.create(newJob({ stage: 'plan' }));
+    await w.pump();
+    await w.drain();
+    const refined = await jobs.create(newJob({ stage: 'refine' }));
+    await w.pump();
+    await w.drain();
+
+    expect((await jobs.get(planned.id))?.plan).toEqual({ role: 'wrote', id: 901, type: 'Plan', rev: 2, state: 'Draft', superseded: { id: 890, type: 'Plan' } });
+    expect((await jobs.get(refined.id))?.plan).toBeNull();
+
+    // A plan job that wrote no plan work item says its plan is only in the comment; one that failed says nothing.
+    const commented = await jobs.create(newJob({ stage: 'plan' }));
+    await w.pump();
+    await w.drain();
+    const failed = await jobs.create(newJob({ stage: 'plan' }));
+    await w.pump();
+    await w.drain();
+    expect((await jobs.get(commented.id))?.plan).toEqual({ role: 'comment' });
+    expect((await jobs.get(failed.id))?.plan).toBeNull();
+  });
+
   it('tells the hooks of each start, and of what follows each finish: whether a person moves the item on, and the plan written', async () => {
     const started: string[] = [];
     const after: { stage: string; awaitingPerson: boolean; plan: unknown }[] = [];
